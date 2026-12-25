@@ -124,7 +124,7 @@ pub fn inspect_folder(dir: &Path) -> Result<FolderContent, FolderError> {
             found.push(path);
         }
     }
-    let images = list_images(dir, false);
+    let images = list_images(dir, false, 0)?.files;
     match found.len() {
         0 => match images.as_slice() {
             [] => Err(FolderError::Nothing),

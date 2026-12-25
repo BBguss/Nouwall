@@ -4,16 +4,18 @@
 //! elsewhere on the computer is the user's own choice and therefore lives in
 //! `config.toml` (`Config::slideshow_folders`), never in a file that can be shared.
 
+use std::fs::ReadDir;
+use std::io;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
 use crate::manifest::Kind;
-use crate::playlist::{Order, Rotation, Step};
+use crate::playlist::{Order, Rng, Rotation, Step};
 use crate::safe_path;
 
 pub const MIN_INTERVAL: u32 = 5;
-/// More pictures than this are not listed.
+/// Of more pictures than this only some are used, from all over the folder.
 pub const MAX_IMAGES: usize = 5000;
 const MAX_DEPTH: usize = 6;
 
@@ -61,31 +63,57 @@ fn natural(a: &str, b: &str) -> std::cmp::Ordering {
     }
 }
 
-/// Images below `dir` as paths relative to it, in natural order. Hidden files
-/// and links are skipped.
-pub fn list_images(dir: &Path, subfolders: bool) -> Vec<String> {
-    fn walk(dir: &Path, prefix: &str, depth: usize, out: &mut Vec<String>) {
-        let Ok(read) = std::fs::read_dir(dir) else { return };
+/// What a folder of pictures holds.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Listing {
+    /// Paths relative to the folder, in natural order; at most [`MAX_IMAGES`].
+    pub files: Vec<String>,
+    /// How many there are in the folder.
+    pub total: usize,
+}
+
+/// Takes in any number of items and keeps some, each with the same chance.
+struct Sample {
+    max: usize,
+    rng: Rng,
+    kept: Listing,
+}
+
+impl Sample {
+    fn add(&mut self, item: String) {
+        self.kept.total += 1;
+        if self.kept.files.len() < self.max {
+            self.kept.files.push(item);
+        } else if let Some(old) = self.kept.files.get_mut(self.rng.below(self.kept.total)) {
+            *old = item;
+        }
+    }
+}
+
+/// Images below `dir`. Hidden files and links are skipped. When there are too many,
+/// `seed` decides which ones are used. Fails when the folder cannot be opened.
+pub fn list_images(dir: &Path, subfolders: bool, seed: u64) -> io::Result<Listing> {
+    fn walk(read: ReadDir, prefix: &str, depth: usize, out: &mut Sample) {
         for e in read.flatten() {
-            if out.len() >= MAX_IMAGES {
-                return;
-            }
             let name = e.file_name().to_string_lossy().into_owned();
             let Ok(ty) = e.file_type() else { continue };
             if name.starts_with('.') {
                 continue;
             }
             if ty.is_dir() && depth > 0 {
-                walk(&e.path(), &format!("{prefix}{name}/"), depth - 1, out);
+                if let Ok(read) = std::fs::read_dir(e.path()) {
+                    walk(read, &format!("{prefix}{name}/"), depth - 1, out);
+                }
             } else if ty.is_file() && is_image(Path::new(&name)) {
-                out.push(format!("{prefix}{name}"));
+                out.add(format!("{prefix}{name}"));
             }
         }
     }
-    let mut out = Vec::new();
-    walk(dir, "", if subfolders { MAX_DEPTH } else { 0 }, &mut out);
-    out.sort_by(|a, b| natural(a, b));
-    out
+    let mut out = Sample { max: MAX_IMAGES, rng: Rng::new(seed), kept: Listing::default() };
+    walk(std::fs::read_dir(dir)?, "", if subfolders { MAX_DEPTH } else { 0 }, &mut out);
+    let mut found = out.kept;
+    found.files.sort_by(|a, b| natural(a, b));
+    Ok(found)
 }
 
 impl Slideshow {
@@ -117,7 +145,7 @@ pub struct Slides {
 impl Slides {
     pub fn open(show: &Slideshow, wallpaper_dir: &Path, chosen: Option<&Path>, seed: u64) -> Option<Slides> {
         let root = show.root(wallpaper_dir, chosen)?;
-        let files = list_images(&root, show.subfolders);
+        let files = list_images(&root, show.subfolders, seed).unwrap_or_default().files;
         let mut rotation = Rotation::new(seed);
         rotation.sync(&files, show.order, 0);
         rotation.current()?;
@@ -193,10 +221,30 @@ mod tests {
     #[test]
     fn lists_images_only() {
         let dir = folder("slides", &["b.jpg", "a.PNG", "notes.txt", ".hidden.png", "sub/c.webp", "wallpaper.toml"]);
-        assert_eq!(list_images(&dir, false), ["a.PNG", "b.jpg"]);
-        assert_eq!(list_images(&dir, true), ["a.PNG", "b.jpg", "sub/c.webp"]);
-        assert!(list_images(&dir.join("missing"), true).is_empty());
+        assert_eq!(list_images(&dir, false, 1).unwrap().files, ["a.PNG", "b.jpg"]);
+        let all = list_images(&dir, true, 1).unwrap();
+        assert_eq!((all.total, all.files.join(" ").as_str()), (3, "a.PNG b.jpg sub/c.webp"));
+        assert!(list_images(&dir.join("missing"), true, 1).is_err());
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn too_many_pictures_are_taken_from_all_over_the_folder() {
+        let pick = |seed| {
+            let mut s = Sample { max: 100, rng: Rng::new(seed), kept: Listing::default() };
+            (0..1000).for_each(|i| s.add(format!("{i:03}")));
+            s.kept
+        };
+        let one = pick(1);
+        assert_eq!((one.files.len(), one.total), (100, 1000));
+        let unique: std::collections::BTreeSet<_> = one.files.iter().collect();
+        assert_eq!(unique.len(), 100);
+        for part in 0..4 {
+            let here = one.files.iter().filter(|f| f.parse::<usize>().unwrap() / 250 == part).count();
+            assert!((10..=40).contains(&here), "{here} from part {part}");
+        }
+        assert_eq!(pick(1), one, "the same ones when the folder is listed again");
+        assert_ne!(pick(2), one);
     }
 
     #[test]
