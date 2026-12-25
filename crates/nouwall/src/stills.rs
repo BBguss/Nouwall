@@ -48,6 +48,21 @@ fn current(d: &IDesktopWallpaper, monitor: &str) -> windows::core::Result<Pictur
     Ok(Picture { monitor: monitor.into(), path })
 }
 
+/// Windows shows one picture that stays: no plain colour, and no slideshow of its
+/// own. When it does not say, a picture is what most people have.
+pub fn fixed_picture() -> bool {
+    let Ok(d) = connect() else { return true };
+    if slideshow(&d) {
+        return false;
+    }
+    let Ok(names) = monitor_names(&d) else { return true };
+    names.iter().any(|n| current(&d, n).is_ok_and(|p| !p.path.is_empty()))
+}
+
+fn slideshow(d: &IDesktopWallpaper) -> bool {
+    unsafe { d.GetStatus() }.is_ok_and(|s| s.0 & DSS_SLIDESHOW.0 != 0)
+}
+
 /// Whether a wallpaper window covers a monitor, and where the monitor begins in it.
 fn place_in(window: &RECT, m: &MonitorInfo) -> Option<(u32, u32)> {
     let ends = m.x + m.width as i32 <= window.right && m.y + m.height as i32 <= window.bottom;
@@ -60,7 +75,7 @@ fn place_in(window: &RECT, m: &MonitorInfo) -> Option<(u32, u32)> {
 pub fn save() -> Result<usize, String> {
     let d = connect().map_err(|e| e.to_string())?;
     // Setting a picture would end the slideshow, and it could not be put back.
-    if unsafe { d.GetStatus() }.is_ok_and(|s| s.0 & DSS_SLIDESHOW.0 != 0) {
+    if slideshow(&d) {
         return Err(tr!(
             "Windows is showing its own slideshow. Choose a single picture in the Windows settings first.",
             "Windows sedang memakai slideshow miliknya. Pilih satu gambar dulu di pengaturan Windows."

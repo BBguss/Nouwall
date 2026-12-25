@@ -1566,7 +1566,7 @@ impl App {
         self.hosts.clear();
         self.tray = None;
         if !saved {
-            desktop::refresh_static_wallpaper();
+            desktop::refresh_static_wallpaper(stills::fixed_picture());
         }
         unsafe {
             let _ = DestroyWindow(self.controller);
