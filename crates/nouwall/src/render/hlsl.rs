@@ -202,16 +202,38 @@ Vertex fullscreen(uint i : SV_VertexID) {
     return v;
 }";
 
-const PICTURE: &str = "
-cbuffer Picture : register(b0) { float4 source; float4 adjust; };
-Texture2D picture : register(t0);
-SamplerState smooth : register(s0);
+const PICTURES: &str = "
+cbuffer Pictures : register(b0) { float4 map0; float4 map1; float4 adjust; float4 share; };
+Texture2D picture0 : register(t0);
+Texture2D picture1 : register(t1);
+SamplerState between : register(s0);
 struct Vertex { float4 position : SV_Position; float2 uv : TEXCOORD0; };
+float3 look(Texture2D picture, float4 map, float2 uv) {
+    float2 p = map.xy + uv * map.zw;
+    float4 c = picture.Sample(between, p);
+    float2 inside = step(0.0, p) * step(p, 1.0);
+    return c.rgb * c.a * inside.x * inside.y;
+}
 float4 draw(Vertex v) : SV_Target {
-    float3 c = saturate(picture.Sample(smooth, source.xy + v.uv * source.zw).rgb * adjust.x);
+    float3 c = lerp(look(picture0, map0, v.uv), look(picture1, map1, v.uv), share.x);
+    c = saturate(c * adjust.x);
     c = saturate((c - 0.5) * adjust.y + 0.5);
     float l = dot(c, float3(0.213, 0.715, 0.072));
     return float4(saturate(l + (c - l) * adjust.z) * adjust.w, 1.0);
+}";
+
+const BLUR: &str = "
+cbuffer Blur : register(b0) { float4 taps[7]; float4 along; };
+Texture2D picture : register(t0);
+SamplerState between : register(s0);
+struct Vertex { float4 position : SV_Position; float2 uv : TEXCOORD0; };
+float4 draw(Vertex v) : SV_Target {
+    float3 sum = picture.Sample(between, v.uv).rgb * taps[0].y;
+    [unroll] for (int i = 1; i < 7; i++) {
+        float2 d = along.xy * taps[i].x;
+        sum += (picture.Sample(between, v.uv + d).rgb + picture.Sample(between, v.uv - d).rgb) * taps[i].y;
+    }
+    return float4(sum, 1.0);
 }";
 
 /// The engine's own shaders.
@@ -219,14 +241,17 @@ float4 draw(Vertex v) : SV_Target {
 pub enum Builtin {
     /// One triangle that covers the target.
     Fullscreen,
-    /// Draws a part of a texture with colour adjustments, see `Gpu::draw_picture`.
-    Picture,
+    /// Two pictures mixed, with colour adjustments, see `Gpu::draw_pictures`.
+    Pictures,
+    /// One direction of a blur, see `Gpu::blur`.
+    Blur,
 }
 
 pub fn builtin(which: Builtin) -> Result<Vec<u8>, String> {
     let (code, entry, target) = match which {
         Builtin::Fullscreen => (FULLSCREEN, "fullscreen", VERTEX),
-        Builtin::Picture => (PICTURE, "draw", PIXEL),
+        Builtin::Pictures => (PICTURES, "draw", PIXEL),
+        Builtin::Blur => (BLUR, "draw", PIXEL),
     };
     let one = Hlsl { code: code.into(), entry: entry.into() };
     bytecode(target, &mut std::iter::once(Ok(one))).map(|(_, code)| code)
@@ -255,7 +280,8 @@ mod tests {
     fn generated_code_is_accepted_by_the_compiler() {
         let compiler = Compiler::load().unwrap();
         compiler.run(FULLSCREEN, "fullscreen", VERTEX).unwrap();
-        compiler.run(PICTURE, "draw", PIXEL).unwrap();
+        compiler.run(PICTURES, "draw", PIXEL).unwrap();
+        compiler.run(BLUR, "draw", PIXEL).unwrap();
         let own = std::fs::read_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/assets/shaders")).unwrap();
         let own = own.map(|f| f.unwrap().path()).map(|p| (ShaderLang::from_path(&p), std::fs::read_to_string(p).unwrap()));
         let tests = examples::CONSTRUCTS.iter().map(|(_, s)| *s).chain([examples::TEXTURES, examples::TEXTURE_IN_LOOP]);

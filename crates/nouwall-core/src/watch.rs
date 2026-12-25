@@ -41,6 +41,11 @@ impl Watch {
         self.update(stamps, now)
     }
 
+    /// A change was seen and has not settled yet.
+    pub fn is_settling(&self) -> bool {
+        self.seen.is_some()
+    }
+
     fn update(&mut self, stamps: Vec<Stamp>, now: Instant) -> bool {
         // Some editors delete the file and write a new one: wait for it.
         if stamps == self.used || stamps.first().is_none_or(Option::is_none) {
@@ -81,7 +86,9 @@ mod tests {
         let (mut w, t) = (watch(), Instant::now());
         let ms = |n| t + Duration::from_millis(n);
         assert!(!w.update(vec![s(1), None], ms(0)));
+        assert!(!w.is_settling());
         assert!(!w.update(vec![s(2), None], ms(100)));
+        assert!(w.is_settling());
         // Still being written.
         assert!(!w.update(vec![s(3), None], ms(300)));
         assert!(!w.update(vec![s(3), None], ms(400)));

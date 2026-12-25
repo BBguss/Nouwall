@@ -3,7 +3,8 @@
 use serde::{Deserialize, Serialize};
 
 use crate::director::Source;
-use crate::manifest::Kind;
+use crate::hardware::{Codec, HardwareInfo};
+use crate::manifest::{Kind, VideoMeta};
 use crate::pause::PauseReason;
 use crate::stats::Stats;
 use crate::tier::Tier;
@@ -47,6 +48,30 @@ pub struct MonitorStatus {
     pub muted: bool,
     /// Short text from the renderer, such as its resolution.
     pub renderer: String,
+    /// What decodes the video, when it is one.
+    pub decoder: Option<Decoder>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Decoder {
+    pub codec: Codec,
+    /// The graphics card does it, not the processor.
+    pub hardware: bool,
+}
+
+impl Decoder {
+    pub fn of(video: &VideoMeta, hw: &HardwareInfo) -> Option<Decoder> {
+        let codec = video.codec?;
+        Some(Decoder { codec, hardware: hw.can_hw_decode(codec, video.width, video.height) })
+    }
+
+    fn text(self) -> String {
+        let codec = self.codec.label();
+        match self.hardware {
+            true => tr!("{codec} on the graphics card", "{codec} di kartu grafis"),
+            false => tr!("{codec} on the processor", "{codec} di prosesor"),
+        }
+    }
 }
 
 impl PauseReason {
@@ -87,11 +112,39 @@ impl std::fmt::Display for Status {
             };
             let muted = m.muted.then(|| tr!("muted by an app rule", "dibisukan oleh aturan aplikasi"));
             let renderer = Some(m.renderer.clone()).filter(|r| !r.is_empty());
-            for extra in [m.reason(), state, muted, renderer].into_iter().flatten() {
+            for extra in [m.reason(), state, muted, renderer, m.decoder.map(Decoder::text)].into_iter().flatten() {
                 write!(f, ", {extra}")?;
             }
             writeln!(f)?;
+            // Without motion there is no time between two frames.
+            if let Some(s) = self.stats.frames.iter().find(|s| s.monitor == m.index && s.average_ms > 0.0 && m.paused.is_none()) {
+                let (fps, every, p95, work) = (1000.0 / s.average_ms, s.average_ms, s.p95_ms, s.work_ms);
+                writeln!(
+                    f,
+                    "  {}",
+                    tr!(
+                        "{fps:.0} fps, {every:.1} ms between frames (95% within {p95:.1} ms), {work:.1} ms work per frame, {} of {} late",
+                        "{fps:.0} fps, {every:.1} ms antar-frame (95% dalam {p95:.1} ms), {work:.1} ms kerja per frame, {} dari {} terlambat",
+                        s.late,
+                        s.frames
+                    )
+                )?;
+            }
         }
+        let s = &self.stats;
+        let mb = |bytes: u64| bytes / (1 << 20);
+        writeln!(
+            f,
+            "{}",
+            tr!(
+                "Engine: {:.1}% processor, {} MB memory, {} MB graphics memory, {:.0} wake-ups per second",
+                "Engine: {:.1}% prosesor, {} MB memori, {} MB memori grafis, {:.0} kali bangun per detik",
+                s.cpu_percent,
+                mb(s.private_bytes),
+                mb(s.video_memory),
+                s.wakeups_per_second
+            )
+        )?;
         for p in &self.problems {
             writeln!(f, "! {p}")?;
         }
@@ -102,6 +155,17 @@ impl std::fmt::Display for Status {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::stats::FrameStats;
+
+    #[test]
+    fn the_graphics_card_decodes_what_it_supports() {
+        let hw = crate::hardware::fixtures::hd620();
+        let video = |codec, height| VideoMeta { width: height * 16 / 9, height, fps: 30, codec };
+        let decoder = |v: &VideoMeta| Decoder::of(v, &hw).map(|d| d.hardware);
+        assert_eq!(decoder(&video(Some(Codec::H264), 1080)), Some(true));
+        assert_eq!(decoder(&video(Some(Codec::Av1), 1080)), Some(false));
+        assert_eq!(decoder(&video(None, 1080)), None);
+    }
 
     fn status() -> Status {
         Status {
@@ -124,6 +188,7 @@ mod tests {
                     released: true,
                     muted: true,
                     renderer: String::new(),
+                    decoder: None,
                 },
                 MonitorStatus {
                     index: 1,
@@ -140,10 +205,18 @@ mod tests {
                     released: false,
                     muted: false,
                     renderer: String::new(),
+                    decoder: Some(Decoder { codec: Codec::Hevc, hardware: true }),
                 },
             ],
             problems: vec!["config.toml line 3".into()],
-            stats: Stats::default(),
+            stats: Stats {
+                cpu_percent: 1.25,
+                private_bytes: 80 << 20,
+                video_memory: 40 << 20,
+                wakeups_per_second: 30.0,
+                frames: [0, 1].map(|monitor| FrameStats { monitor, frames: 900, late: 2, average_ms: 33.3, p95_ms: 34.0, work_ms: 1.5, ..Default::default() }).into(),
+                ..Default::default()
+            },
         }
     }
 
@@ -163,7 +236,9 @@ mod tests {
             format!(
                 "nouwall 0.2.0, tier {}\n\
                  Monitor 0 (2560x1440 @ 144 Hz): Silk, playlist evening, paused while game.exe runs, muted by an app rule\n\
-                 Monitor 1 (1920x1080 @ 60 Hz): no wallpaper\n\
+                 Monitor 1 (1920x1080 @ 60 Hz): no wallpaper, HEVC on the graphics card\n  \
+                 30 fps, 33.3 ms between frames (95% within 34.0 ms), 1.5 ms work per frame, 2 of 900 late\n\
+                 Engine: 1.2% processor, 80 MB memory, 40 MB graphics memory, 30 wake-ups per second\n\
                  ! config.toml line 3\n",
                 Tier::Mid.label()
             )

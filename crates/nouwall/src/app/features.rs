@@ -9,7 +9,7 @@ use std::sync::Arc;
 use nouwall_core::package::title_from;
 use nouwall_core::watch::Watch;
 use nouwall_core::{
-    channels, search, write_atomic, Adjust, Director, HotkeyProblem, MonitorStatus, Motion, Param, Playback, Playlist, Query, ShaderError,
+    search, status::Decoder, write_atomic, Adjust, Director, HotkeyProblem, MonitorStatus, Motion, Param, Playback, Playlist, Query, ShaderError,
     Showing, Slideshow, Status, Step, Values,
 };
 use serde::de::DeserializeOwned;
@@ -63,6 +63,11 @@ impl Features {
     /// Hotkeys that do not work, with the reason.
     pub(super) fn hotkey_problems(&self) -> &[HotkeyProblem] {
         &self.hotkey_problems
+    }
+
+    /// Remember why the new version of a wallpaper is not used.
+    pub(super) fn keep_error(&mut self, id: String, message: String) {
+        self.shader_errors.insert(id, vec![ShaderError { line: 0, column: 0, message }]);
     }
 
     /// An import or export is running.
@@ -170,15 +175,25 @@ impl App {
     pub(super) fn step(&mut self, step: Step, target: &MonitorTarget) -> bool {
         let exists = |id: &str| self.entries.iter().any(|e| e.id == id);
         let now = environment::moment(&self.config);
+        // One wallpaper over all monitors is the one of the first.
+        let target = if self.spanned { &MonitorTarget::Index(0) } else { target };
         let moved = self.features.director.step(&self.config, target, &self.hw.monitors, step, &now, &exists);
         if moved {
             self.load_wallpapers(false);
             self.refresh_tray();
             self.push_state();
-        } else {
-            log::info!("{step:?}: no playlist is running");
+            return true;
         }
-        moved
+        let mut stepped = false;
+        for host in self.hosts.iter_mut().filter(|h| target.matches(h.monitor.index)) {
+            if host.renderer.as_mut().is_some_and(|r| r.step(step)) {
+                (host.next, stepped) = (Some(Instant::now()), true);
+            }
+        }
+        if !stepped {
+            log::info!("{step:?}: no playlist or slideshow is running");
+        }
+        stepped
     }
 
     /// Commands from `nouwallctl` and hotkeys. False when it is not one of these.
@@ -207,11 +222,11 @@ impl App {
     }
 
     fn status(&self) -> Status {
-        let monitor = |h: &Host| {
-            let m = &h.monitor;
+        let monitor = |m: &MonitorInfo| {
+            let h = self.host_of(m.index)?;
             let entry = h.wallpaper.as_ref().and_then(|id| self.entries.iter().find(|e| e.id == *id));
-            let showing = self.features.showing(m.index);
-            MonitorStatus {
+            let showing = self.features.showing(h.monitor.index);
+            Some(MonitorStatus {
                 index: m.index,
                 width: m.width,
                 height: m.height,
@@ -226,13 +241,14 @@ impl App {
                 released: h.renderer.as_ref().is_some_and(|r| r.released()),
                 muted: showing.is_some_and(|s| s.muted),
                 renderer: h.renderer.as_ref().map(|r| r.status()).unwrap_or_default(),
-            }
+                decoder: entry.and_then(|e| e.manifest.video.as_ref()).and_then(|v| Decoder::of(v, &self.hw)),
+            })
         };
         Status {
             version: env!("CARGO_PKG_VERSION").into(),
             tier: self.report.tier,
             paused: self.user_paused,
-            monitors: self.hosts.iter().map(monitor).collect(),
+            monitors: self.hw.monitors.iter().filter_map(monitor).collect(),
             problems: self.problems(),
             stats: self.stats(),
         }
@@ -265,6 +281,9 @@ impl App {
         for id in changed {
             self.reload_shader(&id);
         }
+        if self.features.watches.values().any(Watch::is_settling) {
+            self.next_tick = self.next_tick.min(now + nouwall_core::watch::QUIET);
+        }
     }
 
     /// Show the edited shader, or keep the running one when it does not compile.
@@ -289,7 +308,7 @@ impl App {
     /// Start a wallpaper again wherever it is showing.
     pub(super) fn restart(&mut self, id: &str) {
         for h in self.hosts.iter_mut().filter(|h| h.wallpaper.as_deref() == Some(id)) {
-            h.renderer = None;
+            h.restart = true;
         }
         self.load_wallpapers(false);
     }

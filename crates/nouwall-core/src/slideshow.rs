@@ -144,9 +144,16 @@ impl Slides {
         self.rotation.peek(&self.files, self.order).map(|f| self.root.join(f))
     }
 
-    /// Whether the next picture is due after `visible` seconds.
-    pub fn due(&self, visible: u64) -> bool {
-        self.files.len() > 1 && visible.saturating_sub(self.rotation.changed_at()) >= self.interval
+    /// Seconds until the next picture is due, 0 when it is late. `None` when
+    /// there is only one.
+    pub fn remaining(&self, visible: u64) -> Option<u64> {
+        let since = visible.saturating_sub(self.rotation.changed_at());
+        (self.files.len() > 1).then(|| self.interval.saturating_sub(since))
+    }
+
+    /// Which picture this is in the folder, counted from 1.
+    pub fn position(&self) -> usize {
+        self.files.iter().position(|f| Some(f.as_str()) == self.rotation.current()).map_or(1, |i| i + 1)
     }
 
     pub fn step(&mut self, step: Step, visible: u64) -> Option<PathBuf> {
@@ -212,13 +219,13 @@ mod tests {
         let show = Slideshow { interval_seconds: 10, ..Default::default() };
         let mut s = Slides::open(&show, &dir, None, 1).unwrap();
         assert_eq!((s.current(), s.upcoming()), (Some(dir.join("1.png")), Some(dir.join("2.png"))));
-        assert!(!s.due(9) && s.due(10));
+        assert_eq!((s.remaining(9), s.remaining(10), s.position()), (Some(1), Some(0), 1));
         assert_eq!(s.step(Step::Next, 10), Some(dir.join("2.png")));
-        assert!(!s.due(19) && s.due(20));
+        assert_eq!((s.remaining(19), s.remaining(25), s.position()), (Some(1), Some(0), 2));
         s.drop_broken(&dir.join("3.png"), 12);
         assert_eq!(s.upcoming(), Some(dir.join("1.png")));
         s.drop_broken(&dir.join("2.png"), 12);
-        assert_eq!((s.current(), s.upcoming(), s.due(999)), (Some(dir.join("1.png")), None, false));
+        assert_eq!((s.current(), s.upcoming(), s.remaining(999)), (Some(dir.join("1.png")), None, None));
         s.drop_broken(&dir.join("1.png"), 12);
         assert_eq!(s.current(), None);
         std::fs::remove_dir_all(dir).unwrap();

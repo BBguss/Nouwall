@@ -28,6 +28,36 @@ pub struct Picture {
     pub rgba: Vec<u8>,
 }
 
+impl Picture {
+    /// A part of the picture; what lies outside is left out.
+    pub fn crop(&self, x: u32, y: u32, width: u32, height: u32) -> Picture {
+        let (left, right) = (x.min(self.width), x.saturating_add(width).min(self.width));
+        let (top, bottom) = (y.min(self.height), y.saturating_add(height).min(self.height));
+        let at = |x: u32, y: u32| (y as usize * self.width as usize + x as usize) * 4;
+        let rows = (top..bottom).flat_map(|y| &self.rgba[at(left, y)..at(right, y)]);
+        Picture { width: right - left, height: bottom - top, rgba: rows.copied().collect() }
+    }
+
+    /// Put the first row at the bottom, as OpenGL and Shadertoy count them.
+    pub fn flip_rows(&mut self) {
+        let row = self.width as usize * 4;
+        let (top, bottom) = self.rgba.split_at_mut(self.height as usize / 2 * row);
+        for (a, b) in top.chunks_exact_mut(row).zip(bottom.chunks_exact_mut(row).rev()) {
+            a.swap_with_slice(b);
+        }
+    }
+}
+
+/// `source` made smaller so that no side is longer than `longest`.
+pub fn within(source: (u32, u32), longest: u32) -> (u32, u32) {
+    let scale = f64::from(longest) / f64::from(source.0.max(source.1).max(1));
+    if scale >= 1.0 {
+        return source;
+    }
+    let side = |v: u32| ((f64::from(v) * scale).round() as u32).max(1);
+    (side(source.0), side(source.1))
+}
+
 fn open(path: &Path) -> Result<impl ImageDecoder, String> {
     let mut reader = ImageReader::open(path).and_then(|r| r.with_guessed_format()).map_err(|e| e.to_string())?;
     let mut limits = Limits::default();
@@ -159,6 +189,32 @@ mod tests {
     /// Left half red, right half blue.
     fn two_tone(w: u32, h: u32) -> Picture {
         RgbaImage::from_fn(w, h, |x, _| image::Rgba(if x < w / 2 { [255, 0, 0, 255] } else { [0, 0, 255, 255] })).into()
+    }
+
+    #[test]
+    fn rows_are_turned_around() {
+        for height in [1, 2, 3] {
+            let rows: Vec<Vec<u8>> = (0..height).map(|y| vec![y; 8]).collect();
+            let mut p = Picture { width: 2, height: height.into(), rgba: rows.concat() };
+            p.flip_rows();
+            assert_eq!(p.rgba, rows.into_iter().rev().collect::<Vec<_>>().concat());
+        }
+    }
+
+    #[test]
+    fn crop_stays_inside() {
+        let p = Picture { width: 3, height: 2, rgba: (0..6).flat_map(|i| [i; 4]).collect() };
+        let red = |p: Picture| (p.width, p.height, p.rgba.chunks(4).map(|c| c[0]).collect::<Vec<_>>());
+        assert_eq!(red(p.crop(1, 0, 2, 2)), (2, 2, vec![1, 2, 4, 5]));
+        assert_eq!(red(p.crop(2, 1, 9, 9)), (1, 1, vec![5]));
+        assert_eq!(red(p.crop(7, 7, 1, 1)), (0, 0, vec![]));
+    }
+
+    #[test]
+    fn within_keeps_the_shape() {
+        assert_eq!(within((800, 600), 1920), (800, 600));
+        assert_eq!(within((4000, 3000), 1000), (1000, 750));
+        assert_eq!(within((9000, 1), 1000), (1000, 1));
     }
 
     #[test]

@@ -1,11 +1,15 @@
 //! What the process uses, and whether Windows runs out of memory.
 
+use std::time::Duration;
+
 use nouwall_core::stats::Stats;
 use windows::core::BOOL;
 use windows::Win32::Foundation::{CloseHandle, FILETIME, HANDLE};
 use windows::Win32::System::Memory::{CreateMemoryResourceNotification, LowMemoryResourceNotification, QueryMemoryResourceNotification};
 use windows::Win32::System::ProcessStatus::{GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS_EX};
-use windows::Win32::System::Threading::{GetCurrentProcess, GetGuiResources, GetProcessHandleCount, GetProcessTimes, GR_GDIOBJECTS, GR_USEROBJECTS};
+use windows::Win32::System::Threading::{
+    GetCurrentProcess, GetGuiResources, GetProcessHandleCount, GetProcessTimes, GR_GDIOBJECTS, GR_USEROBJECTS,
+};
 
 /// Fill in what Windows knows about this process.
 pub fn measure(stats: &mut Stats) {
@@ -29,6 +33,19 @@ pub fn measure(stats: &mut Stats) {
         stats.gdi_objects = GetGuiResources(me, GR_GDIOBJECTS);
         stats.user_objects = GetGuiResources(me, GR_USEROBJECTS);
     }
+}
+
+/// Processor time this process used since it started.
+pub fn processor_time() -> Duration {
+    let mut t = [FILETIME::default(); 4];
+    let [created, ended, kernel, user] = &mut t;
+    // SAFETY: the pseudo handle needs no closing; four times to write to.
+    if unsafe { GetProcessTimes(GetCurrentProcess(), created, ended, kernel, user) }.is_err() {
+        return Duration::ZERO;
+    }
+    let ticks = |t: &FILETIME| (u64::from(t.dwHighDateTime) << 32) | u64::from(t.dwLowDateTime);
+    // In units of 100 ns.
+    Duration::from_nanos((ticks(&t[2]) + ticks(&t[3])) * 100)
 }
 
 /// Windows' own opinion on whether main memory is short.

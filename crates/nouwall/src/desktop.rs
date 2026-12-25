@@ -124,6 +124,29 @@ pub fn place_host(desktop: &Desktop, hwnd: HWND, monitor: &MonitorInfo) -> windo
     unsafe { SetWindowPos(hwnd, after, r.left, r.top, r.right - r.left, r.bottom - r.top, flags) }
 }
 
+/// Put a host window right below another one.
+pub fn place_below(hwnd: HWND, above: HWND) {
+    if let Err(e) = unsafe { SetWindowPos(hwnd, Some(above), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE) } {
+        log::warn!("window order: {e}");
+    }
+}
+
+/// Let a host window become see-through. It is invisible until `set_opacity`, and
+/// may have lost its picture.
+pub fn begin_fade(hwnd: HWND) {
+    unsafe {
+        let style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+        if style & WS_EX_LAYERED.0 as isize == 0 {
+            SetWindowLongPtrW(hwnd, GWL_EXSTYLE, style | WS_EX_LAYERED.0 as isize);
+        }
+    }
+}
+
+/// 0 = invisible, 1 = opaque. Fails when Windows does not support it here.
+pub fn set_opacity(hwnd: HWND, opacity: f32) -> windows::core::Result<()> {
+    unsafe { SetLayeredWindowAttributes(hwnd, COLORREF(0), (opacity.clamp(0.0, 1.0) * 255.0).round() as u8, LWA_ALPHA) }
+}
+
 /// Create a borderless child window covering `monitor` behind the icons.
 pub fn create_host(desktop: &Desktop, monitor: &MonitorInfo) -> windows::core::Result<HWND> {
     register_host_class();
