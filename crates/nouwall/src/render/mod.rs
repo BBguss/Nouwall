@@ -3,6 +3,7 @@
 
 use std::time::Instant;
 
+use nouwall_core::stats::FrameStats;
 use nouwall_core::{Display, Kind};
 
 pub mod gpu;
@@ -50,6 +51,10 @@ pub trait Renderer {
     /// Problems that appear after the start.
     fn health(&self) -> Health {
         Health::Ok
+    }
+    /// Counters for monitor `monitor`, when this renderer draws frames itself.
+    fn stats(&self, _monitor: usize) -> Option<FrameStats> {
+        None
     }
     /// True once there is a picture on the screen.
     fn ready(&self) -> bool {

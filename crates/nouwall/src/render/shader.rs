@@ -11,6 +11,7 @@ use nouwall_core::governor::Change;
 use nouwall_core::params::pack;
 use nouwall_core::shader::{Reads, CHANNELS};
 use nouwall_core::shader_source::{assemble, Extras, FrameUniforms};
+use nouwall_core::stats::{FrameMeter, FrameStats};
 use nouwall_core::timing::shader_date;
 use nouwall_core::{tr, Display, Governor, Kind, Param, ShaderLang, Values};
 use windows::Win32::Foundation::{HWND, POINT};
@@ -88,6 +89,7 @@ pub struct ShaderRenderer {
     paused_at: Option<Instant>,
     paused_total: Duration,
     frame: i32,
+    meter: FrameMeter,
 }
 
 fn compile(source: &Source) -> Stage {
@@ -143,6 +145,7 @@ impl ShaderRenderer {
             paused_at: None,
             paused_total: Duration::ZERO,
             frame: 0,
+            meter: FrameMeter::default(),
         })
     }
 
@@ -241,6 +244,10 @@ impl ShaderRenderer {
         }
         drawn?;
         self.surface.present().map_err(|e| e.to_string())?;
+        self.meter.frame(now, self.governor.frame_budget());
+        if !r.reads.animated() {
+            self.meter.rest();
+        }
         self.frame = self.frame.wrapping_add(1);
         self.last = now;
         self.dirty = false;
@@ -266,11 +273,14 @@ impl ShaderRenderer {
 
     /// Feed the governor with the frame that was just finished.
     fn record(&mut self, gpu_time: Option<Duration>) {
-        let took = self.cpu_time.max(gpu_time.unwrap_or_default());
-        if took.is_zero() || !self.auto_downgrade {
+        let took = std::mem::take(&mut self.cpu_time).max(gpu_time.unwrap_or_default());
+        if took.is_zero() {
             return;
         }
-        self.cpu_time = Duration::ZERO;
+        self.meter.work(took);
+        if !self.auto_downgrade {
+            return;
+        }
         match self.governor.record(took) {
             Some(Change::RenderScale { from, to }) => {
                 log::info!("governor: render scale {:.0}% -> {:.0}%", from * 100.0, to * 100.0);
@@ -310,7 +320,10 @@ impl Renderer for ShaderRenderer {
     fn set_paused(&mut self, paused: bool) {
         let now = Instant::now();
         match (paused, self.paused_at) {
-            (true, None) => self.paused_at = Some(now),
+            (true, None) => {
+                self.paused_at = Some(now);
+                self.meter.rest();
+            }
             (false, Some(at)) => {
                 self.paused_total += now - at;
                 self.paused_at = None;
@@ -398,6 +411,10 @@ impl Renderer for ShaderRenderer {
             Stage::Failed(e) => Health::Failed(e.clone()),
             _ => Health::Ok,
         }
+    }
+
+    fn stats(&self, monitor: usize) -> Option<FrameStats> {
+        Some(self.meter.stats(monitor))
     }
 
     fn ready(&self) -> bool {

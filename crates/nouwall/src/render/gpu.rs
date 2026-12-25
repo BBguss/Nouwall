@@ -45,6 +45,7 @@ pub struct Gpu {
     adapter: IDXGIAdapter,
     luid: i64,
     lost: Cell<bool>,
+    uploads: Cell<u64>,
     fullscreen: OnceCell<ID3D11VertexShader>,
     picture: OnceCell<(ID3D11PixelShader, ID3D11Buffer)>,
     samplers: [OnceCell<ID3D11SamplerState>; 6],
@@ -152,10 +153,16 @@ impl Gpu {
             adapter,
             luid,
             lost: Cell::new(false),
+            uploads: Cell::new(0),
             fullscreen: OnceCell::new(),
             picture: OnceCell::new(),
             samplers: Default::default(),
         }))
+    }
+
+    /// Pictures copied from main memory so far.
+    pub fn uploads(&self) -> u64 {
+        self.uploads.get()
     }
 
     pub fn device(&self) -> &ID3D11Device {
@@ -262,6 +269,7 @@ impl Gpu {
         if u64::from(pitch) < row || (pixels.len() as u64) < needed {
             return Err(E_INVALIDARG.into());
         }
+        self.uploads.set(self.uploads.get() + 1);
         // SAFETY: the slice covers every row that is read.
         unsafe {
             self.context.UpdateSubresource(&t.texture, 0, None, pixels.as_ptr().cast(), pitch, 0);

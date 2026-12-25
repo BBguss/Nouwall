@@ -21,6 +21,7 @@ pub mod policy;
 pub mod safe_path;
 pub mod shader;
 pub mod shader_source;
+pub mod stats;
 pub mod tier;
 pub mod timing;
 pub mod update;

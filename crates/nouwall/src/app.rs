@@ -12,6 +12,7 @@ use nouwall_core::hardware::unchanged_monitors;
 use nouwall_core::memory::MemoryGuard;
 use nouwall_core::pause::{self, PauseInputs};
 use nouwall_core::shader_source::NO_ADJUST;
+use nouwall_core::stats::{Rate, Stats};
 use nouwall_core::tier::effective_shader_fps;
 use nouwall_core::timing::{Debounce, DeviceLoss, Recovery};
 use nouwall_core::update::Version;
@@ -45,7 +46,7 @@ use crate::render::web::WebRenderer;
 use crate::render::{Health, RenderOptions, Renderer};
 use crate::settings::{self, SettingsWindow};
 use crate::tray::{Tray, TrayAction};
-use crate::usage::LowMemory;
+use crate::usage::{self, LowMemory};
 use crate::util::{hstring, lower_priority, Hwnd};
 use crate::watch::{self, WindowEvents};
 use crate::{autostart, builtin, commands, desktop, instance, media_info, paths, probe, update};
@@ -286,6 +287,7 @@ pub struct App {
     display_changed: Debounce,
     power: PowerSource,
     quit: bool,
+    wakeups: Rate,
     windows: WindowEvents,
     /// Efficiency mode is on.
     efficient: bool,
@@ -397,6 +399,7 @@ impl App {
             display_changed: Debounce::new(Duration::from_millis(400)),
             power,
             quit: false,
+            wakeups: Rate::new(Instant::now()),
             windows: WindowEvents::new(),
             efficient: false,
             tick: Duration::from_secs(1),
@@ -961,6 +964,20 @@ impl App {
         })
     }
 
+    /// What the engine measures about itself.
+    pub fn stats(&self) -> Stats {
+        let mut s = Stats { wakeups_per_second: self.wakeups.per_second(Instant::now()), ..Default::default() };
+        for g in self.gpus.iter() {
+            let memory = g.memory().unwrap_or_default();
+            s.video_memory += memory.used;
+            s.video_memory_budget += memory.budget;
+            s.cpu_copies += g.uploads();
+        }
+        s.frames = self.hosts.iter().filter_map(|h| h.renderer.as_ref()?.stats(h.monitor.index)).collect();
+        usage::measure(&mut s);
+        s
+    }
+
     /// What the user should know about; the settings window shows each once.
     fn problems(&self) -> Vec<String> {
         let failures = self.hosts.iter().filter_map(|h| {
@@ -1373,6 +1390,7 @@ impl App {
         }
         while !self.quit {
             self.wait_until(self.next_deadline());
+            self.wakeups.hit(Instant::now());
             self.pump();
             self.drain_events();
             let now = Instant::now();

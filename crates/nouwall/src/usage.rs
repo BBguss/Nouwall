@@ -1,8 +1,28 @@
 //! What the process uses, and whether Windows runs out of memory.
 
+use nouwall_core::stats::Stats;
 use windows::core::BOOL;
 use windows::Win32::Foundation::{CloseHandle, HANDLE};
 use windows::Win32::System::Memory::{CreateMemoryResourceNotification, LowMemoryResourceNotification, QueryMemoryResourceNotification};
+use windows::Win32::System::ProcessStatus::{GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS_EX};
+use windows::Win32::System::Threading::{GetCurrentProcess, GetGuiResources, GetProcessHandleCount, GR_GDIOBJECTS, GR_USEROBJECTS};
+
+/// Fill in what Windows knows about this process.
+pub fn measure(stats: &mut Stats) {
+    let mut memory = PROCESS_MEMORY_COUNTERS_EX::default();
+    let size = std::mem::size_of_val(&memory) as u32;
+    // SAFETY: the pseudo handle needs no closing; the structure and its size
+    // belong together, and the extended one starts like the basic one.
+    unsafe {
+        let me = GetCurrentProcess();
+        if GetProcessMemoryInfo(me, (&raw mut memory).cast(), size).is_ok() {
+            stats.private_bytes = memory.PrivateUsage as u64;
+        }
+        let _ = GetProcessHandleCount(me, &mut stats.handles);
+        stats.gdi_objects = GetGuiResources(me, GR_GDIOBJECTS);
+        stats.user_objects = GetGuiResources(me, GR_USEROBJECTS);
+    }
+}
 
 /// Windows' own opinion on whether main memory is short.
 pub struct LowMemory(Option<HANDLE>);

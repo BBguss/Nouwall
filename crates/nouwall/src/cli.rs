@@ -320,7 +320,7 @@ fn apply_cmd(out: &Out, args: &[String]) -> i32 {
         out.line(tr!("\"{}\" applied", "\"{}\" dipasang", entry.manifest.title));
     } else {
         // The engine may run in another session (e.g. when called over SSH);
-        // it polls config.toml and picks the change up within ~2 s.
+        // it looks at config.toml regularly and picks the change up by itself.
         out.line(tr!("\"{}\" saved; the running engine picks it up automatically", "\"{}\" disimpan; engine yang berjalan memuatnya otomatis", entry.manifest.title));
     }
     0
