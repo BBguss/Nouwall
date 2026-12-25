@@ -12,11 +12,13 @@ pub mod hotkeys;
 pub mod i18n;
 pub mod library;
 pub mod manifest;
+pub mod params;
 pub mod pause;
 pub mod playlist;
 pub mod policy;
 pub mod safe_path;
 pub mod schedule;
+pub mod shader_source;
 pub mod tier;
 
 #[cfg(test)]
@@ -32,8 +34,10 @@ pub use i18n::{Lang, Language};
 pub use hardware::{Codec, DecodeCaps, GpuInfo, GpuKind, HardwareInfo, MonitorInfo, PowerSource};
 pub use manifest::{Kind, Manifest, VideoMeta};
 pub use library::{Entry, Library, LibraryError};
+pub use params::{Param, ParamValue, Values};
 pub use pause::{Coverage, PauseInputs, PauseReason};
 pub use playlist::{Order, Playlist, Step};
 pub use policy::{Severity, Warning, WarningCode};
 pub use schedule::{ScheduleRule, Theme};
+pub use shader_source::{ShaderError, ShaderLang};
 pub use tier::{Budget, Profiles, Tier, TierReport};

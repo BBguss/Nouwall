@@ -11,7 +11,3 @@ pub fn tmp(name: &str) -> PathBuf {
     let _ = std::fs::remove_dir_all(&p);
     p
 }
-
-pub fn manifest(title: &str, kind: crate::Kind, entry: &str) -> crate::Manifest {
-    crate::Manifest::new(title, kind, entry)
-}
