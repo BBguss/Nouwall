@@ -33,6 +33,7 @@ pub mod policy;
 pub mod safe_path;
 pub mod schedule;
 pub mod search;
+pub mod session;
 pub mod shader;
 pub mod shader_source;
 pub mod slideshow;

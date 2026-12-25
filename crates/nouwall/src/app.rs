@@ -22,7 +22,7 @@ use nouwall_core::{
     Codec, Config, ConfigError, Display, Entry, GeneralSettings, HardwareInfo, Kind, Library, Manifest, MonitorInfo, MonitorTarget,
     PauseReason, PowerSource, Profiles, Severity, TierReport,
 };
-use nouwall_core::{channels, i18n, tr};
+use nouwall_core::{channels, i18n, session, tr};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use windows::core::w;
@@ -139,7 +139,12 @@ unsafe extern "system" fn controller_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LP
             LRESULT(1)
         }
         WM_ENDSESSION => {
-            push(ControllerEvent::Command("shutdown".into()));
+            if session::ends(w.0) {
+                push(ControllerEvent::Command("shutdown".into()));
+            } else {
+                // Nothing to undo: we do nothing yet when Windows only asks.
+                log::info!("the sign-out was cancelled, going on");
+            }
             LRESULT(0)
         }
         WM_HOTKEY => {
