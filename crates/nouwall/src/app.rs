@@ -11,6 +11,7 @@ use nouwall_core::hardware::unchanged_monitors;
 use nouwall_core::pause::{self, PauseInputs};
 use nouwall_core::tier::effective_shader_fps;
 use nouwall_core::timing::Debounce;
+use nouwall_core::update::Version;
 use nouwall_core::{
     Config, ConfigError, Display, Entry, GeneralSettings, HardwareInfo, Kind, Library, MonitorInfo, MonitorTarget, PauseReason,
     PowerSource, Profiles, Severity, TierReport,
@@ -41,11 +42,15 @@ use crate::render::{RenderOptions, Renderer};
 use crate::settings::{self, SettingsWindow};
 use crate::tray::{Tray, TrayAction};
 use crate::util::{hstring, Hwnd};
-use crate::{autostart, builtin, commands, desktop, instance, paths, probe};
+use crate::{autostart, builtin, commands, desktop, instance, paths, probe, update};
 
 const TICK: Duration = Duration::from_millis(500);
 /// Unfinished imports older than this are not running any more.
 const LEFTOVER_AGE: Duration = Duration::from_secs(3600);
+/// After sign-in the network needs a moment.
+const UPDATE_DELAY: Duration = Duration::from_secs(60);
+const UPDATE_INTERVAL: Duration = Duration::from_secs(24 * 3600);
+const UPDATE_RETRY: Duration = Duration::from_secs(3600);
 const WTS_SESSION_LOCK: usize = 0x7;
 const WTS_SESSION_UNLOCK: usize = 0x8;
 
@@ -194,6 +199,8 @@ struct IpcRequest {
 enum Done {
     /// The answer to IPC request `id`; `None` when the dialog was cancelled.
     Import { id: u64, result: Result<Option<Entry>, String> },
+    /// The version of the latest release on GitHub.
+    Latest(Result<Version, String>),
 }
 
 pub struct App {
@@ -216,6 +223,9 @@ pub struct App {
     ipc: Rc<RefCell<Vec<String>>>,
     done: (mpsc::Sender<Done>, mpsc::Receiver<Done>),
     importing: bool,
+    /// Latest release, once the check (off by default) got an answer.
+    latest: Option<Version>,
+    next_update_check: Instant,
     tray: Option<Tray>,
     user_paused: bool,
     locked: bool,
@@ -274,6 +284,7 @@ impl App {
         };
         let library = commands::library();
         library.clean_up(LEFTOVER_AGE);
+        autostart::repair();
         let changed = builtin::install(&library, &mut config) | config.bind_monitors(&hw.monitors);
         // Never write over a file that could not be read.
         if changed && config_error.is_none() {
@@ -311,6 +322,8 @@ impl App {
             ipc: Rc::new(RefCell::new(Vec::new())),
             done: mpsc::channel(),
             importing: false,
+            latest: None,
+            next_update_check: Instant::now() + UPDATE_DELAY,
             tray: None,
             user_paused: false,
             locked: false,
@@ -590,6 +603,18 @@ impl App {
             self.reload_config();
         }
         self.update_pause();
+        self.check_for_update();
+    }
+
+    fn check_for_update(&mut self) {
+        let now = Instant::now();
+        if !self.config.general.check_updates || now < self.next_update_check {
+            return;
+        }
+        self.next_update_check = now + UPDATE_INTERVAL;
+        if let Err(e) = self.in_background("update", || Done::Latest(update::latest())) {
+            log::warn!("update check: {e}");
+        }
     }
 
     /// Take over `config.toml` after it changed on disk. When it cannot be used
@@ -715,8 +740,13 @@ impl App {
                 })
             })
             .collect();
+        let latest = self.latest.filter(|_| self.config.general.check_updates).map(|v| {
+            let newer = Version::parse(env!("CARGO_PKG_VERSION")).is_some_and(|current| v > current);
+            json!({ "version": v.to_string(), "newer": newer, "url": v.release_page() })
+        });
         json!({
             "version": env!("CARGO_PKG_VERSION"),
+            "latest": latest,
             "lang": i18n::current(),
             "hardware": self.hw,
             "tier": self.report,
@@ -802,6 +832,15 @@ impl App {
                 self.reply(id, answer);
                 self.push_state();
             }
+            Done::Latest(Ok(version)) => {
+                log::info!("latest release: {version}");
+                self.latest = Some(version);
+                self.push_state();
+            }
+            Done::Latest(Err(e)) => {
+                log::warn!("update check: {e}");
+                self.next_update_check = Instant::now() + UPDATE_RETRY;
+            }
         }
     }
 
@@ -869,6 +908,9 @@ impl App {
             "settings" => {
                 let general: GeneralSettings =
                     serde_json::from_value(args.get("general").cloned().unwrap_or_default()).map_err(|e| e.to_string())?;
+                if general.check_updates && !self.config.general.check_updates {
+                    self.next_update_check = Instant::now();
+                }
                 if general.autostart != autostart::is_enabled() {
                     autostart::set(general.autostart)?;
                 }

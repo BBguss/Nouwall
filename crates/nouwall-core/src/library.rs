@@ -226,26 +226,36 @@ impl Library {
     /// Like `install`, for a wallpaper whose manifest is known only when its
     /// files are there. `fill` must check the entry.
     pub(crate) fn stage<E: From<LibraryError>>(&self, fill: impl FnOnce(&Path) -> Result<Manifest, E>) -> Result<Entry, E> {
-        let io = |e: io::Error| E::from(LibraryError::Io(e));
-        static COUNTER: AtomicU32 = AtomicU32::new(0);
-        let n = COUNTER.fetch_add(1, Ordering::Relaxed);
-        let staging = self.root.join(format!("{STAGING_PREFIX}{}-{n}", std::process::id()));
-        let result = fs::create_dir_all(&staging).map_err(io).and_then(|()| fill(&staging)).and_then(|m| {
-            fs::write(staging.join(MANIFEST_FILE), m.to_toml()).map_err(io)?;
-            self.move_into_place(&staging, &slugify(&m.title)).map_err(io)
+        let staging = self.staging_dir().map_err(LibraryError::Io)?;
+        let result = fill(&staging).and_then(|m| {
+            fs::write(staging.join(MANIFEST_FILE), m.to_toml()).map_err(LibraryError::Io)?;
+            Ok(self.adopt(&staging, &m.title)?)
         });
-        match result {
-            Ok(id) => Ok(self.get(&id)?),
-            Err(e) => {
-                let _ = fs::remove_dir_all(&staging);
-                Err(e)
+        if result.is_err() {
+            let _ = fs::remove_dir_all(&staging);
+        }
+        result
+    }
+
+    /// A new, empty, hidden folder in the library to put a wallpaper together in.
+    fn staging_dir(&self) -> io::Result<PathBuf> {
+        static COUNTER: AtomicU32 = AtomicU32::new(0);
+        fs::create_dir_all(&self.root)?;
+        loop {
+            let n = COUNTER.fetch_add(1, Ordering::Relaxed);
+            let dir = self.root.join(format!("{STAGING_PREFIX}{}-{n}", std::process::id()));
+            match fs::create_dir(&dir) {
+                Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
+                result => return result.map(|()| dir),
             }
         }
     }
 
-    /// Rename the finished folder to a free id. The rename itself claims the id,
-    /// so two imports at the same time cannot end up in one folder.
-    fn move_into_place(&self, staging: &Path, base: &str) -> io::Result<String> {
+    /// Take a finished folder (with its manifest) from inside the library folder
+    /// into the library, under a free id derived from the title. The rename itself
+    /// claims the id, so two imports at once cannot end up in one folder.
+    pub fn adopt(&self, folder: &Path, title: &str) -> Result<Entry, LibraryError> {
+        let base = slugify(title);
         let mut n = 1;
         let mut retries = 0;
         loop {
@@ -255,15 +265,15 @@ impl Library {
                 n += 1;
                 continue;
             }
-            match fs::rename(staging, &target) {
-                Ok(()) => return Ok(id),
+            match fs::rename(folder, &target) {
+                Ok(()) => return self.get(&id),
                 Err(_) if target.exists() => {}
                 // Virus scanners keep new files open for a moment.
                 Err(e) if e.kind() == io::ErrorKind::PermissionDenied && retries < 20 => {
                     retries += 1;
                     std::thread::sleep(Duration::from_millis(100));
                 }
-                Err(e) => return Err(e),
+                Err(e) => return Err(e.into()),
             }
         }
     }

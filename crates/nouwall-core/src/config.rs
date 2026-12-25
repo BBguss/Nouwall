@@ -32,6 +32,8 @@ pub struct GeneralSettings {
     pub tier_override: Option<Tier>,
     /// Interface language; `auto` follows Windows.
     pub language: Language,
+    /// Ask GitHub once a day whether there is a newer release.
+    pub check_updates: bool,
 }
 
 impl Default for GeneralSettings {
@@ -49,6 +51,7 @@ impl Default for GeneralSettings {
             suppress_warnings: false,
             tier_override: None,
             language: Language::Auto,
+            check_updates: false,
         }
     }
 }

@@ -4,6 +4,7 @@
 
 pub mod adjust;
 pub mod app_rules;
+pub mod autostart;
 pub mod channels;
 pub mod config;
 pub mod config_file;
@@ -33,7 +34,9 @@ pub mod span;
 pub mod still;
 pub mod tier;
 pub mod timing;
+pub mod update;
 pub mod watch;
+pub mod window;
 
 #[cfg(test)]
 mod testing;
