@@ -5,7 +5,7 @@ use std::rc::Rc;
 use std::time::Instant;
 
 use nouwall_core::page::{Capture, Page, Step};
-use nouwall_core::{tr, Display, Kind};
+use nouwall_core::{tr, Adjust, Display, Kind};
 use webview2_com::Microsoft::Web::WebView2::Win32::{
     ICoreWebView2_3, ICoreWebView2_8, COREWEBVIEW2_CAPTURE_PREVIEW_IMAGE_FORMAT_PNG,
     COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED, COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED,
@@ -24,6 +24,16 @@ use crate::util::Hwnd;
 
 const PAUSE_SCRIPT: &str = "document.querySelectorAll('video,audio').forEach(e => { e.dataset.nouwallPlaying = String(!e.paused); e.pause(); }); window.dispatchEvent(new CustomEvent('nouwall:pause'));";
 const RESUME_SCRIPT: &str = "document.querySelectorAll('video,audio').forEach(e => { if (e.dataset.nouwallPlaying === 'true') e.play(); }); window.dispatchEvent(new CustomEvent('nouwall:resume'));";
+
+/// Colours of the whole page. On the root element a filter covers the background
+/// and leaves fixed elements where they are. Before the page is read there may be
+/// no root element yet.
+fn filter_script(adjust: Adjust) -> String {
+    format!(
+        "(() => {{ const set = () => {{ const e = document.documentElement; if (e) e.style.setProperty('filter', '{}', 'important'); return !!e; }}; if (!set()) new MutationObserver((_, o) => {{ if (set()) o.disconnect(); }}).observe(document, {{ childList: true }}); }})()",
+        adjust.css_filter()
+    )
+}
 
 /// Builder options shared by every WebView2 in the process. WebView2 refuses a
 /// second environment with different options on the same data folder, so the
@@ -51,6 +61,7 @@ pub struct WebRenderer {
     save_memory: bool,
     size: (u32, u32),
     zoom: f64,
+    adjust: Adjust,
     url: String,
 }
 
@@ -66,7 +77,11 @@ impl WebRenderer {
         let loaded = Rc::new(Cell::new(false));
         let done = loaded.clone();
         let mut ctx = ctx.borrow_mut();
-        let webview = builder(&mut ctx)
+        let mut page = builder(&mut ctx);
+        if opts.adjust != Adjust::default() {
+            page = page.with_initialization_script(filter_script(opts.adjust));
+        }
+        let webview = page
             .with_url(url)
             .with_bounds(bounds(size.0, size.1))
             .with_focused(false)
@@ -89,6 +104,7 @@ impl WebRenderer {
             save_memory: opts.save_memory,
             size,
             zoom: f64::from(zoom),
+            adjust: opts.adjust,
             url: url.to_string(),
         };
         r.set_muted(opts.mute);
@@ -204,6 +220,7 @@ impl WebRenderer {
         if let Some(s) = &self.still {
             s.keep_on_top();
         }
+        self.run(&filter_script(self.adjust));
         self.run(RESUME_SCRIPT);
     }
 }
@@ -265,6 +282,12 @@ impl Renderer for WebRenderer {
 
     fn update(&mut self, opts: &RenderOptions) {
         self.set_muted(opts.mute);
+        if self.adjust != opts.adjust {
+            self.adjust = opts.adjust;
+            if !self.page.is_asleep() {
+                self.run(&filter_script(self.adjust));
+            }
+        }
         self.save_memory = opts.save_memory;
         self.set_memory_level(self.page.is_asleep());
     }
