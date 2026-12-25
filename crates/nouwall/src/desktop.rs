@@ -15,7 +15,8 @@ use windows::core::BOOL;
 use windows::Win32::Foundation::{COLORREF, HINSTANCE, HWND, LPARAM, LRESULT, POINT, RECT, TRUE, WPARAM};
 use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED};
 use windows::Win32::Graphics::Gdi::{
-    GetMonitorInfoW, MapWindowPoints, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONULL,
+    GetMonitorInfoW, MapWindowPoints, MonitorFromWindow, RedrawWindow, MONITORINFO, MONITOR_DEFAULTTONULL, RDW_ALLCHILDREN, RDW_ERASE,
+    RDW_INVALIDATE,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Shell::{SHQueryUserNotificationState, QUNS_PRESENTATION_MODE, QUNS_RUNNING_D3D_FULL_SCREEN};
@@ -188,9 +189,17 @@ pub fn create_host(desktop: &Desktop, monitor: &MonitorInfo) -> windows::core::R
     }
 }
 
-/// Re-apply the user's static wallpaper so the desktop repaints after we exit.
-pub fn refresh_static_wallpaper() {
+/// Let the desktop repaint after we exit. Setting the same picture again does
+/// that, but it would switch a plain colour off, for the picture that was there
+/// before it, and end a slideshow; those only get repainted.
+pub fn refresh_static_wallpaper(fixed_picture: bool) {
     unsafe {
+        if !fixed_picture {
+            if let Some(d) = find() {
+                let _ = RedrawWindow(Some(d.parent), None, None, RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN);
+            }
+            return;
+        }
         let mut buf = [0u16; 520];
         if SystemParametersInfoW(SPI_GETDESKWALLPAPER, buf.len() as u32, Some(buf.as_mut_ptr() as *mut _), SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0)).is_ok() {
             let _ = SystemParametersInfoW(SPI_SETDESKWALLPAPER, 0, Some(buf.as_mut_ptr() as *mut _), SPIF_SENDCHANGE);

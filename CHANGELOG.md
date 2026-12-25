@@ -79,6 +79,7 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Wallpapers keep moving while the import dialog is open and while files are copied. A failed import leaves nothing behind in the library.
 - The settings window fits small and scaled screens, and keeps its size when it moves to a monitor with another scale.
 - Dialogs in the settings window work with the keyboard: focus stays inside and starts on the safe choice, Escape cancels, Enter adds a web page.
+- Closing Nouwall no longer replaces a plain desktop colour by an earlier picture, and no longer ends a slideshow of Windows.
 - "Start with Windows" keeps working after the nouwall folder was moved or a new version was unpacked elsewhere: it follows the copy you start.
 - A repeated error no longer fills the log file: the same message is written at most once a minute, and the log is rotated while Nouwall runs.
 
