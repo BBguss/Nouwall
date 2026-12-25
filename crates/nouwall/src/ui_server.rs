@@ -82,7 +82,7 @@ fn read(request: &Request<Vec<u8>>) -> Resp {
         (_, Some(rest)) => shared_picture(rest),
         _ => None,
     };
-    file.map_or_else(not_found, |f| self::file(&f, &request))
+    file.map_or_else(not_found, |f| self::file(&f, request))
 }
 
 /// A file, or the part of it that the request asks for.
