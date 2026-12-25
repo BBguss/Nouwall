@@ -74,6 +74,7 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - 120 and 144 fps for shaders now have an effect on high-tier devices. Rates above the limit of the device tier can no longer be chosen.
 - When the graphics driver restarts or is updated, wallpapers come back by themselves.
 - A paused web wallpaper stays on the screen instead of disappearing.
+- Deleting a wallpaper that is on a monitor takes it off first, and then removes its folder as a whole or not at all.
 - A web wallpaper whose browser process ends starts again by itself.
 - A video that stops working after the start says why. When Windows has no decoder for a video, Nouwall says so before the wallpaper is applied.
 - A wallpaper that starts while another program covers the screen shows its first frame instead of staying black.

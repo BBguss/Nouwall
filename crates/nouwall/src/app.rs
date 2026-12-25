@@ -1349,16 +1349,6 @@ impl App {
                 let entry = commands::import_url(&self.library, &str_arg("url"), &str_arg("title"))?;
                 self.after_import(entry)
             }
-            "remove" => {
-                let id = str_arg("id");
-                self.library.remove(&id).map_err(|e| e.to_string())?;
-                self.config.unassign_wallpaper(&id);
-                self.save_config();
-                self.rescan_library();
-                self.load_wallpapers(false);
-                self.refresh_tray();
-                Ok(Value::Null)
-            }
             "settings" => {
                 let general: GeneralSettings =
                     serde_json::from_value(args.get("general").cloned().unwrap_or_default()).map_err(|e| e.to_string())?;
