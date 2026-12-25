@@ -513,9 +513,10 @@ impl App {
 
     fn update_pause(&mut self) {
         let g = self.config.general.clone();
+        let windows = if g.pause_on_fullscreen || g.pause_on_maximized { desktop::app_windows() } else { Vec::new() };
         for host in self.hosts.iter_mut() {
             let inputs = PauseInputs {
-                coverage: desktop::coverage(&host.monitor),
+                coverage: pause::coverage(&host.monitor, &windows),
                 power: Some(self.power),
                 session_locked: self.locked,
                 display_off: self.display_off,

@@ -3,15 +3,45 @@
 use serde::{Deserialize, Serialize};
 
 use crate::config::GeneralSettings;
-use crate::hardware::PowerSource;
+use crate::hardware::{MonitorInfo, PowerSource};
 
-/// What covers a monitor from the foreground window's point of view.
+/// How much of a monitor is hidden behind other windows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Coverage {
     #[default]
     None,
     Maximized,
     Fullscreen,
+}
+
+/// A visible window of another program, in screen coordinates.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AppWindow {
+    pub left: i32,
+    pub top: i32,
+    pub right: i32,
+    pub bottom: i32,
+    pub maximized: bool,
+}
+
+/// How `windows` cover one monitor. The order does not matter: a window that
+/// fills the monitor hides the wallpaper even when it is behind another one.
+pub fn coverage(monitor: &MonitorInfo, windows: &[AppWindow]) -> Coverage {
+    let (left, top) = (monitor.x, monitor.y);
+    let (right, bottom) = (left + monitor.width as i32, top + monitor.height as i32);
+    let fills = |w: &AppWindow| w.left <= left && w.top <= top && w.right >= right && w.bottom >= bottom;
+    // A maximized window reaches a little past its monitor, so go by its centre.
+    let centred = |w: &AppWindow| {
+        let (x, y) = (w.left + (w.right - w.left) / 2, w.top + (w.bottom - w.top) / 2);
+        (left..right).contains(&x) && (top..bottom).contains(&y)
+    };
+    if windows.iter().any(fills) {
+        Coverage::Fullscreen
+    } else if windows.iter().any(|w| w.maximized && centred(w)) {
+        Coverage::Maximized
+    } else {
+        Coverage::None
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -59,6 +89,40 @@ pub fn decide(inputs: &PauseInputs, settings: &GeneralSettings) -> Option<PauseR
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn window(left: i32, top: i32, right: i32, bottom: i32) -> AppWindow {
+        AppWindow { left, top, right, bottom, maximized: false }
+    }
+
+    #[test]
+    fn each_monitor_is_judged_on_its_own() {
+        let first = MonitorInfo::placeholder();
+        let second = MonitorInfo { index: 1, x: 1920, width: 2560, height: 1440, ..MonitorInfo::placeholder() };
+        let small = window(100, 100, 900, 700);
+        let film = window(1920, 0, 4480, 1440);
+        // A film on the second monitor while a small window on the first has the focus.
+        assert_eq!(coverage(&first, &[small, film]), Coverage::None);
+        assert_eq!(coverage(&second, &[small, film]), Coverage::Fullscreen);
+        // One window across both, as with a game on several screens.
+        let wide = [window(0, 0, 4480, 1440)];
+        assert_eq!((coverage(&first, &wide), coverage(&second, &wide)), (Coverage::Fullscreen, Coverage::Fullscreen));
+        assert_eq!(coverage(&first, &[]), Coverage::None);
+    }
+
+    #[test]
+    fn maximized_belongs_to_one_monitor() {
+        let first = MonitorInfo::placeholder();
+        let left = MonitorInfo { index: 1, x: -1920, ..MonitorInfo::placeholder() };
+        // Windows lets a maximized window overlap its neighbours by 8 pixels.
+        let max = AppWindow { maximized: true, ..window(-8, -8, 1928, 1040) };
+        assert_eq!(coverage(&first, &[max]), Coverage::Maximized);
+        assert_eq!(coverage(&left, &[max]), Coverage::None);
+        // The taskbar hides itself: nothing of the wallpaper is left to see.
+        let over_taskbar = AppWindow { bottom: 1088, ..max };
+        assert_eq!(coverage(&first, &[over_taskbar]), Coverage::Fullscreen);
+        // Almost, but not quite.
+        assert_eq!(coverage(&first, &[window(0, 0, 1920, 1079)]), Coverage::None);
+    }
 
     #[test]
     fn fullscreen_pauses_by_default() {

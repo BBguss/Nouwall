@@ -16,6 +16,7 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- A fullscreen or maximized window pauses the wallpaper on its own monitor even while you work on another one.
 - 120 and 144 fps for shaders now have an effect on high-tier devices. Rates above the limit of the device tier can no longer be chosen.
 - Wallpapers no longer restart when a setting changes, the charger is plugged in or out, or Windows reports a display change that does not concern their monitor.
 - Each wallpaper stays with its monitor when the primary monitor changes, a monitor is unplugged or the order changes. Existing settings are taken over.
