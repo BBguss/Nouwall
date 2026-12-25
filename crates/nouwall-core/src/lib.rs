@@ -27,6 +27,7 @@ pub mod schedule;
 pub mod search;
 pub mod shader_source;
 pub mod slideshow;
+pub mod span;
 pub mod tier;
 pub mod timing;
 
