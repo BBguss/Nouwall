@@ -28,10 +28,10 @@ const RESUME_SCRIPT: &str = "document.querySelectorAll('video,audio').forEach(e 
 
 /// Colours of the whole page. On the root element a filter covers the background
 /// and leaves fixed elements where they are. Before the page is read there may be
-/// no root element yet.
+/// no root element yet. Frames inside the page run it too, but are covered already.
 fn filter_script(adjust: Adjust) -> String {
     format!(
-        "(() => {{ const set = () => {{ const e = document.documentElement; if (e) e.style.setProperty('filter', '{}', 'important'); return !!e; }}; if (!set()) new MutationObserver((_, o) => {{ if (set()) o.disconnect(); }}).observe(document, {{ childList: true }}); }})()",
+        "(() => {{ if (window !== window.top) return; const set = () => {{ const e = document.documentElement; if (e) e.style.setProperty('filter', '{}', 'important'); return !!e; }}; if (!set()) new MutationObserver((_, o) => {{ if (set()) o.disconnect(); }}).observe(document, {{ childList: true }}); }})()",
         adjust.css_filter()
     )
 }

@@ -79,6 +79,7 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - A change made by hand in `config.toml` is no longer lost when a setting is saved in the same moment; both changes stay.
 - Deleting a wallpaper that is on a monitor takes it off first, and then removes its folder as a whole or not at all.
 - A web wallpaper whose browser process ends starts again by itself.
+- Colours of a web wallpaper are no longer applied twice to frames inside the page.
 - A video that stops working after the start says why. When Windows has no decoder for a video, Nouwall says so before the wallpaper is applied.
 - A wallpaper that starts while another program covers the screen shows its first frame instead of staying black.
 - Wallpapers no longer restart when a setting or their display options change, the charger is plugged in or out, or Windows reports a display change that does not concern their monitor.
