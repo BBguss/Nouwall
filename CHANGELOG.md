@@ -26,7 +26,7 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Live reload: after you save a shader that is on screen, the desktop shows the new version. The last good version stays on the screen until the new one works; if it does not, Nouwall names the line.
 - Import from a `.zip` file, and export of any wallpaper as a `.zip` that others can import. Files can also be dropped on the settings window.
 - Tags, favourites, search and sorting for the library in `nouwallctl list`, also by last use.
-- The current frame can be kept as the normal Windows wallpaper, by hand (`nouwallctl still save`) or each time Nouwall is closed. The earlier wallpaper is remembered with a copy of the picture and can be put back, also when it was a plain colour. The menu of a wallpaper does it for that one only.
+- The current frame can be kept as the normal Windows wallpaper, by hand (`nouwallctl still save`) or each time Nouwall is closed. The earlier wallpaper is remembered with a copy of the picture and can be put back, also when it was a plain colour or when its file is gone; a wallpaper you choose in Windows after that stays. While Windows shows a slideshow or Spotlight, or when the picture cannot be copied, Nouwall says so and leaves the wallpaper alone. The menu of a wallpaper does it for that one only.
 - `nouwallctl status [--json]`: what every monitor shows, where that comes from and why it is paused, with frame rate and frame times, what decodes a video, and the processor time and memory of the engine.
 - Six new built-in wallpapers: Silk, Dunes, Contours, Bokeh, Day Sky and Strings. All are light enough for low-tier devices and have parameters. A wallpaper of yours with the same name keeps its folder; the new one is left out then.
 - An optional check for new versions (Settings > General, off by default). It asks GitHub once a day and shows a link; nothing is downloaded or installed.
@@ -94,7 +94,7 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The settings window fits small and scaled screens, and keeps its size when it moves to a monitor with another scale.
 - The preview of a web wallpaper has the same layout as on the desktop when Windows scales the monitor, and a page that asks for the pixel ratio draws only as many pixels as are shown.
 - Dialogs in the settings window work with the keyboard: focus stays inside and starts on the safe choice, Escape cancels, Enter adds a web page.
-- Closing Nouwall leaves the Windows background as you set it: it no longer replaces a plain colour or a picture whose file is gone, and no longer ends a slideshow.
+- Closing Nouwall leaves the Windows background as you set it: it no longer replaces a plain colour or a picture whose file is gone, and no longer ends a slideshow or Spotlight.
 - Closing Nouwall no longer waits for other programs that hang. The log says how long each step of closing took.
 - Nouwall keeps running when signing out of Windows is cancelled.
 - On Windows 11 24H2 and later, wallpapers are placed right below the desktop icons and above the static wallpaper, which could cover them before, and are put back when Explorer changes that order. This is written from public descriptions and not tested on 24H2 yet.
