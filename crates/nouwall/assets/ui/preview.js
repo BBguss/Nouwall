@@ -1,6 +1,6 @@
 // The live preview on the Library screen and the small pictures in the lists.
 // Nothing runs while the window is hidden or another screen is open.
-import { clamp, cssFilter, kindOf, moved, place, renderSize } from './logic.js';
+import { clamp, cssFilter, kindOf, moved, place, renderSize, shownAdjust } from './logic.js';
 import { $, $$, KIND_ICON, call, chip, entry, esc, icon, libUrl, quiet, t, titleOf, ui } from './page.js';
 
 // ---------- shaders (WebGL2 for GLSL, WebGPU for WGSL) ----------
@@ -330,7 +330,7 @@ function update() {
   }
   const l = live;
   if (!l || !l.el || !l.el.isConnected) return;
-  if (e.can_adjust) l.el.style.filter = cssFilter(draft.adjust, box.clientHeight);
+  if (e.can_adjust) l.el.style.filter = cssFilter(shownAdjust(e, draft.adjust), box.clientHeight);
   if (l.kind === 'web') {
     const lw = m.width / draft.display.zoom;
     Object.assign(l.el.style, { left: 0, top: 0, width: lw + 'px', height: m.height / draft.display.zoom + 'px', transform: `scale(${box.clientWidth / lw})` });

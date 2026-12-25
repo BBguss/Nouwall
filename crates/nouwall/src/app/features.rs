@@ -112,6 +112,7 @@ impl Features {
             "used": self.recent.last_used(&e.id),
             "adjust": m.adjust,
             "can_adjust": Adjust::supported(m.kind),
+            "can_blur": Adjust::supported(m.kind),
             "playback": m.playback,
             "motion": m.motion,
             "slideshow": m.slideshow,

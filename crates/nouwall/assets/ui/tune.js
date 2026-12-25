@@ -126,8 +126,8 @@ function soundNote(e) {
 
 const DRAW = {
   params: e => (e.sound ? `<div class="wide">${soundNote(e)}</div>` : '') + e.params.map(paramHtml).join(''),
-  colour: () => slider('adjust.brightness', t('adj.brightness'), 0, 2, 0.05) + slider('adjust.contrast', t('adj.contrast'), 0, 2, 0.05) + slider('adjust.saturation', t('adj.saturation'), 0, 2, 0.05)
-    + slider('adjust.dim', t('adj.dim'), 0, 0.9, 0.05, t('adj.dim.hint')) + slider('adjust.blur', t('adj.blur'), 0, 5, 0.1),
+  colour: e => slider('adjust.brightness', t('adj.brightness'), 0, 2, 0.05) + slider('adjust.contrast', t('adj.contrast'), 0, 2, 0.05) + slider('adjust.saturation', t('adj.saturation'), 0, 2, 0.05)
+    + slider('adjust.dim', t('adj.dim'), 0, 0.9, 0.05, t('adj.dim.hint')) + (e.can_blur ? slider('adjust.blur', t('adj.blur'), 0, 5, 0.1) : ''),
   display(e) {
     if (e.kind === 'shader') return resolutionHtml(e);
     if (e.kind === 'web') return slider('display.zoom', t('lib.zoom'), 0.5, 2, 0.05, t('lib.zoom.hint'));
