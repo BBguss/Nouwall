@@ -9,7 +9,7 @@ use std::sync::Arc;
 use nouwall_core::package::title_from;
 use nouwall_core::watch::Watch;
 use nouwall_core::{
-    channels, search, write_atomic, Adjust, Director, Manifest, MonitorStatus, Motion, Param, Playback, Playlist, Query, ShaderError,
+    channels, search, write_atomic, Adjust, Director, HotkeyProblem, MonitorStatus, Motion, Param, Playback, Playlist, Query, ShaderError,
     Showing, Slideshow, Status, Step, Values,
 };
 use serde::de::DeserializeOwned;
@@ -28,10 +28,12 @@ pub(super) struct Features {
     rotation: String,
     /// Decision per monitor index.
     showing: BTreeMap<usize, Showing>,
-    hotkey_problems: Vec<String>,
+    hotkey_problems: Vec<HotkeyProblem>,
     /// Files of the shaders on screen, by library id.
     watches: BTreeMap<String, Watch>,
     shader_errors: BTreeMap<String, Vec<ShaderError>>,
+    /// When a shader was reloaded because its files changed, in Unix seconds.
+    reloaded: BTreeMap<String, u64>,
     params: BTreeMap<String, Vec<Param>>,
     /// Set to stop the import or export that is running.
     job: Option<Arc<AtomicBool>>,
@@ -54,6 +56,11 @@ impl Features {
 
     pub(super) fn muted(&self, monitor: usize) -> bool {
         self.showing(monitor).is_some_and(|s| s.muted)
+    }
+
+    /// Hotkeys that do not work, with the reason.
+    pub(super) fn hotkey_problems(&self) -> &[HotkeyProblem] {
+        &self.hotkey_problems
     }
 
     /// An import or export is running.
@@ -82,6 +89,7 @@ impl Features {
             "params": self.params.get(&e.id),
             "values": m.values,
             "errors": self.shader_errors.get(&e.id),
+            "reloaded": self.reloaded.get(&e.id),
         })
     }
 }
@@ -140,7 +148,7 @@ impl App {
 
     pub(super) fn feature_problems(&self) -> Vec<String> {
         let f = &self.features;
-        let mut out = f.hotkey_problems.clone();
+        let mut out: Vec<String> = f.hotkey_problems().iter().map(ToString::to_string).collect();
         out.extend(self.config.rule_problems());
         for (id, errors) in &f.shader_errors {
             if let Some(e) = errors.first() {
@@ -157,7 +165,7 @@ impl App {
     }
 
     /// Next or previous wallpaper of the playlists on `target`.
-    fn step(&mut self, step: Step, target: &MonitorTarget) -> bool {
+    pub(super) fn step(&mut self, step: Step, target: &MonitorTarget) -> bool {
         let exists = |id: &str| self.entries.iter().any(|e| e.id == id);
         let now = environment::moment(&self.config);
         let moved = self.features.director.step(&self.config, target, &self.hw.monitors, step, &now, &exists);
@@ -262,6 +270,7 @@ impl App {
         if errors.is_empty() {
             log::info!("{id} changed on disk, reloading");
             self.features.shader_errors.remove(id);
+            self.features.reloaded.insert(id.into(), commands::unix_now());
             self.rescan_library();
             self.restart(id);
         } else {
@@ -279,6 +288,35 @@ impl App {
             h.renderer = None;
         }
         self.load_wallpapers(false);
+    }
+
+    /// Take over a changed `wallpaper.toml` where the wallpaper is showing. Values,
+    /// colours and placement change while it runs; anything else starts it again.
+    pub(super) fn refresh_wallpaper(&mut self, id: &str) {
+        let (Ok(new), Some(at)) = (self.library.get(id), self.entries.iter().position(|e| e.id == id)) else {
+            return self.rescan_library();
+        };
+        let old = std::mem::replace(&mut self.entries[at], new);
+        let new = self.entries[at].manifest.clone();
+        // This is not an edit to reload.
+        self.features.watches.remove(id);
+        if old.manifest.restarts_for(&new) {
+            self.rescan_library();
+            return self.restart(id);
+        }
+        for i in 0..self.hosts.len() {
+            if self.hosts[i].wallpaper.as_deref() != Some(id) {
+                continue;
+            }
+            let opts = self.options(&self.hosts[i].monitor, Some(&new));
+            if let Some(r) = self.hosts[i].renderer.as_mut() {
+                r.update(&opts);
+                r.set_display(&new.display.sanitized(), &opts);
+                r.set_manifest(&new);
+                self.hosts[i].next = Some(Instant::now());
+            }
+        }
+        self.watch_shaders();
     }
 
     // ---------- work away from the engine loop ----------
@@ -475,19 +513,19 @@ impl App {
             "schedule" => self.change_config(|c| arg(args, "rules").map(|r| c.schedule = r).map(|()| Value::Null)),
             "app_rules" => self.change_config(|c| arg(args, "rules").map(|r| c.app_rules = r).map(|()| Value::Null)),
             "hotkeys" => self.change_config(|c| arg(args, "hotkeys").map(|h| c.hotkeys = h).map(|()| Value::Null)),
-            "display" => self.change_entry(args, true, |m| arg(args, "display").map(|d: Display| m.display = d.sanitized())),
-            "favourite" => self.change_entry(args, false, |m| arg(args, "on").map(|on| m.favourite = on)),
-            "tags" => self.change_entry(args, false, |m| arg(args, "tags").map(|t: Vec<String>| m.tags = search::clean_tags(t))),
-            "adjust" => self.change_entry(args, true, |m| arg(args, "adjust").map(|a: Adjust| m.adjust = a.sanitized())),
-            "motion" => self.change_entry(args, true, |m| arg(args, "motion").map(|v: Motion| m.motion = v.sanitized())),
-            "playback" => self.change_entry(args, true, |m| arg::<Playback>(args, "playback").map(|p| m.playback = p)),
-            "slideshow" => self.change_entry(args, true, |m| arg::<Slideshow>(args, "slideshow").map(|s| m.slideshow = Some(s))),
+            "display" => self.change_entry(args, |m| arg(args, "display").map(|d: Display| m.display = d.sanitized())),
+            "favourite" => self.change_entry(args, |m| arg(args, "on").map(|on| m.favourite = on)),
+            "tags" => self.change_entry(args, |m| arg(args, "tags").map(|t: Vec<String>| m.tags = search::clean_tags(t))),
+            "adjust" => self.change_entry(args, |m| arg(args, "adjust").map(|a: Adjust| m.adjust = a.sanitized())),
+            "motion" => self.change_entry(args, |m| arg(args, "motion").map(|v: Motion| m.motion = v.sanitized())),
+            "playback" => self.change_entry(args, |m| arg::<Playback>(args, "playback").map(|p| m.playback = p)),
+            "slideshow" => self.change_entry(args, |m| arg::<Slideshow>(args, "slideshow").map(|s| m.slideshow = Some(s))),
             "values" => self.set_values(args),
             _ => return None,
         })
     }
 
-    fn change_config(&mut self, change: impl FnOnce(&mut Config) -> Result<Value, String>) -> Result<Value, String> {
+    pub(super) fn change_config(&mut self, change: impl FnOnce(&mut Config) -> Result<Value, String>) -> Result<Value, String> {
         let result = change(&mut self.config)?;
         self.config.bind_monitors(&self.hw.monitors);
         self.apply_rules();
@@ -510,22 +548,16 @@ impl App {
         Ok(Value::Null)
     }
 
-    fn change_entry(&mut self, args: &Value, restart: bool, change: impl FnOnce(&mut Manifest) -> Result<(), String>) -> Result<Value, String> {
+    fn change_entry(&mut self, args: &Value, change: impl FnOnce(&mut Manifest) -> Result<(), String>) -> Result<Value, String> {
         let id: String = arg(args, "id")?;
         commands::edit_manifest(&self.library, &id, change)?;
-        self.rescan_library();
-        // Our own change of wallpaper.toml is not an edit to reload.
-        self.features.watches.remove(&id);
-        if restart {
-            self.restart(&id);
-        }
-        self.watch_shaders();
+        self.refresh_wallpaper(&id);
         Ok(Value::Null)
     }
 
     fn set_values(&mut self, args: &Value) -> Result<Value, String> {
         let shader = Shader::read(&self.library.get(&arg::<String>(args, "id")?).map_err(|e| e.to_string())?)?;
-        self.change_entry(args, true, |m| shader.merge(&mut m.values, arg(args, "values")?))
+        self.change_entry(args, |m| shader.merge(&mut m.values, arg(args, "values")?))
     }
 
     /// Source of a shader for the preview, with the saved values or the ones given.

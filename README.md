@@ -114,7 +114,7 @@ nouwallctl params <id>               parameters of a shader
 nouwallctl set <id> name=value ...   change them (name= puts back the default)
 
 nouwallctl playlist [list]
-nouwallctl playlist set <name> <id> ... [--every MINUTES] [--shuffle]
+nouwallctl playlist set <name> <id> ... [--every MINUTES] [--fade SECONDS] [--shuffle]
 nouwallctl playlist apply <playlist> [--monitor N]
 nouwallctl playlist remove <playlist>
 nouwallctl next | previous [--monitor N]
@@ -148,6 +148,9 @@ volume = 0.5
 suppress_warnings = false
 check_updates = false      # ask GitHub once a day for a newer release
 still_on_quit = false      # keep the last frame as Windows wallpaper after quitting
+crossfade = true           # fade between wallpapers; never on battery or low-tier devices
+span = false               # one wallpaper over all monitors: the one of the primary monitor
+sound_reaction = false     # let shaders react to the sound the computer plays
 # tier_override = "mid"
 ```
 
@@ -163,6 +166,7 @@ name = "Calm"
 items = ["silk", "dunes", "bokeh"]
 order = "shuffle"          # sequence | shuffle (nothing repeats before all were shown)
 interval_minutes = 30      # 0 = only change by hand
+fade_seconds = 1.0         # 0 = no fade, at most 10
 
 # The first rule that matches wins; without a match the monitor shows what you applied.
 [[schedule]]

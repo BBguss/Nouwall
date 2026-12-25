@@ -99,7 +99,7 @@ nouwallctl params <id>               parameter sebuah shader
 nouwallctl set <id> nama=nilai ...   ubah parameter (nama= mengembalikan nilai bawaan)
 
 nouwallctl playlist [list]
-nouwallctl playlist set <nama> <id> ... [--every MENIT] [--shuffle]
+nouwallctl playlist set <nama> <id> ... [--every MENIT] [--fade DETIK] [--shuffle]
 nouwallctl playlist apply <playlist> [--monitor N]
 nouwallctl playlist remove <playlist>
 nouwallctl next | previous [--monitor N]
@@ -130,6 +130,7 @@ name = "Tenang"
 items = ["silk", "dunes", "bokeh"]
 order = "shuffle"          # sequence | shuffle
 interval_minutes = 30      # 0 = hanya diganti manual
+fade_seconds = 1.0         # lama transisi, 0 = tanpa transisi, paling lama 10
 
 [[schedule]]               # aturan pertama yang cocok dipakai
 from = "20:00"             # boleh melewati tengah malam

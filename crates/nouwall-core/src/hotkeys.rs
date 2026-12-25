@@ -36,6 +36,23 @@ pub enum HotkeyAction {
     Pause,
 }
 
+/// A hotkey that does not work.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct HotkeyProblem {
+    pub action: HotkeyAction,
+    /// The combination as the user wrote it.
+    pub text: String,
+    /// Why, as the end of a sentence.
+    pub message: String,
+}
+
+impl fmt::Display for HotkeyProblem {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        let Self { text, message, .. } = self;
+        f.write_str(&tr!("Hotkey {text} does not work: {message}", "Hotkey {text} tidak berfungsi: {message}"))
+    }
+}
+
 /// Modifier bits as `RegisterHotKey` takes them.
 pub const MOD_ALT: u32 = 1;
 pub const MOD_CTRL: u32 = 2;

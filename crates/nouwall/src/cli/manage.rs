@@ -1,6 +1,7 @@
 //! Commands that look after the library, playlists and the running engine.
 
 use std::path::{Path, PathBuf};
+use std::str::FromStr;
 use std::time::Duration;
 
 use nouwall_core::params::{ParamKind, Resolved};
@@ -17,7 +18,7 @@ pub struct Args<'a>(pub &'a [String]);
 
 impl<'a> Args<'a> {
     /// Options followed by a value.
-    const VALUES: [&'static str; 7] = ["--monitor", "--search", "--tag", "--kind", "--sort", "--every", "--seconds"];
+    const VALUES: [&'static str; 8] = ["--monitor", "--search", "--tag", "--kind", "--sort", "--every", "--seconds", "--fade"];
 
     pub fn flag(&self, name: &str) -> bool {
         self.0.iter().any(|a| a == name)
@@ -34,13 +35,13 @@ impl<'a> Args<'a> {
         self.0.iter().enumerate().filter(|(i, a)| !a.starts_with("--") && !follows(*i)).map(|(_, a)| a.as_str()).collect()
     }
 
-    fn number(&self, name: &str) -> Result<Option<u32>, String> {
+    fn number<T: FromStr>(&self, name: &str) -> Result<Option<T>, String> {
         let Some(text) = self.value(name) else { return Ok(None) };
         text.parse().map(Some).map_err(|_| tr!("{name} needs a number, not \"{text}\"", "{name} perlu angka, bukan \"{text}\""))
     }
 
     pub fn monitor(&self) -> Result<MonitorTarget, String> {
-        Ok(self.number("--monitor")?.map_or(MonitorTarget::ALL, |n| MonitorTarget::Index(n as usize)))
+        Ok(self.number("--monitor")?.map_or(MonitorTarget::ALL, MonitorTarget::Index))
     }
 }
 
@@ -270,6 +271,7 @@ fn playlist(out: &Out, args: &Args) -> Done {
                 items: items.iter().map(ToString::to_string).collect(),
                 order: if args.flag("--shuffle") { Order::Shuffle } else { Order::Sequence },
                 interval_minutes: args.number("--every")?.unwrap_or(old.interval_minutes),
+                fade_seconds: args.number("--fade")?.unwrap_or(old.fade_seconds),
                 ..old
             });
             out.line(tr!("playlist \"{id}\" saved", "playlist \"{id}\" disimpan"));
@@ -289,7 +291,7 @@ fn playlist(out: &Out, args: &Args) -> Done {
         _ => {
             return usage(
                 out,
-                "playlist [list] | set <name> <id> ... [--every MINUTES] [--shuffle] | apply <playlist> [--monitor N] | remove <playlist>",
+                "playlist [list] | set <name> <id> ... [--every MINUTES] [--fade SECONDS] [--shuffle] | apply <playlist> [--monitor N] | remove <playlist>",
             )
         }
     }
