@@ -1260,7 +1260,7 @@ impl App {
     }
 
     fn parent_hwnd(&self) -> Option<Hwnd> {
-        self.settings.as_ref().map(|s| Hwnd(s.hwnd))
+        self.settings.as_ref().map(|s| Hwnd(s.hwnd()))
     }
 
     fn ipc_command(&mut self, cmd: &str, args: &Value) -> Result<Value, String> {
@@ -1439,6 +1439,7 @@ impl App {
                 }
                 settings::WindowEvent::Closed => {
                     self.settings = None;
+                    log::info!("settings window closed");
                     self.update_efficiency();
                 }
                 settings::WindowEvent::Dragging(over) => self.emit("drag", &json!(over)),
@@ -1570,9 +1571,7 @@ impl App {
             self.render_due(Instant::now());
         }
         let mut steps = Steps::begin();
-        if let Some(s) = self.settings.take() {
-            s.close();
-        }
+        self.settings = None;
         steps.done("settings window closed");
         self.hosts.iter_mut().for_each(Host::finish_change);
         // There is no time for this when Windows signs out.
