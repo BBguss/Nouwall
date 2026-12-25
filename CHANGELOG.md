@@ -83,6 +83,7 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Closing Nouwall no longer waits for other programs that hang. The log says how long each step of closing took.
 - Nouwall keeps running when signing out of Windows is cancelled.
 - On Windows 11 24H2 and later, wallpapers are placed right below the desktop icons and above the static wallpaper, which could cover them before, and are put back when Explorer changes that order. This is written from public descriptions and not tested on 24H2 yet.
+- `nouwallctl capture` and the frame kept as Windows wallpaper show what is on each monitor while a wallpaper changes, with one picture per monitor.
 - "Start with Windows" keeps working after the nouwall folder was moved or a new version was unpacked elsewhere: it follows the copy you start.
 - A repeated error no longer fills the log file: the same message is written at most once a minute, and the log is rotated while Nouwall runs.
 
