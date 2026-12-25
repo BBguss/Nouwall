@@ -345,7 +345,8 @@ pre.code { margin: 0; padding: 12px 14px; border-radius: var(--r-sm); background
   <symbol id="i-wave" viewBox="0 0 24 24"><path d="M2 12c2.5-5 5-5 7.5 0s5 5 7.5 0 3.5-3 5-2"/></symbol>
   <symbol id="i-sparkles" viewBox="0 0 24 24"><path d="m12 3 1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9L12 3Z"/><path d="M5 3v4M3 5h4M19 17v4M17 19h4"/></symbol>
   <symbol id="i-film" viewBox="0 0 24 24"><rect x="2" y="2" width="20" height="20" rx="2.5"/><path d="M7 2v20M17 2v20M2 12h20M2 7h5M2 17h5M17 17h5M17 7h5"/></symbol>
-  <symbol id="i-globe" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M2 12h20M12 2a15 15 0 0 1 4 10 15 15 0 0 1-4 10 15 15 0 0 1-4-10 15 15 0 0 1 4-10Z"/></symbol>
+  <symbol id="i-image" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2.5"/><circle cx="9" cy="9" r="2"/><path d="m21 15-4.6-4.6L5 21"/></symbol>
+<symbol id="i-globe" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M2 12h20M12 2a15 15 0 0 1 4 10 15 15 0 0 1-4 10 15 15 0 0 1-4-10 15 15 0 0 1 4-10Z"/></symbol>
   <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
   <symbol id="i-folder" viewBox="0 0 24 24"><path d="M4 20h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.7-.9l-.8-1.2A2 2 0 0 0 7.9 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/></symbol>
   <symbol id="i-link" viewBox="0 0 24 24"><path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7"/><path d="M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7"/></symbol>
@@ -467,6 +468,7 @@ pre.code { margin: 0; padding: 12px 14px; border-radius: var(--r-sm); background
                   <button data-filter="shader" aria-pressed="false" data-i18n="kind.shader"></button>
                   <button data-filter="video" aria-pressed="false" data-i18n="kind.video"></button>
                   <button data-filter="web" aria-pressed="false" data-i18n="kind.web"></button>
+            <button data-filter="image" aria-pressed="false" data-i18n="kind.image"></button>
                 </div>
               </div>
             </div>
@@ -660,7 +662,7 @@ addEventListener('nouwall:resume', start);</pre></div>
       'sub.hardware': 'What this device can do and the limits nouwall uses', 'sub.settings': 'Power saving, audio, language and behaviour',
       'sub.about': 'Version, file locations and how to make wallpapers',
       pause: 'Pause', resume: 'Resume',
-      'kind.shader': 'Shader', 'kind.video': 'Video', 'kind.web': 'Web', 'kind.webpage': 'Web page', 'filter.all': 'All',
+      'kind.shader': 'Shader', 'kind.video': 'Video', 'kind.web': 'Web', 'kind.image': 'Picture', 'kind.webpage': 'Web page', 'filter.all': 'All',
       'lib.fit': 'Fit', 'fit.cover': 'Fill', 'fit.contain': 'Fit', 'fit.stretch': 'Stretch', 'fit.center': 'Original',
       'fit.cover.hint': 'Fill the screen and crop what does not fit', 'fit.contain.hint': 'Show the whole video with black bars',
       'fit.stretch.hint': 'Stretch to the whole screen', 'fit.center.hint': 'Native pixel size, centred',
@@ -680,13 +682,13 @@ addEventListener('nouwall:resume', start);</pre></div>
       'lib.live': 'Live preview', 'lib.render': 'Render {w}×{h}', 'lib.webZoom': '{w}×{h} · zoom {n}%',
       'lib.activeOn': 'Active on {list}', 'lib.by': 'by {name}', 'lib.load': 'load {n}/5', 'lib.online': 'online', 'lib.delete': 'Remove from library',
       'lib.noVideo': 'This codec cannot be previewed here. The wallpaper can still be applied.', 'lib.noPreview': 'Preview unavailable: {msg}',
-      'imp.button': 'Import', 'imp.file': 'File', 'imp.file.sub': 'Video, .glsl, .wgsl or .html', 'imp.folder': 'Folder', 'imp.folder.sub': 'A web page or a whole wallpaper folder',
+      'imp.button': 'Import', 'imp.file': 'File', 'imp.file.sub': 'Video, picture, shader, .html or .zip', 'imp.folder': 'Folder', 'imp.folder.sub': 'A web page, pictures or a wallpaper folder',
       'imp.url': 'Web address', 'imp.url.sub': 'A page from the internet',
       'mon.layout': 'Screen layout', 'mon.layout.sub': 'Monitor positions as set in Windows display settings', 'mon.none': 'No monitors detected.',
       'mon.primary': 'Primary', 'mon.noRenderer': 'no renderer', 'mon.running': 'Running', 'mon.res': 'Resolution', 'mon.refresh': 'Refresh', 'mon.device': 'Device',
       'mon.noWallpaper': 'No wallpaper', 'mon.pick': 'Choose wallpaper', 'mon.count': '{n} monitor(s)', 'mon.notAttached': 'Desktop not attached yet',
       'pause.user': 'Paused manually', 'pause.locked': 'Screen locked', 'pause.display_off': 'Display off', 'pause.fullscreen': 'Full-screen app',
-      'pause.maximized': 'Maximized window', 'pause.battery': 'On battery',
+      'pause.maximized': 'Maximized window', 'pause.battery': 'On battery', 'pause.app': 'App rule',
       'hw.tierChip': 'Hardware tier', 'hw.override': 'Tier in use', 'hw.auto': 'Automatic', 'hw.forceLow': 'Force Low', 'hw.forceMid': 'Force Mid', 'hw.forceHigh': 'Force High',
       'hw.detected': 'Tier {t} detected', 'hw.forced': 'Tier {t} (forced)', 'hw.autoWas': 'Automatic detection: {t}', 'hw.limitsUsed': 'These limits drive the warnings and render quality',
       'hw.maxVideo': 'Max video', 'hw.shader': 'Shader', 'hw.fpsCap': 'frame rate cap', 'hw.scale': 'Render scale', 'hw.scaleSub': 'shader resolution',
@@ -727,7 +729,7 @@ addEventListener('nouwall:resume', start);</pre></div>
       'del.title': 'Remove wallpaper?', 'del.lead': '"{title}" and its files will be removed from the library.', 'del.ok': 'Remove',
       'toast.applied': '{title} applied', 'toast.saved': 'Display saved', 'toast.tier': 'Tier updated', 'toast.rescan': 'Hardware scanned again',
       'toast.removed': 'Wallpaper removed', 'toast.imported': '{title} imported', 'toast.importedWarn': '{title} imported. {warn}',
-      'toast.copied': 'Location copied', 'toast.copyFail': 'Cannot copy to the clipboard', 'toast.shaderRead': 'Cannot read the shader file',
+      'toast.copied': 'Location copied', 'toast.copyFail': 'Cannot copy to the clipboard',
     },
     id: {
       'brand.sub': 'Live wallpaper', 'nav.label': 'Navigasi', 'nav.menu': 'Menu', loading: 'Memuat...',
@@ -736,7 +738,7 @@ addEventListener('nouwall:resume', start);</pre></div>
       'sub.hardware': 'Kemampuan perangkat dan batas yang dipakai nouwall', 'sub.settings': 'Hemat daya, audio, bahasa, dan perilaku aplikasi',
       'sub.about': 'Versi, lokasi berkas, dan panduan membuat wallpaper',
       pause: 'Jeda', resume: 'Lanjutkan',
-      'kind.shader': 'Shader', 'kind.video': 'Video', 'kind.web': 'Web', 'kind.webpage': 'Halaman web', 'filter.all': 'Semua',
+      'kind.shader': 'Shader', 'kind.video': 'Video', 'kind.web': 'Web', 'kind.image': 'Gambar', 'kind.webpage': 'Halaman web', 'filter.all': 'Semua',
       'lib.fit': 'Tampilan', 'fit.cover': 'Isi', 'fit.contain': 'Pas', 'fit.stretch': 'Regang', 'fit.center': 'Asli',
       'fit.cover.hint': 'Isi layar, potong bagian yang tidak muat', 'fit.contain.hint': 'Tampilkan utuh dengan bilah hitam',
       'fit.stretch.hint': 'Regangkan ke seluruh layar', 'fit.center.hint': 'Ukuran piksel asli di tengah',
@@ -756,13 +758,13 @@ addEventListener('nouwall:resume', start);</pre></div>
       'lib.live': 'Pratinjau langsung', 'lib.render': 'Render {w}×{h}', 'lib.webZoom': '{w}×{h} · zoom {n}%',
       'lib.activeOn': 'Aktif di {list}', 'lib.by': 'oleh {name}', 'lib.load': 'beban {n}/5', 'lib.online': 'online', 'lib.delete': 'Hapus dari library',
       'lib.noVideo': 'Codec video ini tidak bisa dipratinjau di sini. Wallpaper tetap bisa dipasang.', 'lib.noPreview': 'Pratinjau tidak tersedia: {msg}',
-      'imp.button': 'Impor', 'imp.file': 'File', 'imp.file.sub': 'Video, .glsl, .wgsl, atau .html', 'imp.folder': 'Folder', 'imp.folder.sub': 'Halaman web atau satu folder wallpaper',
+      'imp.button': 'Impor', 'imp.file': 'File', 'imp.file.sub': 'Video, gambar, shader, .html, atau .zip', 'imp.folder': 'Folder', 'imp.folder.sub': 'Halaman web, gambar, atau folder wallpaper',
       'imp.url': 'Alamat web', 'imp.url.sub': 'Halaman dari internet',
       'mon.layout': 'Susunan layar', 'mon.layout.sub': 'Posisi monitor sesuai pengaturan tampilan Windows', 'mon.none': 'Tidak ada monitor terdeteksi.',
       'mon.primary': 'Utama', 'mon.noRenderer': 'tidak ada renderer', 'mon.running': 'Berjalan', 'mon.res': 'Resolusi', 'mon.refresh': 'Refresh', 'mon.device': 'Perangkat',
       'mon.noWallpaper': 'Tidak ada wallpaper', 'mon.pick': 'Pilih wallpaper', 'mon.count': '{n} monitor', 'mon.notAttached': 'Desktop belum terpasang',
       'pause.user': 'Dijeda manual', 'pause.locked': 'Layar terkunci', 'pause.display_off': 'Layar mati', 'pause.fullscreen': 'Aplikasi layar penuh',
-      'pause.maximized': 'Jendela dimaksimalkan', 'pause.battery': 'Memakai baterai',
+      'pause.maximized': 'Jendela dimaksimalkan', 'pause.battery': 'Memakai baterai', 'pause.app': 'Aturan aplikasi',
       'hw.tierChip': 'Tier hardware', 'hw.override': 'Tier yang dipakai', 'hw.auto': 'Otomatis', 'hw.forceLow': 'Paksa Low', 'hw.forceMid': 'Paksa Mid', 'hw.forceHigh': 'Paksa High',
       'hw.detected': 'Tier {t} terdeteksi', 'hw.forced': 'Tier {t} (dipaksa)', 'hw.autoWas': 'Deteksi otomatis: {t}', 'hw.limitsUsed': 'Batas di bawah dipakai untuk peringatan dan kualitas render',
       'hw.maxVideo': 'Video maksimal', 'hw.shader': 'Shader', 'hw.fpsCap': 'batas frame rate', 'hw.scale': 'Skala render', 'hw.scaleSub': 'resolusi shader',
@@ -803,7 +805,7 @@ addEventListener('nouwall:resume', start);</pre></div>
       'del.title': 'Hapus wallpaper?', 'del.lead': '"{title}" dan berkasnya akan dihapus dari library.', 'del.ok': 'Hapus',
       'toast.applied': '{title} dipasang', 'toast.saved': 'Tampilan disimpan', 'toast.tier': 'Tier diperbarui', 'toast.rescan': 'Hardware dipindai ulang',
       'toast.removed': 'Wallpaper dihapus', 'toast.imported': '{title} diimpor', 'toast.importedWarn': '{title} diimpor. {warn}',
-      'toast.copied': 'Lokasi disalin', 'toast.copyFail': 'Tidak bisa menyalin ke clipboard', 'toast.shaderRead': 'Berkas shader tidak terbaca',
+      'toast.copied': 'Lokasi disalin', 'toast.copyFail': 'Tidak bisa menyalin ke clipboard',
     },
   };
   // Built-in samples ship with English text; show them in the active language.
@@ -852,7 +854,7 @@ addEventListener('nouwall:resume', start);</pre></div>
   const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const icon = (id, cls = 'i') => `<svg class="${cls}"><use href="#i-${id}"/></svg>`;
   const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
-  const KIND_ICON = { shader: 'sparkles', video: 'film', web: 'globe' };
+  const KIND_ICON = { shader: 'sparkles', video: 'film', web: 'globe', image: 'image' };
   const kindName = k => t('kind.' + k);
   const SEV_ICON = { critical: 'octagon', warn: 'alert', info: 'info' };
   const TABS = ['library', 'monitors', 'hardware', 'settings', 'about'];
@@ -902,6 +904,7 @@ addEventListener('nouwall:resume', start);</pre></div>
   const GLSL_HEAD = `#version 300 es
 precision highp float; precision highp int;
 uniform vec3 iResolution; uniform float iTime; uniform float iTimeDelta; uniform int iFrame; uniform vec4 iMouse; uniform vec4 iDate;
+uniform sampler2D iChannel0; uniform sampler2D iChannel1; uniform sampler2D iChannel2; uniform sampler2D iChannel3; uniform vec3 iChannelResolution[4];
 out vec4 nouwall_frag_color;
 `;
   const GLSL_TAIL = `
@@ -920,15 +923,8 @@ struct NouwallUniforms { resolution: vec3<f32>, time: f32, mouse: vec4<f32>, tim
   return vec4<f32>(c.rgb, 1.0);
 }`;
   const isWgsl = e => /\.wgsl$/i.test(e.entry);
-  const srcCache = new Map();
-  async function shaderSource(e) {
-    if (!srcCache.has(e.id)) {
-      const r = await fetch(libUrl(e));
-      if (!r.ok) throw new Error(t('toast.shaderRead'));
-      srcCache.set(e.id, await r.text());
-    }
-    return srcCache.get(e.id);
-  }
+  // The engine fills in the saved parameter values.
+  const shaderSource = e => call('shader', { id: e.id });
   function dateVec() { const d = new Date(); return [d.getFullYear(), d.getMonth(), d.getDate(), d.getHours() * 3600 + d.getMinutes() * 60 + d.getSeconds() + d.getMilliseconds() / 1000]; }
 
   function glProgram(gl, src) {
@@ -1042,11 +1038,24 @@ struct NouwallUniforms { resolution: vec3<f32>, time: f32, mouse: vec4<f32>, tim
     while (thumbQueue.length) {
       const e = thumbQueue.shift();
       let url = null;
-      try { url = e.kind === 'video' ? await videoThumb(e) : await shaderThumb(e); } catch (_) { url = null; }
+      try { url = e.kind === 'video' ? await videoThumb(e) : e.kind === 'image' ? await imageThumb(e) : await shaderThumb(e); } catch (_) { url = null; }
       thumbs.set(e.id, url);
       if (url) $$(`[data-thumb="${CSS.escape(e.id)}"]`).forEach(el => { el.innerHTML = `<img alt="" src="${url}">` + (el.dataset.on ? `<span class="on">${icon('check')}</span>` : ''); });
     }
     thumbBusy = false;
+  }
+  /** `source` (w x h pixels) cropped to thumbnail size. */
+  function smallCopy(source, w, h) {
+    const c = document.createElement('canvas'); c.width = TW; c.height = TH;
+    const r = place({ fit: 'cover', zoom: 1 }, w || TW, h || TH, TW, TH);
+    c.getContext('2d').drawImage(source, r.x, r.y, r.w, r.h);
+    return c.toDataURL('image/jpeg', 0.8);
+  }
+  async function imageThumb(e) {
+    const i = new Image();
+    i.src = libUrl(e);
+    await i.decode();
+    return smallCopy(i, i.naturalWidth, i.naturalHeight);
   }
   function videoThumb(e) {
     return new Promise((res, rej) => {
@@ -1056,10 +1065,7 @@ struct NouwallUniforms { resolution: vec3<f32>, time: f32, mouse: vec4<f32>, tim
       v.onloadedmetadata = () => { v.currentTime = Math.min(2, (v.duration || 4) / 3); };
       v.onseeked = () => {
         clearTimeout(done);
-        const c = document.createElement('canvas'); c.width = TW; c.height = TH;
-        const r = place({ fit: 'cover', zoom: 1 }, v.videoWidth || TW, v.videoHeight || TH, TW, TH);
-        c.getContext('2d').drawImage(v, r.x, r.y, r.w, r.h);
-        const url = c.toDataURL('image/jpeg', 0.8);
+        const url = smallCopy(v, v.videoWidth, v.videoHeight);
         v.removeAttribute('src'); v.load();
         res(url);
       };
@@ -1204,6 +1210,10 @@ struct NouwallUniforms { resolution: vec3<f32>, time: f32, mouse: vec4<f32>, tim
       v.onerror = () => { vp.innerHTML = vpMessage('film', t('lib.noVideo')) + vpBadges(); updatePreview(); };
       v.onloadedmetadata = updatePreview;
       vp.append(v);
+    } else if (e.kind === 'image') {
+      const i = document.createElement('img');
+      i.alt = ''; i.src = libUrl(e); i.onload = updatePreview;
+      vp.append(i);
     } else if (e.kind === 'shader') {
       const c = document.createElement('canvas');
       vp.append(c);
@@ -1235,9 +1245,10 @@ struct NouwallUniforms { resolution: vec3<f32>, time: f32, mouse: vec4<f32>, tim
     const vp = $('#viewport');
     vp.style.aspectRatio = `${m.width} / ${m.height}`;
     const vw = vp.clientWidth || 1, k = vw / m.width;
-    const v = vp.querySelector('video');
-    if (v && v.videoWidth) {
-      const r = place(draft, v.videoWidth, v.videoHeight, m.width, m.height);
+    const v = vp.querySelector(':scope > video, :scope > img');
+    const [sw, sh] = v ? [v.videoWidth || v.naturalWidth, v.videoHeight || v.naturalHeight] : [];
+    if (sw) {
+      const r = place(draft, sw, sh, m.width, m.height);
       Object.assign(v.style, { left: r.x * k + 'px', top: r.y * k + 'px', width: r.w * k + 'px', height: r.h * k + 'px' });
     }
     const f = vp.querySelector('iframe');
@@ -1249,7 +1260,7 @@ struct NouwallUniforms { resolution: vec3<f32>, time: f32, mouse: vec4<f32>, tim
     const res = $('#vpRes');
     if (res) {
       if (e.kind === 'shader') { const s = shaderScale(); res.textContent = t('lib.render', { w: Math.round(m.width * s), h: Math.round(m.height * s) }); }
-      else if (e.kind === 'video') { const [w, h] = renderSize(draft, m.width, m.height); res.textContent = t('lib.render', { w, h }); }
+      else if (e.kind !== 'web') { const [w, h] = renderSize(draft, m.width, m.height); res.textContent = t('lib.render', { w, h }); }
       else res.textContent = t('lib.webZoom', { w: m.width, h: m.height, n: Math.round((+draft.zoom || 1) * 100) });
     }
   }
@@ -1260,9 +1271,9 @@ struct NouwallUniforms { resolution: vec3<f32>, time: f32, mouse: vec4<f32>, tim
     const e = entry(selected);
     if (!e || !draft) return;
     const m = targetMonitor();
-    const isWeb = e.kind === 'web', isShader = e.kind === 'shader', isVideo = e.kind === 'video';
-    $('#ctlFit').hidden = !isVideo;
-    $('#ctlPanX').hidden = $('#ctlPanY').hidden = !isVideo;
+    const isWeb = e.kind === 'web', isShader = e.kind === 'shader', isMedia = e.kind === 'video' || e.kind === 'image';
+    $('#ctlFit').hidden = !isMedia;
+    $('#ctlPanX').hidden = $('#ctlPanY').hidden = !isMedia;
     $('#ctlZoom').hidden = isShader;
     $('#ctlRes').hidden = isWeb;
     $$('#fitSeg button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.fit === draft.fit)));
@@ -1583,7 +1594,7 @@ struct NouwallUniforms { resolution: vec3<f32>, time: f32, mouse: vec4<f32>, tim
     const id = pendingDelete;
     $('#delDlg').close();
     if (!id) return;
-    try { await call('remove', { id }); thumbs.delete(id); srcCache.delete(id); toast(t('toast.removed')); } catch (err) { toast(err.message, true); }
+    try { await call('remove', { id }); thumbs.delete(id); toast(t('toast.removed')); } catch (err) { toast(err.message, true); }
   };
 
   function afterImport(r) {
@@ -1592,6 +1603,9 @@ struct NouwallUniforms { resolution: vec3<f32>, time: f32, mouse: vec4<f32>, tim
     selected = r.id; store.set('nouwall.sel', r.id);
     toast(w ? t('toast.importedWarn', { title: r.title, warn: w.title }) : t('toast.imported', { title: r.title }));
   }
+  // Files dropped on the window.
+  on('imported', afterImport);
+  on('failed', msg => toast(msg, true, 12000));
   const closeMenu = () => { $('#importMenu').hidden = true; $('#importBtn').setAttribute('aria-expanded', 'false'); };
   $('#importBtn').onclick = ev => { ev.stopPropagation(); const m = $('#importMenu'); m.hidden = !m.hidden; $('#importBtn').setAttribute('aria-expanded', String(!m.hidden)); };
   document.addEventListener('click', ev => { if (!ev.target.closest('.menu-wrap')) closeMenu(); });
