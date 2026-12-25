@@ -13,3 +13,6 @@ toml = "1.1"
 thiserror = "2"
 # The shader front end wgpu uses, for compile errors with line numbers.
 naga = { version = "30", features = ["glsl-in", "wgsl-in"] }
+# Import and export of wallpapers. Pure Rust, only the deflate method.
+zip = { version = "9", default-features = false, features = ["deflate-flate2"] }
+flate2 = { version = "1", default-features = false, features = ["rust_backend"] }

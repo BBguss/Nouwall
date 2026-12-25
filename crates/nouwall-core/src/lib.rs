@@ -16,6 +16,7 @@ pub mod i18n;
 pub mod library;
 pub mod manifest;
 pub mod motion;
+pub mod package;
 pub mod params;
 pub mod pause;
 pub mod playback;

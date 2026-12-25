@@ -69,6 +69,10 @@ impl Library {
                 continue;
             }
             let id = dir.file_name().to_string_lossy().into_owned();
+            // An import in progress, or a folder some other program made.
+            if id.starts_with('.') {
+                continue;
+            }
             match self.get(&id) {
                 Ok(e) => entries.push(e),
                 Err(LibraryError::NotFound(_)) => {}
