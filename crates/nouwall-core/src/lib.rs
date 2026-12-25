@@ -10,6 +10,7 @@ pub mod i18n;
 pub mod library;
 pub mod manifest;
 pub mod pause;
+pub mod playlist;
 pub mod policy;
 pub mod safe_path;
 pub mod tier;
@@ -22,5 +23,6 @@ pub use hardware::{Codec, DecodeCaps, GpuInfo, GpuKind, HardwareInfo, MonitorInf
 pub use manifest::{Kind, Manifest, VideoMeta};
 pub use library::{Entry, Library, LibraryError};
 pub use pause::{Coverage, PauseInputs, PauseReason};
+pub use playlist::{Order, Playlist, Step};
 pub use policy::{Severity, Warning, WarningCode};
 pub use tier::{Budget, Profiles, Tier, TierReport};
