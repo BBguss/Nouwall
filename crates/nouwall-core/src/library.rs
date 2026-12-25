@@ -201,16 +201,7 @@ mod tests {
     }
 
     fn shader(title: &str) -> Manifest {
-        Manifest {
-            title: title.into(),
-            kind: Kind::Shader,
-            entry: "main.glsl".into(),
-            author: String::new(),
-            description: String::new(),
-            video: None,
-            shader_cost: None,
-            display: Default::default(),
-        }
+        Manifest::new(title, Kind::Shader, "main.glsl")
     }
 
     #[test]

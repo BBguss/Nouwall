@@ -1,7 +1,7 @@
 //! Playlists: an ordered or shuffled list of wallpapers that changes on a timer
 //! or by hand. The same rotation logic drives image slideshows.
 
-use std::collections::VecDeque;
+use std::collections::{HashSet, VecDeque};
 
 use serde::{Deserialize, Serialize};
 
@@ -111,6 +111,11 @@ impl Rotation {
         self.current.as_deref()
     }
 
+    /// When the current item was chosen, in the caller's clock.
+    pub fn changed_at(&self) -> u64 {
+        self.changed_at
+    }
+
     /// Bring the state in line with `items` (edited list, deleted wallpapers)
     /// and pick a first item when there is none.
     pub fn sync(&mut self, items: &[String], order: Order, now: u64) {
@@ -124,18 +129,16 @@ impl Rotation {
             self.past.clear();
             return;
         }
-        self.past.retain(|p| items.contains(p));
+        let known: HashSet<&str> = items.iter().map(String::as_str).collect();
+        self.past.retain(|p| known.contains(p.as_str()));
         match &self.current {
-            Some(c) if items.contains(c) => match order {
+            Some(c) if known.contains(c.as_str()) => match order {
                 Order::Sequence => self.follow_sequence(items),
                 Order::Shuffle => {
-                    self.upcoming.retain(|u| items.contains(u));
+                    self.upcoming.retain(|u| known.contains(u.as_str()));
                     // Items added since: somewhere in what is left of this round.
-                    let new: Vec<String> = items
-                        .iter()
-                        .filter(|i| Some(*i) != self.current.as_ref() && !self.upcoming.contains(i) && !self.past.contains(i))
-                        .cloned()
-                        .collect();
+                    let seen: HashSet<&String> = self.upcoming.iter().chain(&self.past).chain(&self.current).collect();
+                    let new: Vec<String> = items.iter().filter(|i| !seen.contains(i)).cloned().collect();
                     for item in new {
                         let at = self.rng.below(self.upcoming.len() + 1);
                         self.upcoming.insert(at, item);
@@ -157,12 +160,8 @@ impl Rotation {
     }
 
     fn refill(&mut self, items: &[String], order: Order) {
-        let mut round: Vec<String> = Vec::with_capacity(items.len());
-        for i in items {
-            if !round.contains(i) {
-                round.push(i.clone());
-            }
-        }
+        let mut seen = HashSet::new();
+        let mut round: Vec<String> = items.iter().filter(|i| seen.insert(i.as_str())).cloned().collect();
         if order == Order::Shuffle {
             self.rng.shuffle(&mut round);
             // The last item of one round must not open the next one.
@@ -210,6 +209,14 @@ impl Rotation {
             }
         }
         self.changed_at = now;
+    }
+
+    /// The item after the current one, so it can be prepared ahead of time.
+    pub fn peek(&mut self, items: &[String], order: Order) -> Option<&str> {
+        if self.upcoming.is_empty() && !items.is_empty() {
+            self.refill(items, order);
+        }
+        self.upcoming.front().map(String::as_str)
     }
 
     /// Move by hand. Restarts the interval. Returns the item now current.
@@ -360,6 +367,20 @@ mod tests {
         let more = list(&["a", "b", "c", "d", "new"]);
         let rest: Vec<String> = (0..3).map(|_| next(&mut r, &more, Order::Shuffle)).collect();
         assert!(rest.contains(&"new".to_string()), "{rest:?}");
+    }
+
+    #[test]
+    fn peek_tells_what_comes_next() {
+        let items = list(&["a", "b", "c", "d"]);
+        for order in [Order::Sequence, Order::Shuffle] {
+            let mut r = Rotation::new(11);
+            r.tick(&items, order, 0, 0);
+            for i in 0..12 {
+                let expected = r.peek(&items, order).unwrap().to_string();
+                assert_ne!(Some(expected.as_str()), r.current(), "{order:?} {i}");
+                assert_eq!(next(&mut r, &items, order), expected, "{order:?} {i}");
+            }
+        }
     }
 
     #[test]

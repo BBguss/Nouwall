@@ -1,5 +1,7 @@
 //! `config.toml`: user settings and which wallpaper runs on which monitor.
 
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 
 use crate::app_rules::AppRule;
@@ -124,6 +126,9 @@ pub struct Config {
     pub schedule: Vec<ScheduleRule>,
     #[serde(rename = "app_rule", skip_serializing_if = "Vec::is_empty")]
     pub app_rules: Vec<AppRule>,
+    /// Picture folders the user chose for slideshows, by library id.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub slideshow_folders: BTreeMap<String, String>,
 }
 
 fn is_default<T: Default + PartialEq>(v: &T) -> bool {
@@ -235,6 +240,7 @@ impl Config {
 
     /// Drop every assignment that points at `wallpaper` (used when it is deleted).
     pub fn unassign_wallpaper(&mut self, wallpaper: &str) {
+        self.slideshow_folders.remove(wallpaper);
         for p in &mut self.playlists {
             p.items.retain(|i| i != wallpaper);
         }

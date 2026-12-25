@@ -24,6 +24,7 @@ pub mod policy;
 pub mod safe_path;
 pub mod schedule;
 pub mod shader_source;
+pub mod slideshow;
 pub mod tier;
 pub mod timing;
 
@@ -50,4 +51,5 @@ pub use playlist::{Order, Playlist, Step};
 pub use policy::{Severity, Warning, WarningCode};
 pub use schedule::{ScheduleRule, Theme};
 pub use shader_source::{ShaderError, ShaderLang};
+pub use slideshow::{Slides, Slideshow};
 pub use tier::{Budget, Profiles, Tier, TierReport};
