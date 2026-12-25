@@ -6,6 +6,7 @@ pub mod adjust;
 pub mod app_rules;
 pub mod channels;
 pub mod config;
+pub mod config_file;
 pub mod director;
 pub mod display;
 pub mod governor;
@@ -22,6 +23,7 @@ pub mod safe_path;
 pub mod schedule;
 pub mod shader_source;
 pub mod tier;
+pub mod timing;
 
 #[cfg(test)]
 mod testing;
@@ -30,6 +32,7 @@ pub use adjust::Adjust;
 pub use app_rules::{AppAction, AppRule, AppWhen, Programs};
 pub use director::{Director, Moment, Showing, Source};
 pub use display::{Display, Fit, NormRect, Placement};
+pub use config_file::{ConfigError, ConfigFile};
 pub use config::{Assignment, Config, GeneralSettings, MonitorTarget};
 pub use governor::Governor;
 pub use hotkeys::{HotkeyAction, Hotkeys};

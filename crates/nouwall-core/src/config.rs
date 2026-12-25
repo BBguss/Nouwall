@@ -3,6 +3,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::app_rules::AppRule;
+use crate::hardware::MonitorInfo;
 use crate::hotkeys::Hotkeys;
 use crate::i18n::Language;
 use crate::playlist::Playlist;
@@ -55,7 +56,7 @@ impl Default for GeneralSettings {
 pub enum MonitorTarget {
     /// `"all"`
     All(AllMonitors),
-    /// Monitor index as enumerated at startup (0 = first).
+    /// Monitor index (0 = primary) at the time of the assignment.
     Index(usize),
 }
 
@@ -79,12 +80,34 @@ impl MonitorTarget {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Assignment {
     pub monitor: MonitorTarget,
+    /// `MonitorInfo::id` of that monitor, so the wallpaper stays with it when
+    /// the order changes. Missing in files written by 0.1.0 or by hand.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub device: Option<String>,
     /// Library id (folder name). With a playlist: its first wallpaper, used when
     /// the playlist is gone.
     pub wallpaper: String,
     /// Playlist id to rotate through instead of showing one wallpaper.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub playlist: Option<String>,
+}
+
+/// The model part of a monitor id (`GSM5B09`); the rest names the connector.
+fn model(id: &str) -> Option<&str> {
+    id.split('#').nth(1).filter(|m| !m.is_empty())
+}
+
+/// Whether a rule for `target` (bound to the monitor id `device`, if any) is
+/// meant for monitor `m`.
+pub fn targets(target: &MonitorTarget, device: Option<&str>, m: &MonitorInfo, connected: &[MonitorInfo]) -> bool {
+    match (target, device) {
+        (MonitorTarget::All(_), _) => true,
+        (MonitorTarget::Index(i), None) => *i == m.index,
+        (MonitorTarget::Index(_), Some(d)) => {
+            let gone = || !connected.iter().any(|c| c.id == d);
+            d == m.id || (model(d).is_some() && model(d) == model(&m.id) && gone())
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
@@ -116,31 +139,88 @@ impl Config {
         toml::to_string_pretty(self).expect("config serializes")
     }
 
-    /// Assignment for a monitor: a specific index wins over `"all"`.
-    pub fn assignment_for(&self, index: usize) -> Option<&Assignment> {
-        self.assignments
-            .iter()
-            .find(|a| a.monitor == MonitorTarget::Index(index))
-            .or_else(|| self.assignments.iter().find(|a| a.monitor == MonitorTarget::ALL))
+    /// The entry that applies to one of the `connected` monitors. In order:
+    /// 1. the entry for exactly this monitor,
+    /// 2. an entry for the same model that is not connected any more (the cable
+    ///    went into another port, which changes the id),
+    /// 3. an entry by index without a device (from 0.1.0 or written by hand),
+    /// 4. `"all"`,
+    /// 5. an entry for a disconnected monitor that had this index.
+    pub fn assignment_for(&self, m: &MonitorInfo, connected: &[MonitorInfo]) -> Option<&Assignment> {
+        let find = |f: &dyn Fn(&Assignment) -> bool| self.assignments.iter().find(|a| f(a));
+        let by_index = MonitorTarget::Index(m.index);
+        let gone = |a: &Assignment| a.device.as_ref().is_some_and(|d| !connected.iter().any(|c| c.id == *d));
+        let same_model = |a: &Assignment| {
+            let of = a.device.as_deref().and_then(model);
+            of.is_some() && of == model(&m.id)
+        };
+        find(&|a| !m.id.is_empty() && a.device.as_deref() == Some(m.id.as_str()))
+            .or_else(|| find(&|a| gone(a) && same_model(a)))
+            .or_else(|| find(&|a| a.device.is_none() && a.monitor == by_index))
+            .or_else(|| find(&|a| a.monitor == MonitorTarget::ALL))
+            .or_else(|| find(&|a| gone(a) && a.monitor == by_index))
     }
 
-    /// Wallpaper for a monitor: a specific index wins over `"all"`.
-    pub fn wallpaper_for(&self, index: usize) -> Option<&str> {
-        self.assignment_for(index).map(|a| a.wallpaper.as_str())
+    /// The wallpaper assigned to a monitor, see [`Self::assignment_for`]. What it
+    /// shows right now can differ: that is up to the `Director`.
+    pub fn wallpaper_for(&self, m: &MonitorInfo, connected: &[MonitorInfo]) -> Option<&str> {
+        self.assignment_for(m, connected).map(|a| a.wallpaper.as_str())
     }
 
     pub fn playlist(&self, id: &str) -> Option<&Playlist> {
         self.playlists.iter().find(|p| p.id == id)
     }
 
-    /// Rotate through a playlist on a monitor. False when it is unknown or empty.
-    pub fn assign_playlist(&mut self, monitor: MonitorTarget, id: &str) -> bool {
+    /// Rotate through a playlist on all monitors or one of the `connected` ones.
+    /// False when it is unknown or empty.
+    pub fn assign_playlist(&mut self, target: MonitorTarget, connected: &[MonitorInfo], id: &str) -> bool {
         let Some(first) = self.playlist(id).and_then(|p| p.items.first().cloned()) else { return false };
-        self.assign(monitor.clone(), first);
-        if let Some(a) = self.assignments.iter_mut().find(|a| a.monitor == monitor) {
+        match &target {
+            MonitorTarget::Index(i) if *i < connected.len() => self.assign_to(&connected[*i], first),
+            _ => self.assign(target, first),
+        }
+        if let Some(a) = self.assignments.last_mut() {
             a.playlist = Some(id.to_string());
         }
         true
+    }
+
+    /// Give entries that only have an index the id of the monitor that has this
+    /// index now. Returns true when something changed.
+    pub fn bind_monitors(&mut self, connected: &[MonitorInfo]) -> bool {
+        let mut changed = false;
+        for m in connected.iter().filter(|m| !m.id.is_empty()) {
+            if self.assignments.iter().any(|a| a.device.as_deref() == Some(m.id.as_str())) {
+                continue;
+            }
+            let entry = self.assignments.iter_mut().find(|a| a.device.is_none() && a.monitor == MonitorTarget::Index(m.index));
+            if let Some(a) = entry {
+                a.device = Some(m.id.clone());
+                changed = true;
+            }
+        }
+        // Rules for one monitor stay with it the same way.
+        let targets = self.schedule.iter_mut().map(|r| (&r.monitor, &mut r.device));
+        for (monitor, device) in targets.chain(self.app_rules.iter_mut().map(|r| (&r.monitor, &mut r.device))) {
+            if let (MonitorTarget::Index(i), None) = (monitor, device.as_ref()) {
+                if let Some(m) = connected.iter().find(|m| m.index == *i && !m.id.is_empty()) {
+                    *device = Some(m.id.clone());
+                    changed = true;
+                }
+            }
+        }
+        changed
+    }
+
+    /// Assign a wallpaper to one monitor.
+    pub fn assign_to(&mut self, m: &MonitorInfo, wallpaper: impl Into<String>) {
+        let device = (!m.id.is_empty()).then(|| m.id.clone());
+        let monitor = MonitorTarget::Index(m.index);
+        self.assignments.retain(|a| match &a.device {
+            Some(d) => Some(d) != device.as_ref(),
+            None => a.monitor != monitor,
+        });
+        self.assignments.push(Assignment { monitor, device, wallpaper: wallpaper.into(), playlist: None });
     }
 
     /// Assign a wallpaper. Assigning to all monitors clears per-monitor entries.
@@ -150,7 +230,7 @@ impl Config {
         } else {
             self.assignments.retain(|a| a.monitor != monitor);
         }
-        self.assignments.push(Assignment { monitor, wallpaper: wallpaper.into(), playlist: None });
+        self.assignments.push(Assignment { monitor, device: None, wallpaper: wallpaper.into(), playlist: None });
     }
 
     /// Drop every assignment that points at `wallpaper` (used when it is deleted).
@@ -175,6 +255,94 @@ impl Config {
 mod tests {
     use super::*;
 
+    const LAPTOP: &str = r"\\?\DISPLAY#BOE0687#4&1a2b3c&0&UID8388688#{guid}";
+    const DESK: &str = r"\\?\DISPLAY#GSM5B09#4&1a2b3c&0&UID4352#{guid}";
+    const DESK_OTHER_PORT: &str = r"\\?\DISPLAY#GSM5B09#4&1a2b3c&0&UID4357#{guid}";
+    const TV: &str = r"\\?\DISPLAY#SAM0F13#4&1a2b3c&0&UID4358#{guid}";
+
+    /// Monitors in the order Windows reports them, first one primary.
+    fn setup(ids: &[&str]) -> Vec<MonitorInfo> {
+        let monitor = |(index, id): (usize, &&str)| MonitorInfo { index, id: id.to_string(), primary: index == 0, ..MonitorInfo::placeholder() };
+        ids.iter().enumerate().map(monitor).collect()
+    }
+
+    fn shown(c: &Config, ids: &[&str]) -> Vec<Option<String>> {
+        let all = setup(ids);
+        all.iter().map(|m| c.wallpaper_for(m, &all).map(str::to_string)).collect()
+    }
+
+    fn some(ids: &[&str]) -> Vec<Option<String>> {
+        ids.iter().map(|s| Some(s.to_string())).collect()
+    }
+
+    #[test]
+    fn wallpapers_follow_their_monitor() {
+        let mut c = Config::default();
+        let all = setup(&[LAPTOP, DESK]);
+        c.assign_to(&all[0], "waves");
+        c.assign_to(&all[1], "ocean");
+        assert_eq!(shown(&c, &[LAPTOP, DESK]), some(&["waves", "ocean"]));
+        // The other monitor became the primary one.
+        assert_eq!(shown(&c, &[DESK, LAPTOP]), some(&["ocean", "waves"]));
+        // Lid closed: only the second monitor is left, now with index 0.
+        assert_eq!(shown(&c, &[DESK]), some(&["ocean"]));
+        assert_eq!(shown(&c, &[LAPTOP]), some(&["waves"]));
+        assert_eq!(shown(&c, &[LAPTOP, DESK_OTHER_PORT]), some(&["waves", "ocean"]));
+    }
+
+    #[test]
+    fn a_new_monitor_gets_the_wallpaper_for_all() {
+        let mut c = Config::default();
+        c.assign(MonitorTarget::ALL, "waves");
+        c.assign_to(&setup(&[LAPTOP, DESK])[1], "ocean");
+        assert_eq!(shown(&c, &[LAPTOP, TV]), some(&["waves", "waves"]));
+        // Without "all" the disconnected monitor's wallpaper beats an empty screen.
+        c.assignments.remove(0);
+        assert_eq!(shown(&c, &[LAPTOP, TV]), [None, Some("ocean".into())]);
+        assert_eq!(shown(&c, &[LAPTOP, DESK, TV]), [None, Some("ocean".into()), None]);
+    }
+
+    #[test]
+    fn two_monitors_of_the_same_model_stay_apart() {
+        let mut c = Config::default();
+        let all = setup(&[DESK, DESK_OTHER_PORT]);
+        c.assign_to(&all[0], "waves");
+        assert_eq!(shown(&c, &[DESK, DESK_OTHER_PORT]), [Some("waves".into()), None]);
+        c.assign_to(&all[1], "ocean");
+        assert_eq!(shown(&c, &[DESK_OTHER_PORT, DESK]), some(&["ocean", "waves"]));
+    }
+
+    #[test]
+    fn a_0_1_0_file_is_bound_to_the_connected_monitors() {
+        let mut c = Config::parse("[[assign]]\nmonitor = \"all\"\nwallpaper = \"aurora\"\n[[assign]]\nmonitor = 1\nwallpaper = \"starfield\"\n").unwrap();
+        assert_eq!(shown(&c, &[LAPTOP, DESK]), some(&["aurora", "starfield"]));
+        assert!(!c.bind_monitors(&setup(&[LAPTOP])), "that monitor is not connected");
+        assert!(c.bind_monitors(&setup(&[LAPTOP, DESK])));
+        assert!(!c.bind_monitors(&setup(&[LAPTOP, DESK])));
+        assert_eq!(shown(&c, &[DESK, LAPTOP]), some(&["starfield", "aurora"]));
+        // 0.1.0 reads the new file: it ignores `device` and still finds the index.
+        let text = c.to_toml();
+        assert!(text.contains("monitor = 1"), "{text}");
+        assert_eq!(Config::parse(&text).unwrap(), c);
+    }
+
+    #[test]
+    fn assigning_replaces_only_this_monitor() {
+        let mut c = Config::default();
+        c.assign(MonitorTarget::Index(0), "by-hand");
+        let all = setup(&[LAPTOP, DESK]);
+        c.assign_to(&all[0], "waves");
+        c.assign_to(&all[1], "ocean");
+        c.assign_to(&all[1], "aurora");
+        assert_eq!(c.assignments.len(), 2);
+        assert_eq!(shown(&c, &[LAPTOP, DESK]), some(&["waves", "aurora"]));
+        // Unknown ids fall back to the index.
+        let unknown = setup(&["", ""]);
+        c.assign_to(&unknown[1], "x");
+        c.assign_to(&unknown[1], "y");
+        assert_eq!(shown(&c, &["", ""]), some(&["waves", "y"]));
+    }
+
     #[test]
     fn defaults_when_empty() {
         let c = Config::parse("").unwrap();
@@ -187,10 +355,9 @@ mod tests {
         let mut c = Config::default();
         c.assign(MonitorTarget::ALL, "waves");
         c.assign(MonitorTarget::Index(1), "ocean");
-        assert_eq!(c.wallpaper_for(0), Some("waves"));
-        assert_eq!(c.wallpaper_for(1), Some("ocean"));
+        assert_eq!(shown(&c, &[LAPTOP, DESK]), some(&["waves", "ocean"]));
         c.assign(MonitorTarget::ALL, "aurora");
-        assert_eq!(c.wallpaper_for(1), Some("aurora"));
+        assert_eq!(shown(&c, &[LAPTOP, DESK]), some(&["aurora", "aurora"]));
     }
 
     #[test]
@@ -240,7 +407,7 @@ wallpaper = "jam-kaca"
         let c = Config::parse(text).unwrap();
         assert!(c.general.pause_on_battery);
         assert_eq!((c.general.tier_override, c.general.language), (Some(Tier::Mid), Language::Id));
-        assert_eq!((c.wallpaper_for(0), c.wallpaper_for(1)), (Some("aurora"), Some("jam-kaca")));
+        assert_eq!(shown(&c, &[LAPTOP, DESK]), some(&["aurora", "jam-kaca"]));
         assert!(c.playlists.is_empty() && c.schedule.is_empty() && c.app_rules.is_empty() && !c.hotkeys.enabled);
         // Nothing about the new features is written until one is used.
         let out = c.to_toml();
@@ -253,24 +420,41 @@ wallpaper = "jam-kaca"
     fn playlists_rules_and_hotkeys_roundtrip() {
         let mut c = Config::default();
         c.playlists.push(Playlist { id: "calm".into(), name: "Calm".into(), items: vec!["a".into(), "b".into()], ..Default::default() });
-        assert!(c.assign_playlist(MonitorTarget::Index(0), "calm"));
-        assert!(!c.assign_playlist(MonitorTarget::ALL, "missing"));
+        assert!(c.assign_playlist(MonitorTarget::Index(0), &setup(&[LAPTOP]), "calm"));
+        assert!(!c.assign_playlist(MonitorTarget::ALL, &[], "missing"));
         c.schedule.push(ScheduleRule { from: Some("20:00".into()), theme: Some(crate::schedule::Theme::Dark), playlist: Some("calm".into()), ..Default::default() });
         c.app_rules.push(AppRule { program: "game.exe".into(), ..Default::default() });
         c.hotkeys.enabled = true;
         assert_eq!(Config::parse(&c.to_toml()).unwrap(), c);
-        assert_eq!(c.wallpaper_for(0), Some("a"));
+        assert_eq!(shown(&c, &[LAPTOP, DESK]), [Some("a".into()), None]);
+        assert_eq!(shown(&c, &[DESK, LAPTOP]), [None, Some("a".into())]);
+    }
+
+    #[test]
+    fn rules_stay_with_their_monitor() {
+        let mut c = Config::default();
+        c.schedule.push(ScheduleRule { monitor: MonitorTarget::Index(1), ..Default::default() });
+        c.app_rules.push(AppRule { monitor: MonitorTarget::Index(1), ..Default::default() });
+        assert!(c.bind_monitors(&setup(&[LAPTOP, DESK])));
+        assert_eq!((c.schedule[0].device.as_deref(), c.app_rules[0].device.as_deref()), (Some(DESK), Some(DESK)));
+        let hit = |ids: &[&str]| {
+            let all = setup(ids);
+            all.iter().map(|m| targets(&c.schedule[0].monitor, c.schedule[0].device.as_deref(), m, &all)).collect::<Vec<_>>()
+        };
+        assert_eq!(hit(&[DESK, LAPTOP]), [true, false]);
+        assert_eq!(hit(&[LAPTOP, DESK_OTHER_PORT]), [false, true]);
+        assert_eq!(hit(&[LAPTOP, TV]), [false, false]);
     }
 
     #[test]
     fn deleting_a_wallpaper_keeps_the_playlist_running() {
         let mut c = Config::default();
         c.playlists.push(Playlist { id: "p".into(), items: vec!["a".into(), "b".into()], ..Default::default() });
-        c.assign_playlist(MonitorTarget::ALL, "p");
+        c.assign_playlist(MonitorTarget::ALL, &[], "p");
         c.unassign_wallpaper("a");
-        assert_eq!((c.wallpaper_for(0), c.assignment_for(0).unwrap().playlist.as_deref()), (Some("b"), Some("p")));
+        assert_eq!((shown(&c, &[LAPTOP]), c.assignments[0].playlist.as_deref()), (some(&["b"]), Some("p")));
         c.unassign_wallpaper("b");
-        assert_eq!(c.wallpaper_for(0), None);
+        assert!(c.assignments.is_empty());
     }
 
     #[test]
@@ -279,7 +463,6 @@ wallpaper = "jam-kaca"
         c.assign(MonitorTarget::Index(0), "a");
         c.assign(MonitorTarget::Index(1), "b");
         c.unassign_wallpaper("a");
-        assert_eq!(c.wallpaper_for(0), None);
-        assert_eq!(c.wallpaper_for(1), Some("b"));
+        assert_eq!(shown(&c, &[LAPTOP, DESK]), [None, Some("b".into())]);
     }
 }

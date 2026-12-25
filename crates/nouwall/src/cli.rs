@@ -84,7 +84,7 @@ pub fn main(frontend: Frontend) -> i32 {
     let args: Vec<String> = args.into_iter().filter(|a| a != "--verbose" && a != "-v").collect();
     logging::init(frontend == Frontend::Console && verbose, verbose);
     let out = Out(frontend);
-    commands::apply_language(&commands::load_config());
+    commands::apply_language(&commands::config_or_default());
 
     let cmd = args.first().map(String::as_str).unwrap_or(if frontend == Frontend::Gui { "run" } else { "help" });
     match cmd {
@@ -189,7 +189,7 @@ fn run_engine() -> i32 {
 fn probe_cmd(out: &Out, as_json: bool) -> i32 {
     let hw = probe::probe();
     let profiles = commands::load_profiles();
-    let config = commands::load_config();
+    let config = commands::config_or_default();
     let report = commands::tier_report(&hw, &profiles, &config);
     if as_json {
         out.line(serde_json::to_string_pretty(&json!({ "hardware": hw, "tier": report })).unwrap_or_default());
@@ -239,12 +239,14 @@ fn probe_cmd(out: &Out, as_json: bool) -> i32 {
 
 fn list_cmd(out: &Out) -> i32 {
     let lib = commands::library();
-    let mut config = commands::load_config();
-    if builtin::install(&lib, &mut config) {
+    let loaded = commands::config_file().load();
+    let usable = loaded.is_ok();
+    let mut config = loaded.unwrap_or_default();
+    if builtin::install(&lib, &mut config) && usable {
         let _ = commands::save_config(&config);
     }
     let (entries, errors) = lib.scan();
-    let current = config.wallpaper_for(0).map(str::to_string);
+    let current = commands::primary_wallpaper(&config, &probe::monitors()).map(str::to_string);
     for e in &entries {
         let mark = if current.as_deref() == Some(e.id.as_str()) { "*" } else { " " };
         let extra = match &e.manifest.video {
@@ -288,7 +290,13 @@ fn apply_cmd(out: &Out, args: &[String]) -> i32 {
     };
     commands::refresh_video_meta(&lib, &mut entry);
     let hw = probe::probe();
-    let mut config = commands::load_config();
+    let mut config = match commands::config_file().load() {
+        Ok(c) => c,
+        Err(e) => {
+            out.line(tr!("Not applied: {e}", "Tidak dipasang: {e}"));
+            return 1;
+        }
+    };
     let report = commands::tier_report(&hw, &commands::load_profiles(), &config);
     let warnings = commands::warnings(&entry, &hw, &report, &target);
     for w in &warnings {
@@ -303,7 +311,8 @@ fn apply_cmd(out: &Out, args: &[String]) -> i32 {
         out.line(tr!("Not applied. Run again with --force to use this wallpaper anyway.", "Tidak dipasang. Ulangi dengan --force untuk tetap memakai wallpaper ini."));
         return 3;
     }
-    config.assign(target, id.as_str());
+    config.bind_monitors(&hw.monitors);
+    commands::assign(&mut config, &hw, target, id);
     if let Err(e) = commands::save_config(&config) {
         out.line(tr!("cannot save config: {e}", "gagal menyimpan config: {e}"));
         return 1;

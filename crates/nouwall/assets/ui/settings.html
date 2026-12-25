@@ -852,12 +852,12 @@ addEventListener('nouwall:resume', start);</pre></div>
   let selMonitor = null;   // monitor highlighted on the Monitor tab
   let currentTab = 'library';
 
-  function toast(text, err = false) {
+  function toast(text, err = false, ms = 4200) {
     const el = document.createElement('div');
     el.className = 'toast' + (err ? ' err' : '');
     el.innerHTML = icon(err ? 'alert' : 'check') + `<div>${esc(text)}</div>`;
     $('#toasts').append(el);
-    setTimeout(() => el.remove(), 4200);
+    setTimeout(() => el.remove(), ms);
   }
 
   /** Same math as nouwall_core::Display::place: where a source image lands on a target. */
@@ -1478,7 +1478,15 @@ struct NouwallUniforms { resolution: vec3<f32>, time: f32, mouse: vec4<f32>, tim
     $('#navFoot').innerHTML = `<div class="gpu" title="${esc(state.hardware.gpu.name)}">${esc(state.hardware.gpu.name)}</div>
       <div class="sub"><span>${esc(t('mon.count', { n: state.monitors.length }))}</span><span class="chip accent" style="height:20px">${state.tier.tier.toUpperCase()}</span></div>
       ${state.attached ? '' : `<div class="sub" style="color:var(--warn)">${esc(t('mon.notAttached'))}</div>`}`;
-    renderList(); renderStage(); renderMonitors(); renderHardware(); renderSettings(); renderAbout();
+    renderList(); renderStage(); renderMonitors(); renderHardware(); renderSettings(); renderAbout(); showProblems();
+  }
+
+  let shownProblems = [];
+  /** Say each problem once, and again only after it went away and came back. */
+  function showProblems() {
+    const now = state.problems || [];
+    now.filter(p => !shownProblems.includes(p)).forEach(p => toast(p, true, 12000));
+    shownProblems = now;
   }
 
   async function refresh() { state = await call('state'); render(); }

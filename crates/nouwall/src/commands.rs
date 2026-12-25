@@ -5,7 +5,7 @@ use std::path::Path;
 
 use nouwall_core::policy::{self, Warning};
 use nouwall_core::tier::{classify, TierReport};
-use nouwall_core::{Config, Entry, HardwareInfo, Kind, Library, Manifest, MonitorInfo, MonitorTarget, Profiles};
+use nouwall_core::{Config, ConfigFile, Entry, HardwareInfo, Kind, Library, Manifest, MonitorInfo, MonitorTarget, Profiles};
 
 use nouwall_core::{i18n, tr, Lang};
 
@@ -15,25 +15,24 @@ pub fn library() -> Library {
     Library::new(paths::library_dir())
 }
 
-/// Load `config.toml`; a broken file is kept as `.bak` and defaults are used.
-pub fn load_config() -> Config {
-    let path = paths::config_file();
-    match fs::read_to_string(&path) {
-        Ok(text) => Config::parse(&text).unwrap_or_else(|e| {
-            log::error!("config.toml is invalid ({e}), using defaults; copy kept as config.toml.bak");
-            let _ = fs::copy(&path, path.with_extension("toml.bak"));
-            Config::default()
-        }),
-        Err(_) => Config::default(),
-    }
+pub fn config_file() -> ConfigFile {
+    ConfigFile::new(paths::config_file())
+}
+
+/// For commands that only read settings: defaults when the file is unusable.
+/// Never save the result; see `ConfigFile::load` for that.
+pub fn config_or_default() -> Config {
+    config_file().load().unwrap_or_else(|e| {
+        log::error!("{e}; using defaults");
+        Config::default()
+    })
 }
 
 pub fn save_config(config: &Config) -> std::io::Result<()> {
-    fs::create_dir_all(paths::config_dir())?;
-    let path = paths::config_file();
-    let tmp = path.with_extension("toml.tmp");
-    fs::write(&tmp, config.to_toml())?;
-    fs::rename(tmp, path)
+    if let Some(copy) = config_file().save(config)? {
+        log::warn!("config.toml had an error; it was kept as {}", copy.display());
+    }
+    Ok(())
 }
 
 pub fn load_profiles() -> Profiles {
@@ -77,18 +76,24 @@ pub fn target_monitor(hw: &HardwareInfo, target: &MonitorTarget) -> Option<Monit
     .or_else(|| hw.monitors.first().cloned())
 }
 
+/// Put a wallpaper on all monitors, or on one of the connected ones.
+pub fn assign(config: &mut Config, hw: &HardwareInfo, target: MonitorTarget, id: &str) {
+    match &target {
+        MonitorTarget::Index(i) => match hw.monitors.get(*i) {
+            Some(m) => config.assign_to(m, id),
+            None => config.assign(target, id),
+        },
+        MonitorTarget::All(_) => config.assign(target, id),
+    }
+}
+
+/// The wallpaper on the primary monitor.
+pub fn primary_wallpaper<'a>(config: &'a Config, monitors: &[MonitorInfo]) -> Option<&'a str> {
+    config.wallpaper_for(monitors.first()?, monitors)
+}
+
 pub fn warnings(entry: &Entry, hw: &HardwareInfo, report: &TierReport, target: &MonitorTarget) -> Vec<Warning> {
-    let fallback = MonitorInfo {
-        index: 0,
-        device: String::new(),
-        x: 0,
-        y: 0,
-        width: 1920,
-        height: 1080,
-        refresh_hz: 60,
-        primary: true,
-    };
-    let monitor = target_monitor(hw, target).unwrap_or(fallback);
+    let monitor = target_monitor(hw, target).unwrap_or_else(MonitorInfo::placeholder);
     policy::evaluate(&entry.manifest, hw, report, &monitor)
 }
 

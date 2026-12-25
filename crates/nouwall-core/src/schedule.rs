@@ -3,7 +3,8 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::config::MonitorTarget;
+use crate::config::{targets, MonitorTarget};
+use crate::hardware::MonitorInfo;
 
 /// Local wall-clock time as far as schedules care.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -52,6 +53,9 @@ pub enum Theme {
 pub struct ScheduleRule {
     pub enabled: bool,
     pub monitor: MonitorTarget,
+    /// Id of that monitor, filled in by the engine.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub device: Option<String>,
     /// Start of the window, `"HH:MM"`; midnight when missing.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub from: Option<String>,
@@ -77,6 +81,7 @@ impl Default for ScheduleRule {
         Self {
             enabled: true,
             monitor: MonitorTarget::ALL,
+            device: None,
             from: None,
             to: None,
             days: Vec::new(),
@@ -145,9 +150,9 @@ impl ScheduleRule {
     }
 }
 
-/// Index of the rule in effect on monitor `index`.
-pub fn active_rule(rules: &[ScheduleRule], index: usize, now: LocalTime, theme: Option<Theme>) -> Option<usize> {
-    rules.iter().position(|r| r.monitor.matches(index) && r.matches(now, theme))
+/// Index of the rule in effect on monitor `m`.
+pub fn active_rule(rules: &[ScheduleRule], m: &MonitorInfo, connected: &[MonitorInfo], now: LocalTime, theme: Option<Theme>) -> Option<usize> {
+    rules.iter().position(|r| targets(&r.monitor, r.device.as_deref(), m, connected) && r.matches(now, theme))
 }
 
 #[cfg(test)]
@@ -238,10 +243,10 @@ mod tests {
         let mut second = rule("08:00", "17:00");
         second.monitor = MonitorTarget::Index(1);
         let rules = vec![second, rule("00:00", "00:00")];
-        let now = at(Day::Mon, 9, 0);
-        assert_eq!(active_rule(&rules, 0, now, None), Some(1));
-        assert_eq!(active_rule(&rules, 1, now, None), Some(0));
-        assert_eq!(active_rule(&rules, 1, at(Day::Mon, 18, 0), None), Some(1));
+        let active = |index, now| active_rule(&rules, &crate::testing::monitor(index), &[], now, None);
+        assert_eq!(active(0, at(Day::Mon, 9, 0)), Some(1));
+        assert_eq!(active(1, at(Day::Mon, 9, 0)), Some(0));
+        assert_eq!(active(1, at(Day::Mon, 18, 0)), Some(1));
     }
 
     #[test]

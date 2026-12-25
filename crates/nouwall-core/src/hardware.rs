@@ -64,9 +64,16 @@ pub struct GpuInfo {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MonitorInfo {
+    /// Position in the list: 0 is the primary monitor, the rest go left to
+    /// right. Changes when monitors are plugged in or rearranged.
     pub index: usize,
-    /// Stable device name such as `\\.\DISPLAY1`.
+    /// Display name such as `\\.\DISPLAY1`; Windows may hand it to another
+    /// monitor after a restart.
     pub device: String,
+    /// Identifies the monitor itself, e.g.
+    /// `\\?\DISPLAY#GSM5B09#5&2c0f3&0&UID4352#{...}`. Empty when unknown.
+    #[serde(default)]
+    pub id: String,
     pub x: i32,
     pub y: i32,
     pub width: u32,
@@ -93,6 +100,13 @@ pub struct HardwareInfo {
     pub power: PowerSource,
     pub battery_percent: Option<u8>,
     pub os_build: u32,
+}
+
+impl MonitorInfo {
+    /// Stand-in when no monitor is known.
+    pub fn placeholder() -> Self {
+        Self { index: 0, device: String::new(), id: String::new(), x: 0, y: 0, width: 1920, height: 1080, refresh_hz: 60, primary: true }
+    }
 }
 
 impl HardwareInfo {
@@ -132,6 +146,7 @@ pub(crate) mod fixtures {
             monitors: vec![MonitorInfo {
                 index: 0,
                 device: r"\\.\DISPLAY1".into(),
+                id: r"\\?\DISPLAY#BOE0687#4&1a2b3c&0&UID8388688#{e6f07b5f-ee97-4a90-b076-33f57bf4eaa7}".into(),
                 x: 0,
                 y: 0,
                 width: 1920,

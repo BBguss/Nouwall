@@ -4,7 +4,8 @@ use std::collections::BTreeSet;
 
 use serde::{Deserialize, Serialize};
 
-use crate::config::MonitorTarget;
+use crate::config::{targets, MonitorTarget};
+use crate::hardware::MonitorInfo;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -36,6 +37,9 @@ pub struct AppRule {
     pub action: AppAction,
     pub when: AppWhen,
     pub monitor: MonitorTarget,
+    /// Id of that monitor, filled in by the engine.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub device: Option<String>,
     /// Library id for `switch`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub wallpaper: Option<String>,
@@ -49,6 +53,7 @@ impl Default for AppRule {
             action: AppAction::Pause,
             when: AppWhen::Running,
             monitor: MonitorTarget::ALL,
+            device: None,
             wallpaper: None,
         }
     }
@@ -102,10 +107,11 @@ impl AppRule {
     }
 }
 
-/// Combine every matching rule for monitor `index`; the first `switch` wins.
-pub fn effect(rules: &[AppRule], index: usize, programs: &Programs) -> AppEffect {
+/// Combine every matching rule for monitor `m`; the first `switch` wins.
+pub fn effect(rules: &[AppRule], m: &MonitorInfo, connected: &[MonitorInfo], programs: &Programs) -> AppEffect {
     let mut out = AppEffect::default();
-    for r in rules.iter().filter(|r| r.enabled && r.is_complete() && r.monitor.matches(index) && r.matches(programs)) {
+    let here = |r: &AppRule| targets(&r.monitor, r.device.as_deref(), m, connected);
+    for r in rules.iter().filter(|r| r.enabled && r.is_complete() && here(r) && r.matches(programs)) {
         let name = program_name(&r.program);
         match r.action {
             AppAction::Pause => out.pause = out.pause.or(Some(name)),
@@ -128,6 +134,11 @@ pub fn needs_process_list(rules: &[AppRule]) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::testing::monitor;
+
+    fn effect(rules: &[AppRule], index: usize, programs: &Programs) -> AppEffect {
+        super::effect(rules, &monitor(index), &[], programs)
+    }
 
     fn rule(program: &str, action: AppAction) -> AppRule {
         AppRule { program: program.into(), action, ..Default::default() }

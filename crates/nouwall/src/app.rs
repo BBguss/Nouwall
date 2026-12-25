@@ -9,7 +9,7 @@ use std::time::{Duration, Instant, SystemTime};
 use nouwall_core::pause::{self, PauseInputs};
 use nouwall_core::tier::effective_shader_fps;
 use nouwall_core::{
-    Config, Display, Entry, GeneralSettings, HardwareInfo, Kind, Library, MonitorInfo, MonitorTarget, PauseReason,
+    Config, ConfigError, Display, Entry, GeneralSettings, HardwareInfo, Kind, Library, MonitorInfo, MonitorTarget, PauseReason,
     PowerSource, Profiles, Severity, TierReport,
 };
 use nouwall_core::{i18n, tr};
@@ -184,6 +184,8 @@ pub struct App {
     report: TierReport,
     config: Config,
     config_mtime: Option<SystemTime>,
+    /// Why `config.toml` is not in use right now, for the settings window.
+    config_error: Option<String>,
     library: Library,
     entries: Vec<Entry>,
     gpu: Option<Rc<Gpu>>,
@@ -202,6 +204,10 @@ pub struct App {
 
 fn mtime(path: &Path) -> Option<SystemTime> {
     std::fs::metadata(path).and_then(|m| m.modified()).ok()
+}
+
+fn config_problem(e: &ConfigError) -> String {
+    tr!("Your last working settings stay active. {e}", "Pengaturan terakhir yang benar tetap dipakai. {e}")
 }
 
 fn file_url(path: &Path) -> String {
@@ -229,10 +235,22 @@ impl App {
         };
         let hw = probe::probe();
         let profiles = commands::load_profiles();
-        let mut config = commands::load_config();
-        commands::apply_language(&config);
+        let modified = mtime(&paths::config_file());
+        let loaded = commands::config_file().load();
+        // A file that could not be read is tried again on the next check.
+        let config_mtime = if matches!(loaded, Err(ConfigError::Read(_))) { None } else { modified };
+        commands::apply_language(loaded.as_ref().unwrap_or(&Config::default()));
+        let (mut config, config_error) = match loaded {
+            Ok(c) => (c, None),
+            Err(e) => {
+                log::error!("{e}; starting with defaults");
+                (Config::default(), Some(config_problem(&e)))
+            }
+        };
         let library = commands::library();
-        if builtin::install(&library, &mut config) {
+        let changed = builtin::install(&library, &mut config) | config.bind_monitors(&hw.monitors);
+        // Never write over a file that could not be read.
+        if changed && config_error.is_none() {
             let _ = commands::save_config(&config);
         }
         let report = commands::tier_report(&hw, &profiles, &config);
@@ -257,7 +275,8 @@ impl App {
             profiles,
             report,
             config,
-            config_mtime: mtime(&paths::config_file()),
+            config_mtime,
+            config_error,
             library,
             entries: Vec::new(),
             gpu: None,
@@ -286,7 +305,7 @@ impl App {
     }
 
     fn current_all(&self) -> Option<&str> {
-        self.config.wallpaper_for(0)
+        commands::primary_wallpaper(&self.config, &self.hw.monitors)
     }
 
     fn rescan_library(&mut self) {
@@ -412,7 +431,7 @@ impl App {
     /// (or on all of them with `force`).
     fn load_wallpapers(&mut self, force: bool) {
         for i in 0..self.hosts.len() {
-            let want = self.config.wallpaper_for(self.hosts[i].monitor.index).map(str::to_string);
+            let want = self.config.wallpaper_for(&self.hosts[i].monitor, &self.hw.monitors).map(str::to_string);
             if !force && want == self.hosts[i].wallpaper && self.hosts[i].renderer.is_some() {
                 continue;
             }
@@ -474,6 +493,7 @@ impl App {
         } else {
             self.hw.monitors = probe::monitors();
         }
+        self.config.bind_monitors(&self.hw.monitors);
         self.report = commands::tier_report(&self.hw, &self.profiles, &self.config);
     }
 
@@ -499,18 +519,37 @@ impl App {
             self.attach();
         }
         // Config edited by hand or by `nouwallctl`.
-        if self.ticks.is_multiple_of(4) {
-            let m = mtime(&paths::config_file());
-            if m != self.config_mtime {
-                self.config_mtime = m;
-                self.reload_config();
-            }
+        if self.ticks.is_multiple_of(4) && mtime(&paths::config_file()) != self.config_mtime {
+            self.reload_config();
         }
         self.update_pause();
     }
 
+    /// Take over `config.toml` after it changed on disk. When it cannot be used
+    /// the current settings stay active and the settings window says why.
     fn reload_config(&mut self) {
-        self.config = commands::load_config();
+        let modified = mtime(&paths::config_file());
+        let file = commands::config_file();
+        if !file.exists() {
+            // Some editors replace the file by deleting it first.
+            self.config_mtime = modified;
+            return;
+        }
+        match file.load() {
+            Ok(c) => self.config = c,
+            // Probably still open in the editor: try again on the next check.
+            Err(e @ ConfigError::Read(_)) => return log::warn!("{e}"),
+            Err(e) => {
+                log::error!("{e}; keeping the current settings");
+                self.config_mtime = modified;
+                self.config_error = Some(config_problem(&e));
+                self.push_state();
+                return;
+            }
+        }
+        self.config_mtime = modified;
+        self.config_error = None;
+        self.config.bind_monitors(&self.hw.monitors);
         commands::apply_language(&self.config);
         self.report = commands::tier_report(&self.hw, &self.profiles, &self.config);
         self.rescan_library();
@@ -525,9 +564,10 @@ impl App {
     }
 
     fn save_config(&mut self) {
-        if let Err(e) = commands::save_config(&self.config) {
+        self.config_error = commands::save_config(&self.config).err().map(|e| {
             log::error!("save config: {e}");
-        }
+            tr!("The settings could not be saved: {e}", "Pengaturan gagal disimpan: {e}")
+        });
         self.config_mtime = mtime(&paths::config_file());
     }
 
@@ -545,7 +585,7 @@ impl App {
         if serious && !force && !self.config.general.suppress_warnings {
             return Ok(json!({ "applied": false, "warnings": warnings }));
         }
-        self.config.assign(target, id);
+        commands::assign(&mut self.config, &self.hw, target, id);
         self.save_config();
         self.load_wallpapers(false);
         self.refresh_tray();
@@ -606,7 +646,7 @@ impl App {
                     "height": m.height,
                     "refresh_hz": m.refresh_hz,
                     "primary": m.primary,
-                    "wallpaper": self.config.wallpaper_for(m.index),
+                    "wallpaper": self.config.wallpaper_for(m, &self.hw.monitors),
                     "status": host.and_then(|h| h.renderer.as_ref()).map(|r| r.status()).unwrap_or_default(),
                     "paused": host.and_then(|h| h.paused),
                 })
@@ -623,8 +663,14 @@ impl App {
             "autostart": autostart::is_enabled(),
             "paused": self.user_paused,
             "attached": self.desktop.is_some(),
+            "problems": self.problems(),
             "paths": { "library": paths::library_dir(), "log": paths::log_file(), "config": paths::config_file() },
         })
+    }
+
+    /// What the user should know about; the settings window shows each once.
+    fn problems(&self) -> Vec<String> {
+        self.config_error.iter().cloned().collect()
     }
 
     fn push_state(&self) {
