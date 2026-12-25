@@ -12,6 +12,17 @@ use crate::ui_server;
 const EDITABLE: [&str; 5] = ["glsl", "frag", "fs", "wgsl", "txt"];
 
 impl App {
+    /// Whether the page needs the new state after a command. Not when it only
+    /// reads or opens something, or sends the state itself after a change. The
+    /// page asks for shaders many times a second, and with a large library the
+    /// state is long.
+    pub(in crate::app) fn changes_state(cmd: &str) -> bool {
+        const READS: [&str; 6] = ["state", "shader", "search", "status", "look", "cancel"];
+        const OPENS: [&str; 4] = ["open_library", "open_log", "open_url", "edit_shader"];
+        const SENDS_IT: [&str; 3] = ["next", "previous", "pause"];
+        ![&READS[..], &OPENS, &SENDS_IT].iter().any(|list| list.contains(&cmd))
+    }
+
     /// What the screens show on top of the state of the engine.
     pub(in crate::app) fn page_state(&self) -> Value {
         let all = &self.hw.monitors;
