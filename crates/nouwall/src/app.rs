@@ -21,7 +21,7 @@ use nouwall_core::{i18n, tr};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use windows::core::w;
-use windows::Win32::Foundation::{HANDLE, HINSTANCE, HWND, LPARAM, LRESULT, WPARAM};
+use windows::Win32::Foundation::{HANDLE, HINSTANCE, HWND, LPARAM, LRESULT, WAIT_OBJECT_0, WPARAM};
 use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED};
 use windows::Win32::System::DataExchange::COPYDATASTRUCT;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
@@ -29,7 +29,7 @@ use windows::Win32::System::Power::{RegisterPowerSettingNotification, POWERBROAD
 use windows::Win32::System::RemoteDesktop::{WTSRegisterSessionNotification, NOTIFY_FOR_THIS_SESSION};
 use windows::Win32::System::SystemServices::GUID_CONSOLE_DISPLAY_STATE;
 use windows::Win32::System::Threading::{
-    CreateWaitableTimerExW, SetWaitableTimer, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, INFINITE, TIMER_ALL_ACCESS,
+    CancelWaitableTimer, CreateWaitableTimerExW, SetWaitableTimer, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, INFINITE, TIMER_ALL_ACCESS,
 };
 use windows::Win32::UI::Shell::ShellExecuteW;
 use windows::Win32::UI::WindowsAndMessaging::*;
@@ -44,9 +44,13 @@ use crate::render::{Health, RenderOptions, Renderer};
 use crate::settings::{self, SettingsWindow};
 use crate::tray::{Tray, TrayAction};
 use crate::util::{hstring, Hwnd};
+use crate::watch::{self, WindowEvents};
 use crate::{autostart, builtin, commands, desktop, instance, paths, probe, update};
 
-const TICK: Duration = Duration::from_millis(500);
+/// A window that comes to the front or is minimized needs a moment to get there.
+const WINDOW_DELAY: Duration = Duration::from_millis(100);
+/// Up to here a frame could be late by a visible amount with a normal timeout.
+const PRECISE_WAIT: Duration = Duration::from_millis(50);
 /// Unfinished imports older than this are not running any more.
 const LEFTOVER_AGE: Duration = Duration::from_secs(3600);
 /// After sign-in the network needs a moment.
@@ -63,6 +67,7 @@ enum ControllerEvent {
     ExplorerRestarted,
     Locked(bool),
     DisplayOn(bool),
+    PowerChanged,
 }
 
 thread_local! {
@@ -105,6 +110,9 @@ unsafe extern "system" fn controller_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LP
             LRESULT(0)
         }
         WM_POWERBROADCAST => {
+            if w.0 == PBT_APMPOWERSTATUSCHANGE as usize {
+                push(ControllerEvent::PowerChanged);
+            }
             if w.0 == PBT_POWERSETTINGCHANGE as usize {
                 let s = &*(l.0 as *const POWERBROADCAST_SETTING);
                 if s.PowerSetting == GUID_CONSOLE_DISPLAY_STATE {
@@ -263,8 +271,12 @@ pub struct App {
     display_changed: Debounce,
     power: PowerSource,
     quit: bool,
+    windows: WindowEvents,
+    /// Efficiency mode is on.
+    efficient: bool,
+    /// How often `periodic` runs right now.
+    tick: Duration,
     next_tick: Instant,
-    ticks: u64,
 }
 
 fn mtime(path: &Path) -> Option<SystemTime> {
@@ -364,9 +376,14 @@ impl App {
             display_changed: Debounce::new(Duration::from_millis(400)),
             power,
             quit: false,
+            windows: WindowEvents::new(),
+            efficient: false,
+            tick: Duration::from_secs(1),
             next_tick: Instant::now(),
-            ticks: 0,
         };
+        if !app.windows.is_complete() {
+            log::warn!("Windows does not report changes of other windows, checking more often");
+        }
         app.rescan_library();
         app.tray = match Tray::new(&app.entries, app.current_all(), false, autostart::is_enabled()) {
             Ok(t) => Some(t),
@@ -630,6 +647,7 @@ impl App {
         let windows = if g.pause_on_fullscreen || g.pause_on_maximized { desktop::app_windows() } else { Vec::new() };
         let now = Instant::now();
         let mut rested = false;
+        let mut states = Vec::with_capacity(self.hosts.len());
         for host in self.hosts.iter_mut() {
             let inputs = PauseInputs {
                 coverage: pause::coverage(&host.monitor, &windows),
@@ -639,6 +657,7 @@ impl App {
                 user_paused: self.user_paused,
             };
             let reason = pause::decide(&inputs, &g);
+            states.push((inputs, reason));
             let hidden = inputs.is_hidden();
             if reason.map(|r| (r, hidden)) != host.paused.as_ref().map(|p| (p.reason, p.hidden)) {
                 log::info!("monitor {} pause: {:?}", host.monitor.index, reason);
@@ -664,6 +683,19 @@ impl App {
         if rested && self.hosts.iter().all(|h| h.paused.as_ref().is_some_and(|p| p.resting)) {
             self.gpus.iter().for_each(|g| g.trim());
         }
+        self.tick = pause::check_every(&states, self.windows.is_complete());
+        self.next_tick = self.next_tick.min(now + self.tick);
+        self.update_efficiency();
+    }
+
+    /// Be modest while there is nothing to see of us.
+    fn update_efficiency(&mut self) {
+        let idle = !self.hosts.is_empty() && self.hosts.iter().all(|h| h.paused.is_some());
+        let on = idle && self.settings.is_none() && !self.importing;
+        if on != self.efficient {
+            self.efficient = on;
+            watch::set_efficient(on);
+        }
     }
 
     fn reprobe(&mut self, full: bool) {
@@ -677,7 +709,6 @@ impl App {
     }
 
     fn periodic(&mut self) {
-        self.ticks += 1;
         // Power source: shader fps depends on it.
         let (power, percent) = probe::power_status();
         self.hw.battery_percent = percent;
@@ -687,22 +718,16 @@ impl App {
             self.hw.power = power;
             self.update_renderers();
         }
-        if self.display_changed.take(Instant::now()) {
-            self.sync_hosts();
-            self.push_state();
-        }
         self.gpus.tidy(Instant::now());
         self.check_health();
         if self.desktop.is_none() || self.hosts.is_empty() {
-            if self.ticks.is_multiple_of(4) {
-                self.attach();
-            }
+            self.attach();
         } else if self.desktop.is_some_and(|d| !d.is_alive()) {
             log::warn!("desktop window gone, attaching again");
             self.attach();
         }
         // Config edited by hand or by `nouwallctl`.
-        if self.ticks.is_multiple_of(4) && mtime(&paths::config_file()) != self.config_mtime {
+        if mtime(&paths::config_file()) != self.config_mtime {
             self.reload_config();
         }
         self.update_pause();
@@ -792,6 +817,7 @@ impl App {
             Ok(s) => self.settings = Some(s),
             Err(e) => log::error!("settings window: {e}"),
         }
+        self.update_efficiency();
     }
 
     fn open_path(&self, path: &Path) {
@@ -1153,6 +1179,7 @@ impl App {
                     log::info!("Explorer restarted, attaching again");
                     self.attach();
                 }
+                ControllerEvent::PowerChanged => self.next_tick = Instant::now(),
                 ControllerEvent::Locked(l) => {
                     self.locked = l;
                     self.update_pause();
@@ -1169,6 +1196,9 @@ impl App {
                 }
             }
         }
+        if self.windows.take_changed() {
+            self.next_tick = self.next_tick.min(Instant::now() + WINDOW_DELAY);
+        }
         for ev in settings::take_events() {
             match ev {
                 settings::WindowEvent::Resized => {
@@ -1176,7 +1206,10 @@ impl App {
                         s.fit();
                     }
                 }
-                settings::WindowEvent::Closed => self.settings = None,
+                settings::WindowEvent::Closed => {
+                    self.settings = None;
+                    self.update_efficiency();
+                }
             }
         }
         let pending: Vec<String> = std::mem::take(&mut *self.ipc.borrow_mut());
@@ -1212,7 +1245,8 @@ impl App {
     }
 
     fn next_deadline(&self) -> Instant {
-        self.hosts.iter().filter_map(|h| h.next).chain(self.retry_at).fold(self.next_tick, Instant::min)
+        let others = self.retry_at.into_iter().chain(self.display_changed.due());
+        self.hosts.iter().filter_map(|h| h.next).chain(others).fold(self.next_tick, Instant::min)
     }
 
     fn wait_until(&self, deadline: Instant) {
@@ -1221,14 +1255,19 @@ impl App {
             return;
         }
         let wait = deadline - now;
+        // Negative = relative time in 100 ns units.
+        let due = -((wait.as_nanos() / 100) as i64).max(1);
         unsafe {
-            // Negative = relative time in 100 ns units.
-            let due = -((wait.as_nanos() / 100) as i64).max(1);
-            let handles = [self.timer];
-            if SetWaitableTimer(self.timer, &due, 0, None, None, false).is_ok() {
-                MsgWaitForMultipleObjectsEx(Some(&handles), INFINITE, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
+            // The precise timer costs power, so only frames use it.
+            if wait <= PRECISE_WAIT && SetWaitableTimer(self.timer, &due, 0, None, None, false).is_ok() {
+                let woken = MsgWaitForMultipleObjectsEx(Some(&[self.timer]), INFINITE, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
+                if woken != WAIT_OBJECT_0 {
+                    let _ = CancelWaitableTimer(self.timer);
+                }
             } else {
-                MsgWaitForMultipleObjectsEx(None, wait.as_millis() as u32, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
+                // Rounded up, so the loop does not come back a moment too early.
+                let ms = wait.as_millis().min(u128::from(INFINITE - 2)) as u32 + 1;
+                MsgWaitForMultipleObjectsEx(None, ms, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
             }
         }
     }
@@ -1255,9 +1294,14 @@ impl App {
             self.pump();
             self.drain_events();
             let now = Instant::now();
+            if self.display_changed.take(now) {
+                self.sync_hosts();
+                self.push_state();
+            }
             if now >= self.next_tick {
+                // Set first: `periodic` may want to come back sooner.
+                self.next_tick = now + Duration::from_secs(60);
                 self.periodic();
-                self.next_tick = now + TICK;
             }
             self.render_due(Instant::now());
         }

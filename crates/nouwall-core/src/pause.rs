@@ -84,6 +84,26 @@ pub fn rest_after(inputs: &PauseInputs) -> Duration {
     }
 }
 
+/// How often to look at what sends no event: a window that went fullscreen without
+/// moving to the front, or an edited settings file. `inputs` and the pause reason
+/// come from each monitor. `events` says that Windows reports other changes.
+pub fn check_every(monitors: &[(PauseInputs, Option<PauseReason>)], events: bool) -> Duration {
+    let all = |f: fn(&PauseInputs, PauseReason) -> bool| monitors.iter().all(|(i, r)| r.is_some_and(|r| f(i, r)));
+    if monitors.is_empty() {
+        // The desktop is not there yet.
+        Duration::from_secs(2)
+    } else if all(|i, _| i.session_locked || i.display_off) {
+        // Coming back is an event.
+        Duration::from_secs(60)
+    } else if all(|_, r| matches!(r, PauseReason::User | PauseReason::Battery)) {
+        Duration::from_secs(5)
+    } else if events {
+        Duration::from_secs(1)
+    } else {
+        Duration::from_millis(500)
+    }
+}
+
 pub fn decide(inputs: &PauseInputs, settings: &GeneralSettings) -> Option<PauseReason> {
     if inputs.user_paused {
         return Some(PauseReason::User);
@@ -145,6 +165,20 @@ mod tests {
         assert!(PauseInputs { session_locked: true, ..user }.is_hidden());
         assert!(PauseInputs { display_off: true, ..user }.is_hidden());
         assert!(PauseInputs { coverage: Coverage::Maximized, ..Default::default() }.is_hidden());
+    }
+
+    #[test]
+    fn looks_less_often_when_little_can_change() {
+        let run = (PauseInputs::default(), None);
+        let user = (PauseInputs { user_paused: true, ..Default::default() }, Some(PauseReason::User));
+        let film = (PauseInputs { coverage: Coverage::Fullscreen, ..Default::default() }, Some(PauseReason::Fullscreen));
+        let away = (PauseInputs { session_locked: true, ..user.0 }, Some(PauseReason::User));
+        let secs = |m: &[_]| check_every(m, true).as_secs();
+        assert_eq!((secs(&[run]), secs(&[film]), secs(&[user, film])), (1, 1, 1));
+        assert_eq!((secs(&[user, user]), secs(&[away, away]), secs(&[])), (5, 60, 2));
+        assert_eq!(check_every(&[run], false), Duration::from_millis(500));
+        // The settings may say to go on behind a locked screen some day.
+        assert_eq!(secs(&[(away.0, None)]), 1);
     }
 
     #[test]
