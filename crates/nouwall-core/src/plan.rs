@@ -31,13 +31,15 @@ pub struct Slot {
 }
 
 /// The parts that do not belong to the mode in use are kept for later.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Plan {
     pub mode: PlanMode,
     pub items: Vec<String>,
     pub order: Order,
     pub interval_minutes: u32,
+    /// Seconds one wallpaper takes to turn into the next one of `items`.
+    pub fade_seconds: f32,
     pub slots: Vec<Slot>,
     pub light: Option<String>,
     pub dark: Option<String>,
@@ -45,8 +47,8 @@ pub struct Plan {
 
 impl Default for Plan {
     fn default() -> Self {
-        let Playlist { items, order, interval_minutes, .. } = Playlist::default();
-        Self { mode: PlanMode::Off, items, order, interval_minutes, slots: Vec::new(), light: None, dark: None }
+        let Playlist { items, order, interval_minutes, fade_seconds, .. } = Playlist::default();
+        Self { mode: PlanMode::Off, items, order, interval_minutes, fade_seconds, slots: Vec::new(), light: None, dark: None }
     }
 }
 
@@ -150,6 +152,7 @@ impl Config {
             items: list.items,
             order: list.order,
             interval_minutes: list.interval_minutes,
+            fade_seconds: list.fade_seconds,
             slots: own.slots.iter().map(slot).collect(),
             light: own.light.map(wallpaper),
             dark: own.dark.map(wallpaper),
@@ -232,7 +235,7 @@ impl Config {
         }
         let name = self.playlist(&id).map_or_else(|| format!("Monitor {}", m.index + 1), |p| p.name.clone());
         let items = plan.items.clone();
-        self.set_playlist(Playlist { id, name, items, order: plan.order, interval_minutes: plan.interval_minutes })
+        self.set_playlist(Playlist { id, name, items, order: plan.order, interval_minutes: plan.interval_minutes, fade_seconds: plan.fade_seconds })
     }
 }
 
@@ -274,6 +277,7 @@ mod tests {
             items: vec!["a".into(), "b".into()],
             order: Order::Shuffle,
             interval_minutes: 5,
+            fade_seconds: 2.5,
             slots: vec![slot("07:00", "a"), slot("19:30", "b")],
             light: Some("a".into()),
             dark: Some("b".into()),

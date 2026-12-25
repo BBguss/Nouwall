@@ -1,7 +1,7 @@
 //! Commands that only the screens of the settings page need.
 
-use nouwall_core::slideshow::list_images;
 use nouwall_core::plan::PlanMode;
+use nouwall_core::slideshow::list_images;
 use nouwall_core::{Plan, Source, Tune};
 
 use super::*;
@@ -19,6 +19,7 @@ impl App {
         json!({
             "monitors": all.iter().map(plan).collect::<Vec<_>>(),
             "windows_theme": environment::theme(),
+            "hotkey_problems": self.features.hotkey_problems(),
         })
     }
 
@@ -26,6 +27,10 @@ impl App {
     pub(super) fn start_page_work(&mut self, id: u64, cmd: &str, args: &Value) -> Option<Result<(), String>> {
         Some(match cmd {
             "pictures" => self.list_pictures(id, args),
+            // Programs with a window, to choose from in an app rule.
+            "programs" => self.in_background("programs", move || {
+                Done::then(move |app: &mut App, names: Vec<String>| app.reply(id, Ok(json!(names))), environment::open_programs())
+            }),
             _ => return None,
         })
     }
@@ -47,7 +52,7 @@ impl App {
             true => None,
             false => Some(Shader::read(&self.library.get(&arg::<String>(args, "id")?).map_err(|e| e.to_string())?)?),
         };
-        self.change_entry(args, true, |m| {
+        self.change_entry(args, |m| {
             change.apply(m);
             shader.map_or(Ok(()), |s| s.merge(&mut m.values, change.values))
         })

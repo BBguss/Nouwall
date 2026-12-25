@@ -133,3 +133,21 @@ test('moving an item', () => {
   assert.deepEqual(L.moveItem(['a', 'b', 'c'], 0, 2), ['b', 'c', 'a']);
   assert.deepEqual(L.moveItem(['a', 'b', 'c'], 2, 0), ['c', 'a', 'b']);
 });
+
+test('program names as the engine compares them', () => {
+  for (const [text, name] of [['"C:\\Games\\Foo.EXE"', 'foo.exe'], ['  Bar ', 'bar.exe'], ['a/b.com', 'b.com'], ['', ''], [undefined, '']]) assert.equal(L.programName(text), name);
+});
+
+test('which app rules decide something now', () => {
+  const pause = { enabled: true, program: 'Game', action: 'pause' }, mute = { enabled: true, program: 'call.exe', action: 'mute' };
+  const swap = { enabled: true, program: 'cad.exe', action: 'switch', wallpaper: 'x' };
+  const monitors = showing => [{ showing: null }, { showing: { source: { kind: 'none' }, muted: false, ...showing } }];
+  const active = (r, showing, rules = [r]) => L.ruleActive(r, rules, monitors(showing));
+  assert.equal(active(pause, { paused_by: 'game.exe' }), true);
+  assert.equal(active({ ...pause, enabled: false }, { paused_by: 'game.exe' }), false);
+  assert.equal(active(pause, { paused_by: 'other.exe' }), false);
+  assert.equal(active(swap, { wallpaper: 'x', source: { kind: 'app', program: 'cad.exe' } }), true);
+  assert.equal(active(swap, { wallpaper: 'y', source: { kind: 'app', program: 'cad.exe' } }), false);
+  assert.equal(active(mute, { muted: true }), true);
+  assert.equal(active(mute, { muted: true }, [mute, { ...mute, program: 'b' }]), false, 'nobody knows which one it is');
+});

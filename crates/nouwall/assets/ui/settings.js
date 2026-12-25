@@ -1,9 +1,10 @@
 // The settings page: loads the screens, keeps them up to date and handles navigation.
 import { resLabel } from './logic.js';
-import { $, $$, actions, applyStrings, call, entry, esc, icon, on, run, setRangeFill, store, t, titleOf, toast, ui, wallpaperOptions } from './page.js';
+import { $, $$, actions, applyStrings, call, entry, esc, icon, on, run, store, t, titleOf, toast, ui, wallpaperOptions } from './page.js';
 import { backAttr, refreshPreview, thumbHtml } from './preview.js';
 import { apply, renderLibrary } from './library.js';
 import { renderPlaylists } from './playlists.js';
+import { renderSettings, saveGeneral } from './prefs.js';
 
 const TABS = ['library', 'playlists', 'monitors', 'hardware', 'settings', 'about'];
 let selMonitor = null;
@@ -94,41 +95,7 @@ function renderHardware() {
   }).join('');
 }
 
-// ---------- settings ----------
-function renderSettings() {
-  const g = ui.state.config.general;
-  $$('[data-key]').forEach(el => {
-    const v = el.dataset.key === 'autostart' ? ui.state.autostart : g[el.dataset.key];
-    if (el.type === 'checkbox') el.checked = !!v; else el.value = String(v);
-  });
-  // Show the rate that is really used; rates above the tier's limit cannot be chosen.
-  const limit = ui.state.tier.budget.shader_fps, rates = $$('#fpsSeg button').map(b => Number(b.dataset.fps));
-  const used = Math.max(...rates.filter(r => r <= Math.min(g.fps_cap, limit)), rates[0]);
-  $$('#fpsSeg button').forEach(b => {
-    const fps = Number(b.dataset.fps);
-    b.disabled = fps > limit && fps !== rates[0];
-    b.title = b.disabled ? t('set.fps.limit', { tier: ui.state.tier.tier.toUpperCase(), n: limit }) : '';
-    b.setAttribute('aria-pressed', String(fps === used));
-  });
-  $$('#langSeg button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.lang === (g.language || 'auto'))));
-  $('#volLabel').textContent = Math.round(g.volume * 100) + '%';
-  $$('#tab-settings input[type=range]').forEach(setRangeFill);
-}
-async function saveSettings(patch = {}) {
-  const g = { ...ui.state.config.general };
-  $$('[data-key]').forEach(el => {
-    const k = el.dataset.key;
-    g[k] = el.type === 'checkbox' ? el.checked : el.dataset.type === 'number' ? Number(el.value) : el.value;
-  });
-  g.tier_override = $('#tierOverride').value || null;
-  Object.assign(g, patch);
-  try { await call('settings', { general: g }); } catch (err) { toast(err.message, true); refresh(); }
-}
-$$('[data-key]').forEach(el => el.addEventListener('change', () => saveSettings()));
-$('[data-key="volume"]').addEventListener('input', e => { $('#volLabel').textContent = Math.round(e.target.value * 100) + '%'; setRangeFill(e.target); });
-$$('#fpsSeg button').forEach(b => b.onclick = () => saveSettings({ fps_cap: Number(b.dataset.fps) }));
-$$('#langSeg button').forEach(b => b.onclick = () => saveSettings({ language: b.dataset.lang }));
-$('#tierOverride').addEventListener('change', async () => { await saveSettings(); toast(t('toast.tier')); });
+$('#tierOverride').addEventListener('change', async ev => { if (await saveGeneral({ tier_override: ev.target.value || null })) toast(t('toast.tier')); });
 
 // ---------- about ----------
 let toldVersion = store.get('nouwall.newer');

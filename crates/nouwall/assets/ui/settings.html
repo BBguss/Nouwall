@@ -54,6 +54,8 @@
   <symbol id="i-moon" viewBox="0 0 24 24"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></symbol>
   <symbol id="i-next" viewBox="0 0 24 24"><path d="m5 4 10 8-10 8V4ZM19 5v14"/></symbol>
   <symbol id="i-prev" viewBox="0 0 24 24"><path d="M19 20 9 12l10-8v16ZM5 19V5"/></symbol>
+  <symbol id="i-app" viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="16" rx="2"/><path d="M2 9h20M6 6.5h.01M9 6.5h.01"/></symbol>
+  <symbol id="i-up" viewBox="0 0 24 24"><path d="m6 15 6-6 6 6"/></symbol>
 </svg>
 
 <div class="app">
@@ -174,54 +176,8 @@
         </div>
       </section>
 
-      <!-- Settings -->
-      <section id="tab-settings" hidden>
-        <div class="settings-grid">
-          <div class="stack">
-            <div class="panel">
-              <div class="panel-h"><div class="ico"><svg class="i"><use href="#i-zap"/></svg></div><div><h2 data-i18n="set.power"></h2><p data-i18n="set.power.sub"></p></div></div>
-              <div class="rows">
-                <div class="srow"><div class="t"><b data-i18n="set.fullscreen"></b><span data-i18n="set.fullscreen.sub"></span></div><div class="ctrl"><label class="switch"><input type="checkbox" data-key="pause_on_fullscreen" data-i18n-aria="set.fullscreen"><span></span></label></div></div>
-                <div class="srow"><div class="t"><b data-i18n="set.maximized"></b><span data-i18n="set.maximized.sub"></span></div><div class="ctrl"><label class="switch"><input type="checkbox" data-key="pause_on_maximized" data-i18n-aria="set.maximized"><span></span></label></div></div>
-                <div class="srow"><div class="t"><b data-i18n="set.battery"></b><span data-i18n="set.battery.sub"></span></div><div class="ctrl"><label class="switch"><input type="checkbox" data-key="pause_on_battery" data-i18n-aria="set.battery"><span></span></label></div></div>
-                <div class="srow"><div class="t"><b data-i18n="set.saver"></b><span data-i18n="set.saver.sub"></span></div><div class="ctrl"><label class="switch"><input type="checkbox" data-key="battery_saver" data-i18n-aria="set.saver"><span></span></label></div></div>
-                <div class="srow"><div class="t"><b data-i18n="set.downgrade"></b><span data-i18n="set.downgrade.sub"></span></div><div class="ctrl"><label class="switch"><input type="checkbox" data-key="auto_downgrade" data-i18n-aria="set.downgrade"><span></span></label></div></div>
-              </div>
-            </div>
-            <div class="panel">
-              <div class="panel-h"><div class="ico"><svg class="i"><use href="#i-sparkles"/></svg></div><div><h2 data-i18n="set.fps"></h2><p data-i18n="set.fps.sub"></p></div></div>
-              <div class="seg full" role="group" data-i18n-aria="set.fps" id="fpsSeg">
-                <button data-fps="15">15</button><button data-fps="24">24</button><button data-fps="30">30</button><button data-fps="60">60</button><button data-fps="120">120</button><button data-fps="144">144</button>
-              </div>
-            </div>
-          </div>
-          <div class="stack">
-            <div class="panel">
-              <div class="panel-h"><div class="ico"><svg class="i"><use href="#i-globe"/></svg></div><div><h2 data-i18n="set.language"></h2><p data-i18n="set.language.sub"></p></div></div>
-              <div class="seg full lang-seg" role="group" data-i18n-aria="set.language" id="langSeg">
-                <button data-lang="auto" data-i18n="set.language.auto"></button>
-                <button data-lang="en" lang="en">English</button>
-                <button data-lang="id" lang="id">Bahasa Indonesia</button>
-              </div>
-            </div>
-            <div class="panel">
-              <div class="panel-h"><div class="ico"><svg class="i"><use href="#i-volume"/></svg></div><div><h2 data-i18n="set.audio"></h2><p data-i18n="set.audio.sub"></p></div></div>
-              <div class="rows">
-                <div class="srow"><div class="t"><b data-i18n="set.mute"></b><span data-i18n="set.mute.sub"></span></div><div class="ctrl"><label class="switch"><input type="checkbox" data-key="mute" data-i18n-aria="set.mute"><span></span></label></div></div>
-                <div class="srow"><div class="t"><b data-i18n="set.volume"></b><span id="volLabel">50%</span></div><div class="ctrl"><input type="range" min="0" max="1" step="0.05" data-key="volume" data-type="number" data-i18n-aria="set.volume"></div></div>
-              </div>
-            </div>
-            <div class="panel">
-              <div class="panel-h"><div class="ico"><svg class="i"><use href="#i-cog"/></svg></div><div><h2 data-i18n="set.general"></h2></div></div>
-              <div class="rows">
-                <div class="srow"><div class="t"><b data-i18n="set.autostart"></b><span data-i18n="set.autostart.sub"></span></div><div class="ctrl"><label class="switch"><input type="checkbox" data-key="autostart" data-i18n-aria="set.autostart"><span></span></label></div></div>
-                <div class="srow"><div class="t"><b data-i18n="set.suppress"></b><span data-i18n="set.suppress.sub"></span></div><div class="ctrl"><label class="switch"><input type="checkbox" data-key="suppress_warnings" data-i18n-aria="set.suppress"><span></span></label></div></div>
-                <div class="srow"><div class="t"><b data-i18n="set.updates"></b><span data-i18n="set.updates.sub"></span></div><div class="ctrl"><label class="switch"><input type="checkbox" data-key="check_updates" data-i18n-aria="set.updates"><span></span></label></div></div>
-              </div>
-            </div>
-          </div>
-        </div>
-      </section>
+      <!-- Settings: drawn by prefs.js -->
+      <section id="tab-settings" hidden></section>
 
       <!-- About -->
       <section id="tab-about" hidden>

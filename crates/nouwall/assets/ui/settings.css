@@ -451,6 +451,8 @@ pre.code.src span.ln.note { color: var(--crit); }
 .grip svg.i { stroke-width: 2.8; }
 .off-list { opacity: .7; }
 .grow { flex: 1; }
+.hint { margin: 14px 0 0; font-size: 12.5px; color: var(--text-3); }
+.field .hint { margin: 6px 0 0; }
 .panel-h > .t { flex: 1; min-width: 0; }
 .viewport.still { background: #000 center / cover no-repeat; }
 .pick-list small svg.i { width: 13px; height: 13px; margin-right: 5px; vertical-align: -2px; }

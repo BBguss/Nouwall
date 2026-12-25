@@ -197,3 +197,19 @@ export function moveItem(list, from, to) {
   out.splice(clamp(to, 0, list.length - 1), 0, out.splice(from, 1)[0]);
   return out;
 }
+
+// ---------- app rules ----------
+/** `C:\\Games\\Foo.EXE` and `foo` are both `foo.exe`, as in the engine. */
+export function programName(text) {
+  const name = (text || '').trim().replace(/^"+|"+$/g, '').split(/[/\\]/).pop().trim().toLowerCase();
+  return !name || name.includes('.') ? name : name + '.exe';
+}
+/** Whether a rule decides something on a monitor right now. */
+export function ruleActive(rule, rules, monitors) {
+  if (!rule.enabled) return false;
+  const name = programName(rule.program), shows = monitors.map(m => m.showing).filter(Boolean);
+  if (rule.action === 'pause') return shows.some(s => s.paused_by === name);
+  if (rule.action === 'switch') return shows.some(s => s.source.kind === 'app' && s.source.program === name && s.wallpaper === rule.wallpaper);
+  // The engine only says that a monitor is muted, not by which program.
+  return shows.some(s => s.muted) && rules.filter(r => r.enabled && r.action === 'mute').length === 1;
+}
