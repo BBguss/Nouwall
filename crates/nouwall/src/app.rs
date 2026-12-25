@@ -38,7 +38,7 @@ use wry::WebContext;
 use crate::render::gpu::GpuPool;
 use crate::render::shader::{ShaderRenderer, Source};
 use crate::render::solid::Solid;
-use crate::render::video::VideoRenderer;
+use crate::render::video::{VideoPool, VideoRenderer};
 use crate::render::web::WebRenderer;
 use crate::render::{Health, RenderOptions, Renderer};
 use crate::settings::{self, SettingsWindow};
@@ -159,9 +159,16 @@ struct Host {
     monitor: MonitorInfo,
     wallpaper: Option<String>,
     renderer: Option<Box<dyn Renderer>>,
-    paused: Option<PauseReason>,
+    paused: Option<Pause>,
     next: Option<Instant>,
     failure: Option<Failure>,
+}
+
+struct Pause {
+    reason: PauseReason,
+    since: Instant,
+    /// The renderer gave back what it does not need for a while.
+    resting: bool,
 }
 
 /// Why a window shows a plain colour instead of its wallpaper.
@@ -235,6 +242,7 @@ pub struct App {
     library: Library,
     entries: Vec<Entry>,
     gpus: GpuPool,
+    videos: VideoPool,
     device_loss: DeviceLoss,
     /// When to start wallpapers again that stopped with the graphics device.
     retry_at: Option<Instant>,
@@ -337,6 +345,7 @@ impl App {
             library,
             entries: Vec::new(),
             gpus: GpuPool::default(),
+            videos: VideoPool::default(),
             device_loss: DeviceLoss::default(),
             retry_at: None,
             web_ctx,
@@ -488,9 +497,9 @@ impl App {
                 Box::new(ShaderRenderer::new(&gpu, hwnd, size, source, opts).map_err(LoadError::Device)?)
             }
             Kind::Video => {
-                let fps = entry.manifest.video.as_ref().map(|v| v.fps).unwrap_or(0);
-                let video = VideoRenderer::new(hwnd, size, &path, fps, display, opts);
-                Box::new(video.map_err(|e| LoadError::Wallpaper(e.to_string()))?)
+                let gpu = self.gpus.get(device).map_err(LoadError::Device)?;
+                let stream = self.videos.open(&gpu, &path, entry.manifest.video.as_ref());
+                Box::new(VideoRenderer::new(stream, hwnd, size, display, opts).map_err(LoadError::Device)?)
             }
             Kind::Web => {
                 let url = if entry.manifest.is_remote() { entry.manifest.entry.clone() } else { file_url(&path) };
@@ -616,6 +625,8 @@ impl App {
     fn update_pause(&mut self) {
         let g = self.config.general.clone();
         let windows = if g.pause_on_fullscreen || g.pause_on_maximized { desktop::app_windows() } else { Vec::new() };
+        let now = Instant::now();
+        let mut rested = false;
         for host in self.hosts.iter_mut() {
             let inputs = PauseInputs {
                 coverage: pause::coverage(&host.monitor, &windows),
@@ -625,14 +636,28 @@ impl App {
                 user_paused: self.user_paused,
             };
             let reason = pause::decide(&inputs, &g);
-            if reason != host.paused {
+            if reason != host.paused.as_ref().map(|p| p.reason) {
                 log::info!("monitor {} pause: {:?}", host.monitor.index, reason);
-                host.paused = reason;
+                let before = host.paused.take();
+                host.paused = reason.map(|reason| match before {
+                    Some(p) => Pause { reason, ..p },
+                    None => Pause { reason, since: now, resting: false },
+                });
                 if let Some(r) = host.renderer.as_mut() {
                     r.set_paused(reason.is_some());
                 }
-                host.next = Some(Instant::now());
+                host.next = Some(now);
             }
+            if let (Some(p), Some(r)) = (&mut host.paused, host.renderer.as_mut()) {
+                if !p.resting && now - p.since >= pause::rest_after(&inputs) {
+                    (p.resting, rested) = (true, true);
+                    r.rest();
+                    host.next = Some(now);
+                }
+            }
+        }
+        if rested && self.hosts.iter().all(|h| h.paused.as_ref().is_some_and(|p| p.resting)) {
+            self.gpus.iter().for_each(|g| g.trim());
         }
     }
 
@@ -809,7 +834,7 @@ impl App {
                     "primary": m.primary,
                     "wallpaper": self.config.wallpaper_for(m, &self.hw.monitors),
                     "status": host.and_then(|h| h.renderer.as_ref()).map(|r| r.status()).unwrap_or_default(),
-                    "paused": host.and_then(|h| h.paused),
+                    "paused": host.and_then(|h| h.paused.as_ref()).map(|p| p.reason),
                 })
             })
             .collect();

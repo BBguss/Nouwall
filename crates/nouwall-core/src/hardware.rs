@@ -94,6 +94,9 @@ pub enum PowerSource {
 pub struct HardwareInfo {
     pub gpu: GpuInfo,
     pub decode: Vec<DecodeCaps>,
+    /// Codecs Windows itself cannot play, with or without the GPU.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub missing_decoders: Vec<Codec>,
     pub monitors: Vec<MonitorInfo>,
     pub logical_cpus: u32,
     pub ram_mb: u64,
@@ -159,6 +162,7 @@ pub(crate) mod fixtures {
                 DecodeCaps { codec: Codec::Hevc, max_width: 4096, max_height: 2304 },
                 DecodeCaps { codec: Codec::Vp9, max_width: 4096, max_height: 2304 },
             ],
+            missing_decoders: Vec::new(),
             monitors: vec![MonitorInfo {
                 index: 0,
                 device: r"\\.\DISPLAY1".into(),

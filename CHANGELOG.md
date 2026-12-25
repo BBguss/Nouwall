@@ -22,6 +22,8 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Shaders are compiled in the background and the result is kept, so the next start does not compile them again.
 - Shaders that do not move by themselves are drawn once instead of all the time.
 - Errors in a shader point to the line in your own file.
+- Videos share one graphics device with the other wallpapers, and monitors that show the same video share one decoder. New frames are shown without waiting for the screen.
+- A paused video gives back its decoder after a minute, or at once when the session is locked or the display is off. The picture stays and the video goes on where it stopped.
 - Importing a folder uses its own `wallpaper.toml` when it has one. A folder with a single video or shader can be imported too.
 
 ### Fixed
@@ -29,6 +31,7 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - A fullscreen or maximized window pauses the wallpaper on its own monitor even while you work on another one.
 - 120 and 144 fps for shaders now have an effect on high-tier devices. Rates above the limit of the device tier can no longer be chosen.
 - When the graphics driver restarts or is updated, wallpapers come back by themselves.
+- A video that stops working after the start says why. When Windows has no decoder for a video, Nouwall says so before the wallpaper is applied.
 - A wallpaper that starts while another program covers the screen shows its first frame instead of staying black.
 - Wallpapers no longer restart when a setting or their display options change, the charger is plugged in or out, or Windows reports a display change that does not concern their monitor.
 - Each wallpaper stays with its monitor when the primary monitor changes, a monitor is unplugged or the order changes. Existing settings are taken over.

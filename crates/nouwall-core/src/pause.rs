@@ -1,5 +1,7 @@
 //! When a wallpaper on one monitor should stop rendering.
 
+use std::time::Duration;
+
 use serde::{Deserialize, Serialize};
 
 use crate::config::GeneralSettings;
@@ -65,6 +67,16 @@ pub enum PauseReason {
     Battery,
 }
 
+/// How long a paused wallpaper keeps what it needs to go on at once, such as a
+/// video decoder. Nobody waits in front of a locked or dark screen.
+pub fn rest_after(inputs: &PauseInputs) -> Duration {
+    if inputs.session_locked || inputs.display_off {
+        Duration::ZERO
+    } else {
+        Duration::from_secs(60)
+    }
+}
+
 pub fn decide(inputs: &PauseInputs, settings: &GeneralSettings) -> Option<PauseReason> {
     if inputs.user_paused {
         return Some(PauseReason::User);
@@ -107,6 +119,16 @@ mod tests {
         let wide = [window(0, 0, 4480, 1440)];
         assert_eq!((coverage(&first, &wide), coverage(&second, &wide)), (Coverage::Fullscreen, Coverage::Fullscreen));
         assert_eq!(coverage(&first, &[]), Coverage::None);
+    }
+
+    #[test]
+    fn decoders_go_at_once_when_nobody_can_look() {
+        let covered = PauseInputs { coverage: Coverage::Fullscreen, ..Default::default() };
+        assert_eq!(rest_after(&covered), Duration::from_secs(60));
+        // Also when the user had paused before.
+        for i in [PauseInputs { session_locked: true, user_paused: true, ..covered }, PauseInputs { display_off: true, ..covered }] {
+            assert_eq!(rest_after(&i), Duration::ZERO);
+        }
     }
 
     #[test]

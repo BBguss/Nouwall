@@ -5,7 +5,6 @@ use std::time::Instant;
 
 use nouwall_core::{Display, Kind};
 
-pub mod blt;
 pub mod gpu;
 pub mod hlsl;
 pub mod shader;
@@ -28,6 +27,9 @@ pub trait Renderer {
     fn resize(&mut self, width: u32, height: u32);
     /// The app calls `frame` once after this.
     fn set_paused(&mut self, paused: bool);
+    /// The pause takes longer: give back what can be built again, such as a video
+    /// decoder. The picture stays on the screen; `set_paused(false)` ends this.
+    fn rest(&mut self) {}
     /// Render if due. Returns the next time `frame` should be called, or `None`
     /// when nothing will change by itself: the renderer is paused, shows a still
     /// picture or drives itself (web).
