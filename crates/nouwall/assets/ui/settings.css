@@ -1,4 +1,5 @@
-/* Layout: sidebar rail + one scrolling workspace; Library is a two-pane editor (live stage | wallpaper list). */
+/* Layout: sidebar rail + one scrolling workspace; Library is a two-pane editor (live stage | wallpaper list).
+   No blur of what lies behind something: next to a moving preview it is worked out again for every frame. */
 :root {
   --bg: hsl(226 18% 5.5%);
   --bg-raised: hsl(226 16% 7.5%);
@@ -27,7 +28,7 @@
   --font-display: "Segoe UI Variable Display", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
   --mono: "Cascadia Mono", "Cascadia Code", Consolas, monospace;
   color-scheme: dark;
-  --tint: 220 30% 92%; --tint-2: 220 20% 90%; --nav-bg: hsl(226 18% 6.5% / .85); --menu-bg: hsl(226 16% 12% / .97); --modal-bg: hsl(226 16% 10% / .97);
+  --tint: 220 30% 92%; --tint-2: 220 20% 90%; --nav-bg: hsl(226 18% 6.5% / .92); --menu-bg: hsl(226 16% 12% / .97); --modal-bg: hsl(226 16% 10% / .97);
   --toast-bg: hsl(226 16% 13% / .97); --switch-off: hsl(222 14% 24%); --scrim: hsl(228 40% 3% / .62); --medal-bg: radial-gradient(circle at 50% 35%, hsl(226 16% 16%), hsl(226 18% 9%)); --no: hsl(222 10% 34%);
 }
 * { box-sizing: border-box; }
@@ -45,7 +46,7 @@ svg.i { width: 18px; height: 18px; flex: none; stroke: currentColor; fill: none;
 
 /* Shell */
 .app { display: grid; grid-template-columns: 236px minmax(0, 1fr); height: 100vh; }
-nav { display: flex; flex-direction: column; gap: 2px; padding: 18px 12px 14px; background: var(--nav-bg); border-right: 1px solid var(--line); backdrop-filter: blur(24px); min-width: 0; }
+nav { display: flex; flex-direction: column; gap: 2px; padding: 18px 12px 14px; background: var(--nav-bg); border-right: 1px solid var(--line); min-width: 0; }
 .brand { display: flex; align-items: center; gap: 11px; padding: 4px 10px 20px; }
 .brand b { font: 650 17px/1 var(--font-display); letter-spacing: -.01em; }
 .brand small { display: block; color: var(--text-3); font-size: 11.5px; margin-top: 3px; }
@@ -133,11 +134,12 @@ input[type=range]:focus-visible::-webkit-slider-thumb { box-shadow: 0 0 0 3px va
 .viewport { position: relative; width: 100%; aspect-ratio: 16 / 9; background: #000; overflow: hidden; isolation: isolate; }
 .viewport > video, .viewport > canvas, .viewport > iframe, .viewport > img { position: absolute; display: block; border: 0; }
 .viewport > canvas { inset: 0; width: 100%; height: 100%; }
-.viewport > iframe { transform-origin: 0 0; background: #fff; pointer-events: none; }
+.viewport > iframe, .viewport > img { transform-origin: 0 0; }
+.viewport > iframe { background: #fff; pointer-events: none; }
 .viewport .vp-msg { position: absolute; inset: 0; display: grid; place-items: center; align-content: center; gap: 8px; text-align: center; padding: 20px; color: var(--text-2); font-size: 13px; background: radial-gradient(60% 60% at 50% 50%, hsl(226 20% 12%), hsl(226 20% 6%)); }
 .viewport .vp-msg svg.i { width: 26px; height: 26px; color: var(--text-3); }
 .vp-badges { position: absolute; left: 12px; right: 12px; top: 12px; display: flex; gap: 6px; flex-wrap: wrap; pointer-events: none; z-index: 2; }
-.vp-badges .chip { background: hsl(226 30% 6% / .62); border-color: hsl(0 0% 100% / .12); color: hsl(220 30% 94%); backdrop-filter: blur(10px); }
+.vp-badges .chip { background: hsl(226 30% 6% / .78); border-color: hsl(0 0% 100% / .12); color: hsl(220 30% 94%); }
 .vp-badges .live::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--ok); box-shadow: 0 0 0 3px hsl(152 56% 56% / .22); }
 .stage-info { padding: 16px 20px 18px; display: grid; gap: 10px; border-top: 1px solid var(--line); }
 .stage-title { display: flex; align-items: flex-start; gap: 12px; min-width: 0; }
@@ -170,7 +172,7 @@ input[type=range]:focus-visible::-webkit-slider-thumb { box-shadow: 0 0 0 3px va
 .list-tools { display: grid; gap: 10px; }
 .list-tools .row1 { display: flex; gap: 8px; min-width: 0; }
 .list-tools input { flex: 1; }
-.menu { position: absolute; right: 0; top: calc(100% + 6px); z-index: 30; min-width: 220px; padding: 6px; border-radius: var(--r); background: var(--menu-bg); border: 1px solid var(--line-2); box-shadow: 0 20px 50px hsl(228 50% 2% / .6); backdrop-filter: blur(20px); display: grid; gap: 2px; }
+.menu { position: absolute; right: 0; top: calc(100% + 6px); z-index: 30; min-width: 220px; padding: 6px; border-radius: var(--r); background: var(--menu-bg); border: 1px solid var(--line-2); box-shadow: 0 20px 50px hsl(228 50% 2% / .6); display: grid; gap: 2px; }
 .menu button { display: flex; align-items: center; gap: 10px; padding: 9px 10px; border: 0; border-radius: 8px; background: transparent; cursor: pointer; text-align: left; color: var(--text-2); }
 .menu button:hover { background: hsl(var(--tint) / .07); color: var(--text); }
 .menu button small { display: block; color: var(--text-3); font-size: 11.5px; }
@@ -202,7 +204,7 @@ input[type=range]:focus-visible::-webkit-slider-thumb { box-shadow: 0 0 0 3px va
 .layout-map { position: relative; height: 220px; border-radius: var(--r); background: repeating-linear-gradient(0deg, transparent 0 23px, hsl(var(--tint) / .03) 23px 24px), repeating-linear-gradient(90deg, transparent 0 23px, hsl(var(--tint) / .03) 23px 24px), var(--bg-raised); border: 1px solid var(--line); overflow: hidden; }
 .mon-box { position: absolute; border-radius: 6px; border: 1.5px solid var(--line-3); overflow: hidden; background: var(--surface-2) center / cover no-repeat; display: grid; place-items: center; cursor: pointer; transition: border-color .15s, box-shadow .15s; }
 .mon-box:hover, .mon-box.sel { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
-.mon-box .num { width: 30px; height: 30px; border-radius: 50%; display: grid; place-items: center; font: 650 14px/1 var(--font-display); background: hsl(226 30% 6% / .7); border: 1px solid hsl(0 0% 100% / .18); backdrop-filter: blur(8px); }
+.mon-box .num { width: 30px; height: 30px; border-radius: 50%; display: grid; place-items: center; font: 650 14px/1 var(--font-display); background: hsl(226 30% 6% / .8); border: 1px solid hsl(0 0% 100% / .18); }
 .mon-box .cap { position: absolute; left: 6px; bottom: 5px; right: 6px; font-size: 11px; color: hsl(220 30% 94%); text-shadow: 0 1px 3px #000; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .mon-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 320px), 1fr)); gap: 16px; }
 .mon-card { display: grid; gap: 14px; min-width: 0; }
@@ -285,7 +287,7 @@ pre.code { margin: 0; padding: 12px 14px; border-radius: var(--r-sm); background
 .guide p { margin: 0 0 8px; color: var(--text-3); font-size: 12.5px; }
 
 /* Dialogs & toasts */
-.overlay { position: fixed; inset: 0; width: 100%; height: 100%; max-width: none; max-height: none; margin: 0; border: 0; color: inherit; background: var(--scrim); backdrop-filter: blur(6px); place-items: center; padding: 20px; }
+.overlay { position: fixed; inset: 0; width: 100%; height: 100%; max-width: none; max-height: none; margin: 0; border: 0; color: inherit; background: var(--scrim); place-items: center; padding: 20px; }
 .overlay[open] { display: grid; }
 .overlay::backdrop { background: none; }
 .modal { width: min(540px, 100%); border-radius: 20px; background: var(--modal-bg); border: 1px solid var(--line-2); box-shadow: 0 30px 80px hsl(228 50% 2% / .7); padding: 22px 24px; display: grid; gap: 14px; animation: pop .16s ease-out; }
@@ -396,7 +398,7 @@ input[type=time] { height: 36px; padding: 0 10px; border-radius: var(--r-sm); bo
 .imp-row .ok-i { color: var(--ok); } .imp-row .err-i { color: var(--crit); }
 .bar { height: 4px; margin: 6px 0 4px; border-radius: 4px; background: hsl(var(--tint-2) / .12); overflow: hidden; }
 .bar i { display: block; height: 100%; border-radius: 4px; background: var(--accent); }
-.drop { position: fixed; inset: 0; z-index: 40; padding: 24px; background: var(--scrim); backdrop-filter: blur(6px); display: grid; }
+.drop { position: fixed; inset: 0; z-index: 40; padding: 24px; background: var(--scrim); display: grid; }
 .drop .empty { align-content: center; background: var(--modal-bg); border: 2px dashed var(--accent-line); color: var(--text-2); }
 .drop .empty b { font: 650 19px/1.3 var(--font-display); color: var(--text); letter-spacing: -.015em; }
 .drop .empty svg.i { color: var(--accent); }
