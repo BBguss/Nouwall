@@ -34,12 +34,11 @@ async function tick() {
   const step = last && measured(last, now);
   wallpapers = reading.wallpapers;
   last = now;
-  if (step) {
-    for (const m of screens()) {
-      const list = history.get(m.index) || [];
-      list.push({ at: now.at, ...(step[m.index] || { ms: null, fps: 0, late: 0, frames: 0 }) });
-      history.set(m.index, list.filter(p => now.at - p.at <= SECONDS * 1000 + 500));
-    }
+  for (const m of screens()) {
+    const list = history.get(m.index) || [];
+    // The first reading after a break leaves a gap in the line.
+    if (step || list.length) list.push({ at: now.at, ...(step?.[m.index] || { ms: null, fps: 0, late: 0, frames: 0 }) });
+    history.set(m.index, list.filter(p => now.at - p.at <= SECONDS * 1000 + 500));
   }
   if (!busy()) draw();
 }
@@ -112,7 +111,7 @@ function drawChart() {
   if (none) { el.innerHTML = `<div class="empty">${icon(none[0])}<div>${esc(none[1])}</div></div>`; return; }
   let c = $('.chart', el);
   if (!c) { el.innerHTML = '<div class="chart" tabindex="0" role="img"><svg aria-hidden="true"></svg><div class="tip" hidden></div></div>'; c = $('.chart', el); listen(c); }
-  const W = c.clientWidth || 400, H = 178, L = 52, R = 6, B = 22, T = 8, end = last.at;
+  const W = c.clientWidth || 400, H = 178, L = 52, R = 6, B = 22, T = 8, end = (last || points[points.length - 1]).at;
   const { max, lines, limit } = chartScale(points.map(p => p.ms), f && f.target_fps);
   const X = ago => L + (W - L - R) * (1 - ago / SECONDS), Y = ms => T + (H - T - B) * (1 - ms / max);
   const ago = p => (end - p.at) / 1000, mean = points.reduce((n, p) => n + p.ms, 0) / points.length;
