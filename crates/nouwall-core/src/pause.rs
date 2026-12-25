@@ -54,10 +54,10 @@ pub struct PauseInputs {
     pub display_off: bool,
     /// User paused from the tray.
     pub user_paused: bool,
-    /// A per-app rule pauses this monitor.
-    pub app: bool,
     /// Windows runs out of main memory.
     pub memory_low: bool,
+    /// A per-app rule pauses this monitor.
+    pub app: bool,
 }
 
 impl PauseInputs {
