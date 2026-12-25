@@ -248,3 +248,36 @@ export function hzRange(ms) {
 export function sameEverywhere({ monitors, page }) {
   return monitors.length > 1 && !!monitors[0].wallpaper && monitors.every((m, i) => m.wallpaper === monitors[0].wallpaper && page.monitors[i].plan.mode === 'off');
 }
+
+// ---------- performance ----------
+/** What happened between two readings: load in percent of all cores, and per
+ *  monitor the frames, how many were late and the average time between them. */
+export function measured(before, after, cores) {
+  const ms = after.at - before.at, monitors = {};
+  if (ms <= 0) return null;
+  for (const f of after.frames) {
+    const old = before.frames.find(o => o.monitor === f.monitor);
+    // A smaller count means that another wallpaper started.
+    if (!old || f.frames < old.frames) continue;
+    const frames = f.frames - old.frames, late = Math.max(0, f.late - old.late);
+    monitors[f.monitor] = { frames, late, fps: frames * 1000 / ms, ms: frames ? ms / frames : null };
+  }
+  return { cpu: Math.max(0, (after.cpu_ms - before.cpu_ms) / ms / Math.max(1, cores) * 100), monitors };
+}
+/** Height of the chart and its lines: 0, the time one frame may take, and twice that. */
+export function chartScale(values, fps) {
+  const limit = fps > 0 ? 1000 / fps : 0, high = Math.max(...values, limit), max = Math.max(limit * 1.5, high * 1.15);
+  const step = limit && max / limit < 5 ? limit : max / 1.15 / 2;
+  const lines = [0];
+  for (let v = step; v <= max && lines.length < 6; v += step) lines.push(v);
+  return { max, lines, limit };
+}
+/** An SVG path through the points; `null` leaves a gap. */
+export function linePath(points) {
+  let d = '', open = false;
+  for (const p of points) {
+    if (p) d += `${open ? 'L' : 'M'}${p[0].toFixed(1)} ${p[1].toFixed(1)}`;
+    open = !!p;
+  }
+  return d;
+}

@@ -1,52 +1,13 @@
 // The settings page: loads the screens, keeps them up to date and handles navigation.
-import { resLabel } from './logic.js';
 import { $, $$, actions, applyStrings, call, entry, esc, icon, on, run, store, t, titleOf, toast, ui, wallpaperOptions } from './page.js';
 import { backAttr, refreshPreview, thumbHtml } from './preview.js';
-import { renderLibrary } from './library.js';
+import { renderLibrary, select } from './library.js';
+import { renderHardware } from './hardware.js';
 import { renderMonitors } from './monitors.js';
 import { renderPlaylists } from './playlists.js';
-import { renderSettings, saveGeneral } from './prefs.js';
+import { openRules, renderSettings } from './prefs.js';
 
 const TABS = ['library', 'playlists', 'monitors', 'hardware', 'settings', 'about'];
-
-// ---------- hardware ----------
-function renderHardware() {
-  const hw = ui.state.hardware, tr = ui.state.tier, b = tr.budget, T = tr.tier.toUpperCase();
-  $('#tierBig').textContent = T;
-  $('#medal').style.setProperty('--deg', { low: '120deg', mid: '240deg', high: '360deg' }[tr.tier] || '120deg');
-  $('#tierTitle').textContent = t(tr.overridden ? 'hw.forced' : 'hw.detected', { t: T });
-  $('#tierSub').textContent = tr.overridden ? t('hw.autoWas', { t: tr.detected.toUpperCase() }) : t('hw.limitsUsed');
-  $('#tierOverride').value = ui.state.config.general.tier_override || '';
-  $('#tiles').innerHTML = [
-    [t('hw.maxVideo'), resLabel(b.max_video_width, b.max_video_height), `${b.max_video_width}×${b.max_video_height} · ${b.max_video_fps} fps`],
-    [t('hw.shader'), `${b.shader_fps} fps`, t('hw.fpsCap')],
-    [t('hw.scale'), `${Math.round(b.render_scale * 100)}%`, t('hw.scaleSub')],
-    [t('hw.cost'), `${b.max_shader_cost}/5`, t('hw.costSub')],
-  ].map(([k, v, s]) => `<div class="tile"><div class="k">${esc(k)}</div><div class="v">${esc(v)}</div><div class="s">${esc(s)}</div></div>`).join('');
-  $('#tierReasons').innerHTML = tr.reasons.map(r => `<li>${icon('check')}<span>${esc(r)}</span></li>`).join('') || `<li class="muted">${esc(t('hw.noReasons'))}</li>`;
-  const kind = t('gpu.' + hw.gpu.kind);
-  const pct = hw.battery_percent != null ? t('hw.batteryPct', { n: hw.battery_percent }) : '';
-  const power = hw.power === 'battery' ? t('hw.battery', { p: hw.battery_percent != null ? ' ' + hw.battery_percent + '%' : '' })
-    : hw.power === 'ac' ? t('hw.ac', { p: pct }) : t('hw.unknown');
-  const kv = [
-    [t('hw.gpu'), hw.gpu.name], [t('hw.kind'), `${kind} · VRAM ${hw.gpu.dedicated_vram_mb} MB`], [t('hw.cpu'), t('hw.threads', { n: hw.logical_cpus })],
-    [t('hw.ram'), `${(hw.ram_mb / 1024).toFixed(1)} GB`], [t('hw.power'), power], [t('hw.windows'), t('hw.build', { n: hw.os_build })],
-    [t('hw.monitors'), hw.monitors.map(m => `${m.width}×${m.height} @ ${m.refresh_hz} Hz`).join(', ')],
-  ];
-  $('#hwKv').innerHTML = kv.map(([k, v]) => `<div><dt>${esc(k)}</dt><dd>${esc(v)}</dd></div>`).join('');
-  const names = { h264: 'H.264', hevc: 'HEVC', vp9: 'VP9', av1: 'AV1' };
-  const sizes = [[1920, 1080], [2560, 1440], [3840, 2160], [7680, 4320]];
-  $('#decode').innerHTML = Object.keys(names).map(c => {
-    const d = hw.decode.find(x => x.codec === c);
-    const cells = sizes.map(([w, h]) => {
-      const ok = d && Math.max(d.max_width, d.max_height) >= w && Math.min(d.max_width, d.max_height) >= h;
-      return `<td class="${ok ? 'yes' : 'no'}" title="${esc(t(ok ? 'hw.supported' : 'hw.unsupported'))}">${icon(ok ? 'check' : 'x')}</td>`;
-    }).join('');
-    return `<tr><td><b>${names[c]}</b><small>${esc(d ? t('hw.upTo', { w: d.max_width, h: d.max_height }) : t('hw.cpuDecode'))}</small></td>${cells}</tr>`;
-  }).join('');
-}
-
-$('#tierOverride').addEventListener('change', async ev => { if (await saveGeneral({ tier_override: ev.target.value || null })) toast(t('toast.tier')); });
 
 // ---------- about ----------
 let toldVersion = store.get('nouwall.newer');
@@ -125,6 +86,8 @@ Object.assign(actions, {
   openRepo() { run('open_url', { url: 'https://github.com/BBguss/Nouwall' }); },
   openRelease() { run('open_url', { url: ui.state.latest.url }); },
   quit() { run('quit'); },
+  toRules() { openRules(); showTab('settings'); },
+  openWallpaper(b) { showTab('library'); select(b.dataset.v); },
 });
 document.addEventListener('click', ev => {
   const b = ev.target.closest('[data-a]');

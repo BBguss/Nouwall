@@ -186,3 +186,27 @@ test('the same on all monitors', () => {
   assert.equal(L.sameEverywhere(state(null, null)), false);
   assert.equal(L.sameEverywhere(state('x', 'x', 'time')), false, 'it changes later');
 });
+
+test('two readings give load, frames and frame time', () => {
+  const f = (monitor, frames, late) => ({ monitor, frames, late });
+  const a = { at: 1000, cpu_ms: 500, frames: [f(0, 100, 2), f(1, 900, 9), f(2, 40, 0)] }, b = { at: 2000, cpu_ms: 580, frames: [f(0, 150, 3), f(1, 5, 0), f(2, 40, 0), f(3, 7, 0)] };
+  const { cpu, monitors } = L.measured(a, b, 8);
+  assert.equal(cpu, 1);
+  assert.deepEqual(monitors, { 0: { frames: 50, late: 1, fps: 50, ms: 20 }, 2: { frames: 0, late: 0, fps: 0, ms: null } }, 'a new wallpaper has nothing to compare with');
+  assert.equal(L.measured(a, a, 8), null);
+});
+
+test('the chart fits the frame limit and the values', () => {
+  const s = L.chartScale([16, 17], 60);
+  assert.deepEqual(s.lines.map(Math.round), [0, 17]);
+  assert.ok(s.max > 17 && s.limit > 16 && s.limit < 17);
+  for (const [values, fps] of [[[200, 16], 60], [[40], 0], [[33.4], 30], [[1000], 144]]) {
+    const { max, lines } = L.chartScale(values, fps);
+    assert.ok(max >= Math.max(...values) && lines.length >= 2 && lines.length <= 6 && lines.at(-1) <= max, JSON.stringify([values, fps, max, lines]));
+  }
+});
+
+test('a pause leaves a gap in the line', () => {
+  assert.equal(L.linePath([[0, 1], [10, 2.25], null, [30, 4], [40, 5]]), 'M0.0 1.0L10.0 2.3M30.0 4.0L40.0 5.0');
+  assert.equal(L.linePath([null]), '');
+});

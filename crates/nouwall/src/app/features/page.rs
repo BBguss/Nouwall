@@ -45,8 +45,26 @@ impl App {
             "programs" => self.in_background("programs", move || {
                 Done::then(move |app: &mut App, names: Vec<String>| app.reply(id, Ok(json!(names))), environment::open_programs())
             }),
+            // Asked every second, so it does not send the whole state again.
+            "performance" => {
+                self.reply(id, Ok(self.performance()));
+                Ok(())
+            }
             _ => return None,
         })
+    }
+
+    /// What the engine measures, and the monitors where it lowered the quality.
+    fn performance(&self) -> Value {
+        let stats = self.stats();
+        let lowered = |h: &&Host| {
+            let entry = h.wallpaper.as_ref().and_then(|id| self.entries.iter().find(|e| e.id == *id))?;
+            let frames = stats.frames.iter().find(|f| f.monitor == h.monitor.index)?;
+            let asked = self.options(&h.monitor, Some(&entry.manifest));
+            Some(entry.manifest.kind == Kind::Shader && frames.lowered(asked.fps, h.monitor.width as f32 * asked.render_scale))
+        };
+        let lowered: Vec<usize> = self.hosts.iter().filter(|h| lowered(h) == Some(true)).map(|h| h.monitor.index).collect();
+        json!({ "stats": stats, "lowered": lowered })
     }
 
     /// `None` when the command is not one of these.

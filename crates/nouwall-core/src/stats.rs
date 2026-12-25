@@ -48,6 +48,14 @@ pub struct FrameStats {
     pub work_ms: f32,
 }
 
+impl FrameStats {
+    /// Whether the frame-time governor draws less than `fps` frames or pixels
+    /// than `width` asks for.
+    pub fn lowered(&self, fps: u32, width: f32) -> bool {
+        self.target_fps > 0.0 && (self.target_fps < fps as f32 * 0.95 || (self.width as f32) < width * 0.95)
+    }
+}
+
 /// Follows the frames of one wallpaper.
 #[derive(Debug, Default)]
 pub struct FrameMeter {
@@ -190,6 +198,14 @@ mod tests {
         // No frame for a while: stuck, not running at the old rate.
         let s = m.stats(1, (1280, 720), t + 3000 * MS);
         assert_eq!((s.fps, s.target_fps, s.frames), (0.0, 0.0, 101));
+    }
+
+    #[test]
+    fn a_lowered_quality_shows() {
+        let f = FrameStats { width: 1280, height: 720, target_fps: 59.9, ..Default::default() };
+        assert!(!f.lowered(60, 1280.0));
+        assert!(f.lowered(60, 1920.0) && f.lowered(120, 1280.0));
+        assert!(!FrameStats { target_fps: 0.0, ..f }.lowered(60, 1920.0), "paused");
     }
 
     #[test]

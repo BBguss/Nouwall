@@ -6,6 +6,9 @@ let tab = store.get('nouwall.setTab') === 'rules' ? 'rules' : 'general';
 const FPS = [15, 24, 30, 60, 120, 144];
 const box = $('#tab-settings');
 
+/** The next time the screen is drawn it shows the app rules. */
+export function openRules() { tab = 'rules'; }
+
 export function renderSettings() {
   redraw(box, segHtml('data-a="setTab"', t('set.tabs'), [['general', t('set.general')], ['rules', t('set.rules')]], tab, 'page-seg') + (tab === 'rules' ? rulesTab() : generalTab()));
   const volume = $('[data-set="volume"]', box);

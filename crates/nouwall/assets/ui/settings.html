@@ -58,6 +58,7 @@
   <symbol id="i-app" viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="16" rx="2"/><path d="M2 9h20M6 6.5h.01M9 6.5h.01"/></symbol>
   <symbol id="i-up" viewBox="0 0 24 24"><path d="m6 15 6-6 6 6"/></symbol>
   <symbol id="i-keyboard" viewBox="0 0 24 24"><rect x="2" y="5" width="20" height="14" rx="2"/><path d="M6 9h.01M10 9h.01M14 9h.01M18 9h.01M6 12.5h.01M18 12.5h.01M10 12.5h.01M14 12.5h.01M8 16h8"/></symbol>
+  <symbol id="i-activity" viewBox="0 0 24 24"><path d="M22 12h-4l-3 9L9 3l-3 9H2"/></symbol>
 </svg>
 
 <div class="app">
@@ -135,40 +136,8 @@
       <!-- Monitors: drawn by monitors.js -->
       <section id="tab-monitors" hidden></section>
 
-      <!-- Hardware -->
-      <section id="tab-hardware" hidden>
-        <div class="stack">
-          <div class="panel">
-            <div class="hw-hero">
-              <div class="medal" id="medal"><b id="tierBig">-</b><span>tier</span></div>
-              <div class="t">
-                <div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap">
-                  <div style="min-width:0;flex:1 1 220px"><h2 id="tierTitle"></h2><div class="muted" id="tierSub" style="font-size:13px"></div></div>
-                  <div class="field" style="flex:0 0 auto">
-                    <label for="tierOverride" class="sr" data-i18n="hw.override"></label>
-                    <select id="tierOverride"><option value="" data-i18n="hw.auto"></option><option value="low" data-i18n="hw.forceLow"></option><option value="mid" data-i18n="hw.forceMid"></option><option value="high" data-i18n="hw.forceHigh"></option></select>
-                  </div>
-                </div>
-                <div class="tiles" id="tiles"></div>
-              </div>
-            </div>
-          </div>
-          <div class="two">
-            <div class="panel">
-              <div class="panel-h"><div class="ico"><svg class="i"><use href="#i-cpu"/></svg></div><div style="flex:1;min-width:0"><h2 data-i18n="hw.device"></h2><p data-i18n="hw.device.sub"></p></div><button class="btn sm" data-a="rescan"><svg class="i"><use href="#i-refresh"/></svg><span data-i18n="hw.rescan"></span></button></div>
-              <dl class="kv" id="hwKv"></dl>
-            </div>
-            <div class="panel">
-              <div class="panel-h"><div class="ico"><svg class="i"><use href="#i-film"/></svg></div><div><h2 data-i18n="hw.decoders"></h2><p data-i18n="hw.decoders.sub"></p></div></div>
-              <div class="tbl-wrap"><table class="matrix"><thead><tr><th>Codec</th><th>1080p</th><th>1440p</th><th>4K</th><th>8K</th></tr></thead><tbody id="decode"></tbody></table></div>
-            </div>
-          </div>
-          <div class="panel">
-            <div class="panel-h"><div class="ico"><svg class="i"><use href="#i-info"/></svg></div><div><h2 data-i18n="hw.reasons"></h2></div></div>
-            <ul class="reasons" id="tierReasons"></ul>
-          </div>
-        </div>
-      </section>
+      <!-- Hardware: drawn by hardware.js -->
+      <section id="tab-hardware" hidden></section>
 
       <!-- Settings: drawn by prefs.js -->
       <section id="tab-settings" hidden></section>
