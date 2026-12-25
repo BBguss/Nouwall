@@ -4,15 +4,18 @@
 //! wallpaper library so the page can preview videos, shaders and web pages.
 //! `/pictures/<name>/<file>` serves pictures of slideshow folders elsewhere, see [`share`].
 //! Byte ranges are honoured so large videos stream instead of loading whole.
+//! Files are read away from the main thread: a drive can take seconds to answer.
 
 use std::borrow::Cow;
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
+use nouwall_core::pool::Pool;
 use nouwall_core::{safe_path, Kind};
 use wry::http::{header, Request, Response, StatusCode};
+use wry::RequestAsyncResponder;
 
 use crate::paths;
 
@@ -42,14 +45,37 @@ const PAGE: &[(&str, &str, &[u8])] = &[
 ];
 /// Largest slice returned for one range request.
 const MAX_CHUNK: u64 = 4 * 1024 * 1024;
+/// Largest file returned whole. Videos are asked for in ranges.
+const MAX_WHOLE: u64 = 128 * 1024 * 1024;
+/// Files read at the same time.
+const READERS: usize = 4;
 
 type Resp = Response<Cow<'static, [u8]>>;
 
-pub fn handle(request: Request<Vec<u8>>) -> Resp {
-    let path = request.uri().path();
-    if let Some((_, mime, body)) = PAGE.iter().find(|(p, ..)| *p == path) {
-        return respond(StatusCode::OK, mime, Cow::Borrowed(body));
+/// The files being read for one window.
+pub type Files = Pool<RequestAsyncResponder, Resp>;
+
+/// `wake` is called on any thread when `answer` has something to do.
+pub fn files(wake: impl Fn() + Send + Sync + 'static) -> Arc<Files> {
+    Pool::new(READERS, wake)
+}
+
+pub fn handle(files: &Arc<Files>, request: Request<Vec<u8>>, responder: RequestAsyncResponder) {
+    match PAGE.iter().find(|(p, ..)| *p == request.uri().path()) {
+        Some((_, mime, body)) => responder.respond(respond(StatusCode::OK, mime, Cow::Borrowed(body))),
+        None => files.add(responder, move || read(&request)),
     }
+}
+
+/// Hand the files that were read to the page, on the thread of its window.
+pub fn answer(files: &Files) {
+    for (responder, response) in files.finished() {
+        responder.respond(response);
+    }
+}
+
+fn read(request: &Request<Vec<u8>>) -> Resp {
+    let path = request.uri().path();
     let file = match (path.strip_prefix("/lib/"), path.strip_prefix("/pictures/")) {
         (Some(rest), _) => resolve(&paths::library_dir(), &percent_decode(rest)),
         (_, Some(rest)) => shared_picture(rest),
@@ -144,8 +170,13 @@ fn serve_file(path: &Path, range: Option<&str>) -> std::io::Result<Resp> {
                 .body(Cow::Borrowed(&[][..]))
                 .unwrap_or_else(|_| not_found()));
         }
+        if len > MAX_WHOLE {
+            log::warn!("ui_server {}: too large to be sent whole", path.display());
+            return Ok(respond(StatusCode::PAYLOAD_TOO_LARGE, "text/plain", Cow::Borrowed(b"too large")));
+        }
         let mut body = Vec::with_capacity(len as usize);
-        f.read_to_end(&mut body)?;
+        // Not more than that when it grows meanwhile.
+        f.take(len).read_to_end(&mut body)?;
         return Ok(Response::builder()
             .status(StatusCode::OK)
             .header(header::CONTENT_TYPE, mime)
@@ -259,6 +290,19 @@ mod tests {
             }
             seen += 1;
         }
+    }
+
+    #[test]
+    fn large_files_only_come_in_parts() {
+        let path = std::env::temp_dir().join(format!("nouwall-large-{}.mp4", std::process::id()));
+        File::create(&path).unwrap().set_len(MAX_WHOLE + 1).unwrap();
+        let get = |range| serve_file(&path, range).map(|r| (r.status().as_u16(), r.body().len() as u64)).unwrap();
+        assert_eq!(get(None).0, 413);
+        assert_eq!(get(Some("bytes=0-")), (206, MAX_CHUNK));
+        assert_eq!(get(Some("bytes=5-9")), (206, 5));
+        File::create(&path).unwrap().set_len(1000).unwrap();
+        assert_eq!(get(None), (200, 1000));
+        std::fs::remove_file(path).unwrap();
     }
 
     #[test]
