@@ -186,7 +186,7 @@ fn run_engine() -> i32 {
 }
 
 fn probe_cmd(out: &Out, as_json: bool) -> i32 {
-    let hw = probe::probe();
+    let hw = probe::probe_all();
     let profiles = commands::load_profiles();
     let config = commands::config_or_default();
     let report = commands::tier_report(&hw, &profiles, &config);
@@ -288,7 +288,7 @@ fn apply_cmd(out: &Out, args: &[String]) -> i32 {
         }
     };
     commands::refresh_video_meta(&lib, &mut entry);
-    let hw = probe::probe();
+    let hw = probe::probe_all();
     let mut config = match commands::config_file().load() {
         Ok(c) => c,
         Err(e) => {

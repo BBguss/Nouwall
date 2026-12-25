@@ -2,6 +2,7 @@
 //! message loop that wakes for window messages or the next frame deadline.
 
 use std::cell::RefCell;
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::mpsc;
@@ -15,7 +16,7 @@ use nouwall_core::tier::effective_shader_fps;
 use nouwall_core::timing::{Debounce, DeviceLoss, Recovery};
 use nouwall_core::update::Version;
 use nouwall_core::{
-    Config, ConfigError, Display, Entry, GeneralSettings, HardwareInfo, Kind, Library, MonitorInfo, MonitorTarget, PauseReason,
+    Codec, Config, ConfigError, Display, Entry, GeneralSettings, HardwareInfo, Kind, Library, MonitorInfo, MonitorTarget, PauseReason,
     PowerSource, Profiles, Severity, ShaderLang, TierReport,
 };
 use nouwall_core::{i18n, tr};
@@ -45,9 +46,9 @@ use crate::render::{Health, RenderOptions, Renderer};
 use crate::settings::{self, SettingsWindow};
 use crate::tray::{Tray, TrayAction};
 use crate::usage::LowMemory;
-use crate::util::{hstring, Hwnd};
+use crate::util::{hstring, lower_priority, Hwnd};
 use crate::watch::{self, WindowEvents};
-use crate::{autostart, builtin, commands, desktop, instance, paths, probe, update};
+use crate::{autostart, builtin, commands, desktop, instance, media_info, paths, probe, update};
 
 /// A window that comes to the front or is minimized needs a moment to get there.
 const WINDOW_DELAY: Duration = Duration::from_millis(100);
@@ -238,6 +239,9 @@ enum Done {
     Import { id: u64, result: Result<Option<Entry>, String> },
     /// The version of the latest release on GitHub.
     Latest(Result<Version, String>),
+    /// Videos with the information that was missing, and the codecs Windows has
+    /// no decoder for.
+    Videos { entries: Vec<Entry>, missing: Option<Vec<Codec>> },
 }
 
 pub struct App {
@@ -254,6 +258,9 @@ pub struct App {
     config_error: Option<String>,
     library: Library,
     entries: Vec<Entry>,
+    /// Videos whose information was read, or could not be read.
+    videos_read: BTreeSet<String>,
+    codecs_read: bool,
     gpus: GpuPool,
     videos: VideoPool,
     memory: MemoryGuard,
@@ -366,6 +373,8 @@ impl App {
             config_error,
             library,
             entries: Vec::new(),
+            videos_read: BTreeSet::new(),
+            codecs_read: false,
             gpus: GpuPool::default(),
             videos: VideoPool::default(),
             memory: MemoryGuard::default(),
@@ -397,6 +406,8 @@ impl App {
             log::warn!("Windows does not report changes of other windows, checking more often");
         }
         app.rescan_library();
+        // The wallpaper first: right after signing in the tray can take a while.
+        app.attach();
         app.tray = match Tray::new(&app.entries, app.current_all(), false, autostart::is_enabled()) {
             Ok(t) => Some(t),
             Err(e) => {
@@ -404,7 +415,6 @@ impl App {
                 None
             }
         };
-        app.attach();
         Ok(app)
     }
 
@@ -413,14 +423,36 @@ impl App {
     }
 
     fn rescan_library(&mut self) {
-        let (mut entries, errors) = self.library.scan();
+        let (entries, errors) = self.library.scan();
         for e in errors {
             log::warn!("library: {e}");
         }
-        for e in entries.iter_mut() {
-            commands::refresh_video_meta(&self.library, e);
-        }
         self.entries = entries;
+        self.read_videos();
+    }
+
+    /// Look up in the background what is not known yet about the videos. Without
+    /// one in the library, Media Foundation is not even loaded.
+    fn read_videos(&mut self) {
+        let videos = || self.entries.iter().filter(|e| e.manifest.kind == Kind::Video);
+        let mut unknown: Vec<Entry> =
+            videos().filter(|e| e.manifest.video.is_none() && !self.videos_read.contains(&e.id)).cloned().collect();
+        let codecs = !self.codecs_read && videos().next().is_some();
+        if unknown.is_empty() && !codecs {
+            return;
+        }
+        self.codecs_read |= codecs;
+        self.videos_read.extend(unknown.iter().map(|e| e.id.clone()));
+        let library = self.library.clone();
+        let started = self.in_background("video info", move || {
+            lower_priority();
+            let missing = codecs.then(media_info::missing_decoders);
+            unknown.iter_mut().for_each(|e| commands::refresh_video_meta(&library, e));
+            Done::Videos { entries: unknown, missing }
+        });
+        if let Err(e) = started {
+            log::warn!("video info: {e}");
+        }
     }
 
     fn refresh_tray(&self) {
@@ -716,6 +748,9 @@ impl App {
     fn reprobe(&mut self, full: bool) {
         if full {
             self.hw = probe::probe();
+            // Somebody may have installed a decoder.
+            self.codecs_read = false;
+            self.read_videos();
         } else {
             self.hw.monitors = probe::monitors();
         }
@@ -1006,6 +1041,17 @@ impl App {
             Done::Latest(Ok(version)) => {
                 log::info!("latest release: {version}");
                 self.latest = Some(version);
+                self.push_state();
+            }
+            Done::Videos { entries, missing } => {
+                for new in entries {
+                    if let Some(e) = self.entries.iter_mut().find(|e| e.id == new.id) {
+                        e.manifest.video = e.manifest.video.take().or(new.manifest.video);
+                    }
+                }
+                if let Some(m) = missing {
+                    self.hw.missing_decoders = m;
+                }
                 self.push_state();
             }
             Done::Latest(Err(e)) => {

@@ -191,7 +191,11 @@ pub fn refresh_video_meta(lib: &Library, entry: &mut Entry) {
         return;
     }
     let Ok(path) = entry.entry_path() else { return };
-    if let Ok(v) = media_info::read(&path) {
+    if let Some(v) = video_info(&path) {
+        // Reading takes a moment, and the manifest may have changed meanwhile.
+        if let Ok(now) = lib.get(&entry.id) {
+            entry.manifest = now.manifest;
+        }
         entry.manifest.video = Some(v);
         let _ = lib.update_manifest(&entry.id, &entry.manifest);
     }
