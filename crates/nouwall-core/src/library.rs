@@ -186,25 +186,36 @@ impl Library {
         if !manifest.is_remote() && safe_path::relative(&manifest.entry).is_none() {
             return Err(LibraryError::EntryOutside(manifest.title.clone()));
         }
-        static COUNTER: AtomicU32 = AtomicU32::new(0);
-        let n = COUNTER.fetch_add(1, Ordering::Relaxed);
-        let staging = self.root.join(format!("{STAGING_PREFIX}{}-{n}", std::process::id()));
-        let result = fs::create_dir_all(&staging)
-            .and_then(|()| fill(&staging))
+        let staging = self.staging_dir()?;
+        let result = fill(&staging)
             .and_then(|()| fs::write(staging.join(MANIFEST_FILE), manifest.to_toml()))
-            .and_then(|()| self.move_into_place(&staging, &slugify(&manifest.title)));
-        match result {
-            Ok(id) => self.get(&id),
-            Err(e) => {
-                let _ = fs::remove_dir_all(&staging);
-                Err(e.into())
+            .map_err(LibraryError::from)
+            .and_then(|()| self.adopt(&staging, &manifest.title));
+        if result.is_err() {
+            let _ = fs::remove_dir_all(&staging);
+        }
+        result
+    }
+
+    /// A new, empty, hidden folder in the library to put a wallpaper together in.
+    fn staging_dir(&self) -> io::Result<PathBuf> {
+        static COUNTER: AtomicU32 = AtomicU32::new(0);
+        fs::create_dir_all(&self.root)?;
+        loop {
+            let n = COUNTER.fetch_add(1, Ordering::Relaxed);
+            let dir = self.root.join(format!("{STAGING_PREFIX}{}-{n}", std::process::id()));
+            match fs::create_dir(&dir) {
+                Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
+                result => return result.map(|()| dir),
             }
         }
     }
 
-    /// Rename the finished folder to a free id. The rename itself claims the id,
-    /// so two imports at the same time cannot end up in one folder.
-    fn move_into_place(&self, staging: &Path, base: &str) -> io::Result<String> {
+    /// Take a finished folder (with its manifest) from inside the library folder
+    /// into the library, under a free id derived from the title. The rename itself
+    /// claims the id, so two imports at once cannot end up in one folder.
+    pub fn adopt(&self, folder: &Path, title: &str) -> Result<Entry, LibraryError> {
+        let base = slugify(title);
         let mut n = 1;
         let mut retries = 0;
         loop {
@@ -214,15 +225,15 @@ impl Library {
                 n += 1;
                 continue;
             }
-            match fs::rename(staging, &target) {
-                Ok(()) => return Ok(id),
+            match fs::rename(folder, &target) {
+                Ok(()) => return self.get(&id),
                 Err(_) if target.exists() => {}
                 // Virus scanners keep new files open for a moment.
                 Err(e) if e.kind() == io::ErrorKind::PermissionDenied && retries < 20 => {
                     retries += 1;
                     std::thread::sleep(Duration::from_millis(100));
                 }
-                Err(e) => return Err(e),
+                Err(e) => return Err(e.into()),
             }
         }
     }
