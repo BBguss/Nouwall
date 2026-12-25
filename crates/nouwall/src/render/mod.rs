@@ -3,6 +3,7 @@
 
 use std::time::Instant;
 
+use nouwall_core::stats::FrameStats;
 use nouwall_core::{Display, Kind, Manifest};
 
 pub mod gpu;
@@ -55,6 +56,14 @@ pub trait Renderer {
     fn health(&self) -> Health {
         Health::Ok
     }
+    /// Counters for monitor `monitor`, when this renderer draws frames itself.
+    fn stats(&self, _monitor: usize) -> Option<FrameStats> {
+        None
+    }
+    /// True while a paused wallpaper has given back what it used.
+    fn released(&self) -> bool {
+        false
+    }
     /// True once there is a picture on the screen.
     fn ready(&self) -> bool {
         true
@@ -71,6 +80,8 @@ pub struct RenderOptions {
     pub volume: f32,
     pub monitor_x: i32,
     pub monitor_y: i32,
+    /// Main memory is short: do without what can be loaded again.
+    pub save_memory: bool,
     /// Colour adjustment of the finished picture, see `Extras::adjust`.
     pub adjust: [f32; 4],
 }

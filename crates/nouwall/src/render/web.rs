@@ -48,6 +48,7 @@ pub struct WebRenderer {
     capture: Option<(IStream, Rc<Cell<Capture>>)>,
     still: Option<Still>,
     paused: bool,
+    save_memory: bool,
     size: (u32, u32),
     zoom: f64,
     url: String,
@@ -85,6 +86,7 @@ impl WebRenderer {
             capture: None,
             still: None,
             paused: false,
+            save_memory: opts.save_memory,
             size,
             zoom: f64::from(zoom),
             url: url.to_string(),
@@ -126,6 +128,12 @@ impl WebRenderer {
         if let Err(e) = set {
             log::warn!("cannot mute the page: {e}");
         }
+    }
+
+    fn set_memory_level(&self, asleep: bool) {
+        let level = if asleep || self.save_memory { MemoryUsageLevel::Low } else { MemoryUsageLevel::Normal };
+        // Old versions of WebView2 do not have it.
+        let _ = self.webview.set_memory_usage_level(level);
     }
 
     fn apply_layout(&self) {
@@ -175,7 +183,7 @@ impl WebRenderer {
             }
         }
         let _ = self.webview.set_visible(false);
-        let _ = self.webview.set_memory_usage_level(MemoryUsageLevel::Low);
+        self.set_memory_level(true);
         let handler = TrySuspendCompletedHandler::create(Box::new(|hr, done| {
             log::debug!("web page suspended: {done} {hr:?}");
             Ok(())
@@ -190,7 +198,7 @@ impl WebRenderer {
         self.capture = None;
         // Resume is an error when the page was not suspended.
         let _ = self.webview.webview().cast::<ICoreWebView2_3>().and_then(|w| unsafe { w.Resume() });
-        let _ = self.webview.set_memory_usage_level(MemoryUsageLevel::Normal);
+        self.set_memory_level(false);
         self.apply_layout();
         let _ = self.webview.set_visible(true);
         if let Some(s) = &self.still {
@@ -257,6 +265,8 @@ impl Renderer for WebRenderer {
 
     fn update(&mut self, opts: &RenderOptions) {
         self.set_muted(opts.mute);
+        self.save_memory = opts.save_memory;
+        self.set_memory_level(self.page.is_asleep());
     }
 
     fn health(&self) -> Health {
@@ -265,6 +275,10 @@ impl Renderer for WebRenderer {
         } else {
             Health::Ok
         }
+    }
+
+    fn released(&self) -> bool {
+        self.page.is_asleep()
     }
 
     fn ready(&self) -> bool {

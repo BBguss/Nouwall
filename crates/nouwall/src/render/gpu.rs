@@ -8,6 +8,7 @@ use std::cell::{Cell, OnceCell};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
+use nouwall_core::memory::VideoMemory;
 use nouwall_core::tr;
 use windows::core::{Interface, Result, HRESULT};
 use windows::Win32::Foundation::{E_FAIL, E_INVALIDARG, HMODULE, HWND, S_FALSE};
@@ -44,6 +45,7 @@ pub struct Gpu {
     adapter: IDXGIAdapter,
     luid: i64,
     lost: Cell<bool>,
+    uploads: Cell<u64>,
     fullscreen: OnceCell<ID3D11VertexShader>,
     picture: OnceCell<(ID3D11PixelShader, ID3D11Buffer)>,
     samplers: [OnceCell<ID3D11SamplerState>; 6],
@@ -151,10 +153,16 @@ impl Gpu {
             adapter,
             luid,
             lost: Cell::new(false),
+            uploads: Cell::new(0),
             fullscreen: OnceCell::new(),
             picture: OnceCell::new(),
             samplers: Default::default(),
         }))
+    }
+
+    /// Pictures copied from main memory so far.
+    pub fn uploads(&self) -> u64 {
+        self.uploads.get()
     }
 
     pub fn device(&self) -> &ID3D11Device {
@@ -178,6 +186,15 @@ impl Gpu {
 
     fn removed_reason(&self) -> Option<HRESULT> {
         unsafe { self.device.GetDeviceRemovedReason() }.err().map(|e| e.code())
+    }
+
+    /// Video memory of this process on this card, `None` before Windows 10.
+    pub fn memory(&self) -> Option<VideoMemory> {
+        let adapter = self.adapter.cast::<IDXGIAdapter3>().ok()?;
+        let mut info = DXGI_QUERY_VIDEO_MEMORY_INFO::default();
+        // SAFETY: fills in one structure of this type.
+        unsafe { adapter.QueryVideoMemoryInfo(0, DXGI_MEMORY_SEGMENT_GROUP_LOCAL, &mut info) }.ok()?;
+        Some(VideoMemory { used: info.CurrentUsage, budget: info.Budget })
     }
 
     /// Release what the driver keeps for later.
@@ -252,6 +269,7 @@ impl Gpu {
         if u64::from(pitch) < row || (pixels.len() as u64) < needed {
             return Err(E_INVALIDARG.into());
         }
+        self.uploads.set(self.uploads.get() + 1);
         // SAFETY: the slice covers every row that is read.
         unsafe {
             self.context.UpdateSubresource(&t.texture, 0, None, pixels.as_ptr().cast(), pitch, 0);

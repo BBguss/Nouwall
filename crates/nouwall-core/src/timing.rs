@@ -173,6 +173,11 @@ impl VideoPacer {
         Self { period: Duration::from_secs(1) / fps, rate: 1.0, last: None, misses: 0 }
     }
 
+    /// Time between two frames on the screen.
+    pub fn period(&self) -> Duration {
+        self.period.div_f64(self.rate).max(Self::MIN)
+    }
+
     /// Playback speed, 1.0 = normal.
     pub fn set_rate(&mut self, rate: f64) {
         self.rate = if rate.is_finite() { rate.clamp(0.05, 16.0) } else { 1.0 };
@@ -192,7 +197,7 @@ impl VideoPacer {
         self.last = Some(time);
         let early = if self.misses == 0 { Self::EARLY } else { Duration::ZERO };
         self.misses = 0;
-        now + self.period.div_f64(self.rate).max(Self::MIN) - early
+        now + self.period() - early
     }
 
     /// There was no new frame. Returns when to look again.

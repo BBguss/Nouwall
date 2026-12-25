@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 use crate::director::Source;
 use crate::manifest::Kind;
 use crate::pause::PauseReason;
+use crate::stats::Stats;
 use crate::tier::Tier;
 use crate::tr;
 
@@ -17,6 +18,9 @@ pub struct Status {
     pub monitors: Vec<MonitorStatus>,
     /// What the user should know about: settings or shaders with an error.
     pub problems: Vec<String>,
+    /// What the engine measures about itself.
+    #[serde(default)]
+    pub stats: Stats,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -36,6 +40,10 @@ pub struct MonitorStatus {
     pub paused: Option<PauseReason>,
     /// Program whose rule pauses it.
     pub paused_by: Option<String>,
+    /// While paused: the video decoder is closed, or the web page is asleep. A
+    /// shader has nothing to give back.
+    #[serde(default)]
+    pub released: bool,
     pub muted: bool,
     /// Short text from the renderer, such as its resolution.
     pub renderer: String,
@@ -113,6 +121,7 @@ mod tests {
                     source: Source::Schedule { rule: 1, playlist: Some("evening".into()) },
                     paused: Some(PauseReason::App),
                     paused_by: Some("game.exe".into()),
+                    released: true,
                     muted: true,
                     renderer: String::new(),
                 },
@@ -128,11 +137,13 @@ mod tests {
                     source: Source::None,
                     paused: None,
                     paused_by: None,
+                    released: false,
                     muted: false,
                     renderer: String::new(),
                 },
             ],
             problems: vec!["config.toml line 3".into()],
+            stats: Stats::default(),
         }
     }
 

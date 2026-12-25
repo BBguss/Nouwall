@@ -5,11 +5,12 @@
 //! and `s0`-`s3` channels.
 
 use std::borrow::Cow;
+use std::collections::HashSet;
 use std::fmt;
 
 use naga::back::hlsl;
 use naga::valid::{Capabilities, ModuleInfo, ValidationFlags, Validator};
-use naga::{Expression, Handle, Module, ResourceBinding, SampleLevel};
+use naga::{Block, Expression, Function, Handle, Module, ResourceBinding, SampleLevel, Statement};
 
 use crate::shader_source::{FullShader, ShaderError};
 use crate::tr;
@@ -51,17 +52,11 @@ impl Reads {
 pub struct Variant {
     /// Count iterations so the compiler does not try to prove that a loop ends.
     pub bound_loops: bool,
-    /// Sample textures at full size: automatic mip levels are not allowed in
-    /// loops the compiler cannot unroll.
+    /// Read textures at full size inside loops. With automatic mip levels the
+    /// compiler has to unroll the loop, and may try for half a minute before it
+    /// gives up.
     pub top_mip: bool,
 }
-
-pub const VARIANTS: [Variant; 4] = [
-    Variant { bound_loops: false, top_mip: false },
-    Variant { bound_loops: true, top_mip: false },
-    Variant { bound_loops: false, top_mip: true },
-    Variant { bound_loops: true, top_mip: true },
-];
 
 pub(crate) fn validator() -> Validator {
     Validator::new(ValidationFlags::all(), Capabilities::empty())
@@ -72,6 +67,8 @@ pub struct Program {
     module: Module,
     info: ModuleInfo,
     reads: Reads,
+    /// A texture is read inside a loop with an automatic mip level.
+    looped: bool,
 }
 
 /// Look up which inputs are left in a compacted module.
@@ -124,7 +121,13 @@ impl Program {
         naga::compact::compact(&mut module, naga::compact::KeepUnused::No);
         let info = source.validate(&module)?;
         let reads = reads(&module);
-        Ok(Self { module, info, reads })
+        let looped = !looped_lookups(&module).is_empty();
+        Ok(Self { module, info, reads, looped })
+    }
+
+    /// The forms worth trying, best first.
+    pub fn variants(&self) -> [Variant; 2] {
+        [false, true].map(|bound_loops| Variant { bound_loops, top_mip: self.looped })
     }
 
     pub fn reads(&self) -> Reads {
@@ -168,19 +171,51 @@ impl Program {
     }
 }
 
-/// Replace automatic mip selection by the full-size level everywhere.
-fn with_top_mip(mut module: Module) -> Module {
-    let fix = |f: &mut naga::Function| {
-        for (_, e) in f.expressions.iter_mut() {
-            if let Expression::ImageSample { level, .. } = e {
-                if matches!(level, SampleLevel::Auto | SampleLevel::Bias(_)) {
-                    *level = SampleLevel::Zero;
-                }
-            }
+/// Expressions and calls inside the loops of a block, or anywhere in it when the
+/// block itself runs in a loop.
+fn in_loops(block: &Block, inside: bool, expressions: &mut Vec<Handle<Expression>>, calls: &mut HashSet<Handle<Function>>) {
+    for statement in block {
+        match statement {
+            Statement::Emit(range) if inside => expressions.extend(range.clone()),
+            Statement::Call { function, .. } if inside => drop(calls.insert(*function)),
+            Statement::Block(b) => in_loops(b, inside, expressions, calls),
+            Statement::If { accept, reject, .. } => [accept, reject].into_iter().for_each(|b| in_loops(b, inside, expressions, calls)),
+            Statement::Switch { cases, .. } => cases.iter().for_each(|c| in_loops(&c.body, inside, expressions, calls)),
+            Statement::Loop { body, continuing, .. } => [body, continuing].into_iter().for_each(|b| in_loops(b, true, expressions, calls)),
+            _ => {}
         }
+    }
+}
+
+/// Texture lookups with an automatic mip level that run inside a loop, also one
+/// of a calling function. `None` stands for the entry point.
+fn looped_lookups(module: &Module) -> Vec<(Option<Handle<Function>>, Handle<Expression>)> {
+    let mut found = Vec::new();
+    let mut calls = HashSet::new();
+    let mut look = |at: Option<Handle<Function>>, f: &Function| {
+        let mut expressions = Vec::new();
+        in_loops(&f.body, at.is_some_and(|h| calls.contains(&h)), &mut expressions, &mut calls);
+        let automatic = |e: &Handle<Expression>| {
+            matches!(f.expressions[*e], Expression::ImageSample { level: SampleLevel::Auto | SampleLevel::Bias(_), .. })
+        };
+        found.extend(expressions.into_iter().filter(automatic).map(|e| (at, e)));
     };
-    module.functions.iter_mut().for_each(|(_, f)| fix(f));
-    module.entry_points.iter_mut().for_each(|e| fix(&mut e.function));
+    module.entry_points.iter().for_each(|e| look(None, &e.function));
+    // A function comes after the ones it calls, so this sees every caller first.
+    module.functions.iter().rev().for_each(|(h, f)| look(Some(h), f));
+    found
+}
+
+fn with_top_mip(mut module: Module) -> Module {
+    for (at, e) in looped_lookups(&module) {
+        let f = match at {
+            Some(h) => &mut module.functions[h],
+            None => &mut module.entry_points[0].function,
+        };
+        if let Expression::ImageSample { level, .. } = &mut f.expressions[e] {
+            *level = SampleLevel::Zero;
+        }
+    }
     module
 }
 

@@ -8,7 +8,7 @@ use std::ffi::{c_void, CString};
 use std::sync::{Condvar, Mutex, PoisonError};
 
 use nouwall_core::cache::{content_key, DiskCache};
-use nouwall_core::shader::{Hlsl, Reads, VARIANTS};
+use nouwall_core::shader::{Hlsl, Reads};
 use nouwall_core::shader_source::FullShader;
 use nouwall_core::tr;
 use windows::core::{s, w, HRESULT, PCSTR};
@@ -187,7 +187,7 @@ pub struct Compiled {
 /// Check and compile a wallpaper shader.
 pub fn wallpaper(source: &FullShader) -> Result<Compiled, String> {
     let program = source.compile().map_err(|e| source.explain(&e))?;
-    let mut candidates = VARIANTS.iter().map(|v| program.hlsl(*v));
+    let mut candidates = program.variants().into_iter().map(|v| program.hlsl(v));
     let (key, code) = bytecode(PIXEL, &mut candidates)
         .map_err(|e| tr!("the shader compiler of Windows reports: {e}", "compiler shader Windows melaporkan: {e}"))?;
     Ok(Compiled { key, code, reads: program.reads() })
@@ -256,16 +256,13 @@ mod tests {
         let compiler = Compiler::load().unwrap();
         compiler.run(FULLSCREEN, "fullscreen", VERTEX).unwrap();
         compiler.run(PICTURE, "draw", PIXEL).unwrap();
-        let own = [
-            (ShaderLang::Glsl, include_str!("../../assets/shaders/aurora.glsl")),
-            (ShaderLang::Glsl, include_str!("../../assets/shaders/glass-blobs.glsl")),
-            (ShaderLang::Wgsl, include_str!("../../assets/shaders/starfield.wgsl")),
-        ];
-        let constructs = examples::CONSTRUCTS.iter().map(|(_, s)| (ShaderLang::Glsl, *s));
-        let textures = [examples::TEXTURES, examples::TEXTURE_IN_LOOP].map(|s| (ShaderLang::Glsl, s));
-        for (lang, source) in own.into_iter().chain(constructs).chain(textures) {
-            let program = assemble(lang, source, &[]).compile().unwrap();
-            let results = VARIANTS.map(|v| {
+        let own = std::fs::read_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/assets/shaders")).unwrap();
+        let own = own.map(|f| f.unwrap().path()).map(|p| (ShaderLang::from_path(&p), std::fs::read_to_string(p).unwrap()));
+        let tests = examples::CONSTRUCTS.iter().map(|(_, s)| *s).chain([examples::TEXTURES, examples::TEXTURE_IN_LOOP]);
+        for (lang, source) in own.chain(tests.map(|s| (ShaderLang::Glsl, s.to_string()))) {
+            let (params, _) = nouwall_core::params::collect(&source, &[]);
+            let program = assemble(lang, &source, &params).compile().unwrap();
+            let results = program.variants().map(|v| {
                 let h = program.hlsl(v).unwrap();
                 compiler.run(&h.code, &h.entry, PIXEL).map(|code| code.len())
             });
