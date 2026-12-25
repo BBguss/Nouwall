@@ -280,6 +280,10 @@ To share a wallpaper, use `nouwallctl export <id>`. The `.zip` holds the folder 
 `iChannel0..3` are pictures from the wallpaper folder, and `iAudio` is the sound; see below.
 Buffers, cube maps and video channels are not supported.
 
+`iTime` counts while the wallpaper is moving. To keep that smooth, `iTime` and `iFrame` start over from 0 after a pause
+once four hours have passed, and after about nine hours even without one. That is after 10400π seconds,
+so `sin(iTime * x)` does not jump when `x` has at most two decimals. The same goes for `u.time` in WGSL.
+
 **WGSL** shaders define `fn main_image(frag_coord: vec2<f32>) -> vec4<f32>` and read the uniform `u`
 (`u.resolution`, `u.time`, `u.mouse`, `u.time_delta`, `u.frame`, `u.date`).
 Pictures are `channel0..3` with `channel0_sampler..channel3_sampler`, the sound is `nouwall.audio`.

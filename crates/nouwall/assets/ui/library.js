@@ -22,7 +22,7 @@ function facts(e) {
   return f.map(esc).join('<span class="sep">·</span>');
 }
 /** The worst thing there is to say about a wallpaper. */
-const worst = e => (e.errors && e.errors.length ? { severity: 'critical', title: t('src.error') } : ['critical', 'warn', 'info'].map(s => e.warnings.find(w => w.severity === s)).find(Boolean));
+const worst = e => (e.errors && e.errors.length ? { severity: 'critical', title: t('src.error') } : e.held ? { severity: 'critical', title: t('held') } : ['critical', 'warn', 'info'].map(s => e.warnings.find(w => w.severity === s)).find(Boolean));
 const moreButton = e => `<button type="button" class="btn ghost sm icon more" data-a="more" data-id="${esc(e.id)}" aria-haspopup="menu" aria-label="${tx('lib.moreFor', { title: titleOf(e) })}" title="${tx('lib.more')}">${icon('more', 'dots')}</button>`;
 
 function renderList() {
@@ -59,10 +59,11 @@ export function renderInfo() {
   e.tags.forEach(x => chips.push(chip(x, 'tag')));
   const first = (e.errors || [])[0];
   const error = first ? warnLine('critical', first.line ? t('src.errorAt', { file: e.entry, line: first.line, msg: first.message }) : first.message, t('src.error.sub'), `<button type="button" class="btn sm" data-a="showSource">${tx('src.show')}</button>`) : '';
+  const held = e.held ? warnLine('critical', t('held'), t('held.sub'), `<button type="button" class="btn sm" data-a="tryAgain">${tx('held.again')}</button>`) : '';
   const desc = descOf(e) || (e.author ? t('lib.by', { name: e.author }) : '');
   redraw(box, `<div class="stage-title"><div class="t"><h2>${esc(titleOf(e))}</h2>${desc ? `<p>${esc(desc)}</p>` : ''}</div>
     <button type="button" class="btn ghost sm icon" data-a="fav" aria-pressed="${!!e.favourite}" aria-label="${tx('lib.fav')}" title="${tx('lib.fav')}">${icon('star')}</button>${moreButton(e)}</div>
-    <div class="badges">${chips.join('')}</div>${error}${warnings(e.warnings)}`);
+    <div class="badges">${chips.join('')}</div>${held}${error}${warnings(e.warnings)}`);
 }
 const warnings = list => list.map(w => warnLine(w.severity, w.title, w.message)).join('');
 
@@ -215,6 +216,9 @@ Object.assign(actions, {
   more(b) { wallpaperMenu(b, b.dataset.id); },
   fav() { favourite(entry(ui.selected)); },
   showSource() { openTab('source'); },
+  async tryAgain() {
+    try { const problem = await call('try_again', { id: ui.selected }); if (problem) toast(problem, true); } catch (err) { toast(err.message, true); }
+  },
   kind(b) { view.kind = b.dataset.v; renderList(); },
   favOnly() { view.favourites = !view.favourites; renderList(); },
   tagOff(b) { view.tags = view.tags.filter(x => x !== b.dataset.v); renderList(); $('#tagBtn').focus(); },

@@ -4,7 +4,7 @@
 use std::cell::RefCell;
 use std::path::PathBuf;
 use std::rc::Rc;
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 
 use nouwall_core::window::{self, Area};
 use windows::core::{w, PCWSTR};
@@ -20,10 +20,12 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 use wry::{DragDropEvent, NewWindowResponse, WebContext, WebView};
 
 use crate::render::web;
-use crate::ui_server;
+use crate::ui_server::{self, Files};
 use crate::util::{rect_size, Hwnd, Window};
 
 const CLASS: PCWSTR = w!("nouwall-settings");
+/// Files were read for the page.
+const WM_FILES: u32 = WM_APP + 1;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum WindowEvent {
@@ -36,6 +38,8 @@ pub enum WindowEvent {
 
 thread_local! {
     static EVENTS: RefCell<Vec<WindowEvent>> = const { RefCell::new(Vec::new()) };
+    /// Of the open window.
+    static FILES: RefCell<Option<Arc<Files>>> = const { RefCell::new(None) };
 }
 
 unsafe extern "system" fn proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT {
@@ -55,6 +59,13 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
         WM_DPICHANGED => {
             let r = &*(l.0 as *const RECT);
             let _ = SetWindowPos(hwnd, None, r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_NOZORDER | SWP_NOACTIVATE);
+            LRESULT(0)
+        }
+        WM_FILES => {
+            let files = FILES.with(|f| f.borrow().clone());
+            if let Some(files) = files {
+                ui_server::answer(&files);
+            }
             LRESULT(0)
         }
         // The window goes later, after its page.
@@ -124,6 +135,15 @@ pub struct SettingsWindow {
     // Closed first, while its window still exists.
     webview: WebView,
     window: Window,
+    files: Arc<Files>,
+}
+
+impl Drop for SettingsWindow {
+    fn drop(&mut self) {
+        FILES.with(|f| f.take());
+        // What the page still waits for belongs to this thread.
+        self.files.clear();
+    }
 }
 
 impl SettingsWindow {
@@ -151,10 +171,17 @@ impl SettingsWindow {
         let hwnd = window.0;
         set_look(hwnd, light);
         let (cw, ch) = client_size(hwnd);
+        let target = Hwnd(hwnd);
+        let files = ui_server::files(move || {
+            let target = &target;
+            let _ = unsafe { PostMessageW(Some(target.0), WM_FILES, WPARAM(0), LPARAM(0)) };
+        });
+        FILES.with(|f| f.replace(Some(files.clone())));
+        let reading = files.clone();
         let webview = {
             let mut ctx = ctx.borrow_mut();
             web::builder(&mut ctx)
-                .with_custom_protocol(ui_server::SCHEME.into(), |_id, req| ui_server::handle(req))
+                .with_asynchronous_custom_protocol(ui_server::SCHEME.into(), move |_id, req, responder| ui_server::handle(&reading, req, responder))
                 .with_url(ui_server::ORIGIN)
                 .with_bounds(web::bounds(cw, ch))
                 // The page can control the engine, so nothing else may take its place.
@@ -182,7 +209,7 @@ impl SettingsWindow {
             let _ = ShowWindow(hwnd, SW_SHOWNORMAL);
             let _ = SetForegroundWindow(hwnd);
         }
-        Ok(Self { webview, window })
+        Ok(Self { webview, window, files })
     }
 
     pub fn hwnd(&self) -> HWND {
