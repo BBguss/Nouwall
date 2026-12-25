@@ -12,6 +12,17 @@ use crate::ui_server;
 const EDITABLE: [&str; 5] = ["glsl", "frag", "fs", "wgsl", "txt"];
 
 impl App {
+    /// Whether the page needs the new state after a command. Not when it only
+    /// reads or opens something, or sends the state itself after a change. The
+    /// page asks for shaders many times a second, and with a large library the
+    /// state is long.
+    pub(in crate::app) fn changes_state(cmd: &str) -> bool {
+        const READS: [&str; 6] = ["state", "shader", "search", "status", "look", "cancel"];
+        const OPENS: [&str; 4] = ["open_library", "open_log", "open_url", "edit_shader"];
+        const SENDS_IT: [&str; 3] = ["next", "previous", "pause"];
+        ![&READS[..], &OPENS, &SENDS_IT].iter().any(|list| list.contains(&cmd))
+    }
+
     /// What the screens show on top of the state of the engine.
     pub(in crate::app) fn page_state(&self) -> Value {
         let all = &self.hw.monitors;
@@ -121,9 +132,11 @@ impl App {
         let entry = self.library.get(&arg::<String>(args, "id")?).map_err(|e| e.to_string())?;
         let show = entry.manifest.slideshow.clone().ok_or_else(|| tr!("This is not a slideshow", "Ini bukan slideshow"))?;
         let chosen = self.config.slideshow_folders.get(&entry.id).map(PathBuf::from);
+        // The page also asks for the list before the choice is saved.
+        let subfolders = arg::<Option<bool>>(args, "subfolders")?.unwrap_or(show.subfolders);
         self.in_background("pictures", move || {
             let root = show.root(&entry.dir, chosen.as_deref());
-            let found = root.and_then(|r| Some((list_images(&r, show.subfolders, 0).ok()?, r)));
+            let found = root.and_then(|r| Some((list_images(&r, subfolders, 0).ok()?, r)));
             let answer = found.map(|(l, r)| json!({ "files": l.files, "total": l.total, "folder": r, "url": ui_server::share(&r) }));
             let answer = answer.ok_or_else(|| tr!("The folder with the pictures is not there", "Folder gambarnya tidak ada"));
             Done::then(move |app: &mut App, a| app.reply(id, a), answer)

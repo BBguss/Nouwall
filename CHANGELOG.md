@@ -79,6 +79,7 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - A wallpaper that starts while another program covers the screen shows its first frame instead of staying black.
 - Wallpapers no longer restart when a setting or their display options change, the charger is plugged in or out, or Windows reports a display change that does not concern their monitor.
 - Each wallpaper stays with its monitor when the primary monitor changes, a monitor is unplugged or the order changes. Existing settings are taken over.
+- The first change to a `config.toml` from 0.1.0 keeps the old file as `config-0.1.0.toml` next to it.
 - A typo in `config.toml` no longer resets all settings: the last working settings stay active, the settings window says which line is wrong, and a broken file is always kept as `config.toml.bak` before it is replaced.
 - Shaders that use `iDate` get the real local date and time.
 - Wallpapers keep moving while the import dialog is open and while files are copied. A failed import leaves nothing behind in the library.

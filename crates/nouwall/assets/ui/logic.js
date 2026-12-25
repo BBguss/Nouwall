@@ -49,6 +49,17 @@ export function draftOf(e) {
   d.values = Object.fromEntries((e.params || []).map(p => [p.name, paramValue(p, (e.values || {})[p.name])]));
   return d;
 }
+/** Unsaved edits after the parameters of the shader changed: new ones get their value, those that are gone are dropped. */
+export function fitted(e, draft) {
+  if (!e.params) return draft;
+  const saved = e.values || {}, values = Object.fromEntries(e.params.map(p => [p.name, paramValue(p, p.name in draft.values ? draft.values[p.name] : saved[p.name])]));
+  return JSON.stringify(values) === JSON.stringify(draft.values) ? draft : { ...draft, values };
+}
+/** Ids that now belong to no wallpaper or to a new one. */
+export function replaced(before, after) {
+  const now = new Map(after.map(e => [e.id, e.added]));
+  return before.filter(e => !now.has(e.id) || now.get(e.id) !== e.added).map(e => e.id);
+}
 /** The same wallpaper with every setting at its default. */
 export function cleared(e) {
   const keep = e.slideshow && { folder: e.slideshow.folder || '.', subfolders: !!e.slideshow.subfolders };
@@ -174,6 +185,13 @@ export function withKind(p, kind) {
   if (kind === 'theme' && !p.light && !p.dark) [next.light, next.dark] = [p.items[0] || null, p.items[1] || p.items[0] || null];
   return next;
 }
+/** Put one wallpaper into the list of a plan, saved or being edited, or take it out. */
+export function withItem(p, id, there) {
+  const items = there ? [...new Set([...p.items, id])] : p.items.filter(x => x !== id), next = { ...p, items };
+  if (!items.length && p.mode === 'interval') next.mode = 'off';
+  if (!items.length && p.kind === 'interval') next.on = false;
+  return next;
+}
 export const minutes = time => { const m = /^(\d{1,2}):(\d{2})/.exec(time || ''); return m ? m[1] * 60 + +m[2] : 0; };
 export const hhmm = m => `${String(Math.floor(m / 60) % 24).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
 export const bySlot = slots => [...slots].sort((a, b) => minutes(a.from) - minutes(b.from));
@@ -250,6 +268,16 @@ export function hzRange(ms) {
 /** Every monitor shows the same wallpaper and none has a plan that changes it. */
 export function sameEverywhere({ monitors, page }) {
   return monitors.length > 1 && !!monitors[0].wallpaper && monitors.every((m, i) => m.wallpaper === monitors[0].wallpaper && page.monitors[i].plan.mode === 'off');
+}
+
+// ---------- new states ----------
+/** Keeps new states back while `busy()`; `check` asks for a fresh one if there was any. */
+export function gate(busy, use, ask) {
+  let missed = false;
+  return {
+    offer(state) { missed = busy(); if (!missed) use(state); },
+    check() { if (missed && !busy()) { missed = false; ask(); } },
+  };
 }
 
 // ---------- performance ----------

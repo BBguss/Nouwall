@@ -1253,7 +1253,7 @@ impl App {
         }
         let result = self.ipc_command(&req.cmd, &req.args);
         self.reply(req.id, result);
-        if req.cmd != "state" {
+        if Self::changes_state(&req.cmd) {
             self.push_state();
         }
     }
@@ -1388,7 +1388,7 @@ impl App {
                 self.reprobe(true);
                 self.rescan_library();
                 self.sync_hosts();
-                Ok(self.state())
+                Ok(Value::Null)
             }
             "open_library" => {
                 self.open_path(&paths::library_dir());

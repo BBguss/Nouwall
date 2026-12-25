@@ -73,6 +73,16 @@ To start nouwall when you sign in to Windows, turn on **Settings › General ›
 > The binaries are not code-signed yet, so SmartScreen may warn on first launch.
 > Choose **More info › Run anyway**, or build from source.
 
+### Updating from 0.1.0
+
+Quit nouwall from the tray, extract the new zip and run its `nouwall.exe`. Your settings and library are in `%APPDATA%\nouwall` and are used as they are. Before 0.2.0 writes `config.toml` for the first time, it keeps the one of 0.1.0 as `config-0.1.0.toml` next to it.
+
+You can go back to 0.1.0, but it does not know what is new in 0.2.0:
+
+- The next time it saves its settings, playlists, schedules, app rules and hotkeys disappear from `config.toml`. When you change the placement of a wallpaper there, that wallpaper loses its tags, colours and parameters. Copy the folder `%APPDATA%\nouwall` first if you want to keep them.
+- It does not list pictures and slideshows. Their files stay.
+- **Start with Windows** starts the copy of 0.2.0 that ran last. Turn it off and on again in 0.1.0 to start that one.
+
 ## Hardware tiers
 
 When nouwall starts, it maps the GPU to a tier using [`profiles.toml`](crates/nouwall-core/profiles.toml).
