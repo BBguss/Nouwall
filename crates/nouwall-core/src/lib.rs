@@ -29,6 +29,7 @@ pub mod page;
 pub mod params;
 pub mod pause;
 pub mod picture;
+pub mod place;
 pub mod plan;
 pub mod playback;
 pub mod playlist;

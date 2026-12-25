@@ -2,6 +2,7 @@
 
 use std::path::PathBuf;
 
+use nouwall_core::place::Place;
 use nouwall_core::{tr, MonitorTarget, Recent, Severity};
 use serde_json::json;
 use windows::Win32::System::Com::{CoInitializeEx, COINIT_APARTMENTTHREADED};
@@ -25,7 +26,10 @@ Usage:
   nouwall                      run the engine (tray icon)
   nouwallctl status [--json]   what every monitor shows, and why it is paused
   nouwallctl probe [--json]    show hardware, tier and decode support
-  nouwallctl settings          open the settings window
+  nouwallctl settings [library|playlists|monitors|hardware|settings|about]
+                               open the settings window, on this screen
+  nouwallctl settings library <id>
+                               open it with this wallpaper selected
   nouwallctl pause | resume | toggle | reload | quit
 
 Library:
@@ -74,7 +78,10 @@ Pemakaian:
   nouwall                      jalankan engine (tray icon)
   nouwallctl status [--json]   isi tiap monitor, dan alasan bila dijeda
   nouwallctl probe [--json]    tampilkan hardware, tier dan kemampuan decode
-  nouwallctl settings          buka jendela pengaturan
+  nouwallctl settings [library|playlists|monitors|hardware|settings|about]
+                               buka jendela pengaturan, di layar ini
+  nouwallctl settings library <id>
+                               buka dengan wallpaper ini terpilih
   nouwallctl pause | resume | toggle | reload | quit
 
 Library:
@@ -209,11 +216,10 @@ pub fn main(frontend: Frontend) -> i32 {
             }
             0
         }
-        "settings" | "pause" | "resume" | "toggle" | "reload" | "quit" => {
+        "settings" => settings_cmd(&out, &args[1..].join(" ")),
+        "pause" | "resume" | "toggle" | "reload" | "quit" => {
             if instance::send(cmd) {
                 0
-            } else if cmd == "settings" {
-                run_engine()
             } else {
                 out.line(tr!("nouwall is not running", "nouwall tidak sedang berjalan"));
                 1
@@ -227,6 +233,25 @@ pub fn main(frontend: Frontend) -> i32 {
             out.line(tr!("unknown command: {other}\n\n{}", "perintah tidak dikenal: {other}\n\n{}", help()));
             2
         }
+    }
+}
+
+fn settings_cmd(out: &Out, place: &str) -> i32 {
+    let named = match Place::parse(place) {
+        Ok(p) => p.and_then(|p| p.wallpaper),
+        Err(e) => {
+            out.line(e);
+            return 2;
+        }
+    };
+    if let Some(Err(e)) = named.map(|id| commands::library().get(&id)) {
+        out.line(e.to_string());
+        return 1;
+    }
+    if instance::send(format!("settings {place}").trim_end()) {
+        0
+    } else {
+        run_engine()
     }
 }
 
