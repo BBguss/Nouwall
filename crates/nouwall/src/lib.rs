@@ -36,6 +36,8 @@ pub mod picture;
 #[cfg(windows)]
 pub mod probe;
 #[cfg(windows)]
+pub mod quit;
+#[cfg(windows)]
 pub mod render;
 #[cfg(windows)]
 pub mod settings;
