@@ -48,9 +48,11 @@ impl App {
             log::warn!("{e}");
             None
         });
-        match (&self.settings, place) {
-            (Some(_), Some(place)) => self.emit("open", &json!(place)),
-            (_, place) => self.features.place = place,
+        match place {
+            Some(place) if self.settings.as_ref().is_some_and(|s| s.listens.get()) => self.emit("open", &json!(place)),
+            // The page takes it with its first state.
+            Some(place) => self.features.place = Some(place),
+            None => {}
         }
         self.open_settings();
     }

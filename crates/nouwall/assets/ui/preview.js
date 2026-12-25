@@ -116,7 +116,7 @@ async function webgpu() {
   const adapter = await navigator.gpu.requestAdapter({ powerPreference: 'low-power' });
   if (!adapter) throw new Error('No WebGPU adapter');
   gpuDevice = await adapter.requestDevice();
-  gpuDevice.lost.then(() => { gpuDevice = null; });
+  gpuDevice.lost.then(() => { gpuDevice = null; if (live && isWgsl(live.e)) lost(live); });
   return gpuDevice;
 }
 /** Textures and samplers of the four channels, as bind group 1. A channel without input is black. */
@@ -162,7 +162,10 @@ function gpuPass(device, p, view) {
 }
 
 
-/** Draws a shader on a canvas. `load` swaps the source and keeps the old one when the new one fails. */
+/**
+ * Draws a shader on a canvas, and nothing before the first one is loaded. `load` swaps the source and
+ * keeps the old one when the new one fails, or when `old()` says that a newer one was asked for.
+ */
 async function shaderView(canvas, e) {
   if (isWgsl(e)) {
     const device = await webgpu(), format = navigator.gpu.getPreferredCanvasFormat();
@@ -170,8 +173,13 @@ async function shaderView(canvas, e) {
     ctx.configure({ device, format, alphaMode: 'opaque' });
     let p = null, channels = null, inputs = null;
     return {
-      async load(src) { inputs = await (channels ||= channelsOf(e, src).then(c => gpuTextures(device, c))); const next = await gpuPipeline(device, src, format, inputs); p?.buf.destroy(); p = next; },
-      draw(w, h, time, frame) { gpuUniforms(device, p, w, h, time, frame); device.queue.submit([gpuPass(device, p, ctx.getCurrentTexture().createView()).finish()]); },
+      async load(src, old) {
+        inputs = await (channels ||= channelsOf(e, src).then(c => gpuTextures(device, c)));
+        const next = await gpuPipeline(device, src, format, inputs);
+        if (old()) return next.buf.destroy();
+        p?.buf.destroy(); p = next;
+      },
+      draw(w, h, time, frame) { if (!p) return; gpuUniforms(device, p, w, h, time, frame); device.queue.submit([gpuPass(device, p, ctx.getCurrentTexture().createView()).finish()]); },
       free() { p?.buf.destroy(); inputs?.free(); ctx.unconfigure(); },
     };
   }
@@ -179,8 +187,14 @@ async function shaderView(canvas, e) {
   if (!gl) throw new Error('WebGL2 is not available');
   let prog = null, channels = null, inputs = null;
   return {
-    async load(src) { inputs = await (channels ||= channelsOf(e, src).then(c => glTextures(gl, c))); const next = glProgram(gl, src); if (prog) gl.deleteProgram(prog.p); prog = next; },
-    draw(w, h, time, frame) { glDraw(gl, prog, w, h, time, frame, inputs.sizes); },
+    async load(src, old) {
+      inputs = await (channels ||= channelsOf(e, src).then(c => glTextures(gl, c)));
+      if (old()) return;
+      const next = glProgram(gl, src);
+      if (prog) gl.deleteProgram(prog.p);
+      prog = next;
+    },
+    draw(w, h, time, frame) { if (prog) glDraw(gl, prog, w, h, time, frame, inputs.sizes); },
     free() { gl.getExtension('WEBGL_lose_context')?.loseContext(); },
   };
 }
@@ -240,6 +254,18 @@ function fail(l, ic, text) {
   update();
 }
 
+const MINUTE = 60000;
+let lostAt = -MINUTE;
+/** The graphics driver was reset, and what was on the stage is gone. */
+function lost(l) {
+  if (l.over || !l.view) return;
+  const again = performance.now() - lostAt < MINUTE;
+  lostAt = performance.now();
+  fail(l, 'sparkles', t('lib.noPreview', { msg: t('lib.reset') }));
+  // A shader that is too much for the driver must not reset it over and over.
+  if (!again) l.wait = setTimeout(restart, 1000);
+}
+
 function start(e) {
   const l = live = { e, id: e.id, entry: e.entry, kind: kindOf(e), files: filesOf(e), halt: null, time: 0, frame: 0, over: false, picture: 0, values: '', subfolders: wanted.draft.slideshow?.subfolders };
   const box = vp();
@@ -252,6 +278,7 @@ function start(e) {
     box.prepend(v);
   } else if (e.kind === 'shader') {
     const c = l.el = document.createElement('canvas');
+    c.addEventListener('webglcontextlost', () => lost(l));
     box.prepend(c);
     shaderView(c, e).then(async view => {
       if (l.over) return view.free();
@@ -284,10 +311,13 @@ function start(e) {
   update();
 }
 
+/** Answers may come in another order than they were asked for; the last values count. */
 async function loadShader(l) {
-  const values = JSON.stringify(wanted.draft.values);
-  l.values = values;
-  await l.view.load(await shaderSource(l.e, JSON.parse(values)));
+  const values = l.values = JSON.stringify(wanted.draft.values), old = () => l.over || !l.view || l.values !== values;
+  try {
+    const src = await shaderSource(l.e, JSON.parse(values));
+    if (!old()) await l.view.load(src, old);
+  } catch (err) { if (!old()) throw err; }
 }
 /** Whether this kind of wallpaper moves at all. */
 const canMove = l => !quiet.matches && (l.e.kind !== 'image' || wanted.draft.motion.style !== 'none');
@@ -394,7 +424,7 @@ export function pictures(e, subfolders) {
   folders.set(e.id, { subfolders, list });
   return list;
 }
-export const pictureUrl = (p, file) => p.url + file.split('/').map(encodeURIComponent).join('/');
+const pictureUrl = (p, file) => p.url + file.split('/').map(encodeURIComponent).join('/');
 export const shownPicture = () => live?.picture || 0;
 export function showPicture(n) {
   if (!live?.pictures) return;
@@ -459,11 +489,13 @@ async function imageThumb(url) {
   await i.decode();
   return smallCopy(i, i.naturalWidth, i.naturalHeight);
 }
-const small = new Map();
-/** Small copy of one picture of a slideshow; null when it cannot be read. */
-export async function smallPicture(url) {
-  if (!small.has(url)) small.set(url, await imageThumb(url).catch(() => null));
-  return small.get(url);
+let small = { of: null, made: new Map() };
+/** Small copy of one picture of a slideshow, null when it cannot be read. Only the ones of the last slideshow are kept. */
+export async function smallPicture(p, file) {
+  if (small.of !== p) small = { of: p, made: new Map() };
+  const { made } = small;
+  if (!made.has(file)) made.set(file, await imageThumb(pictureUrl(p, file)).catch(() => null));
+  return made.get(file);
 }
 function videoThumb(e) {
   return new Promise((res, rej) => {
@@ -495,7 +527,7 @@ async function shaderThumb(e) {
     c.getContext('2d').putImageData(new ImageData(px, TW, TH), 0, 0);
     return c.toDataURL('image/jpeg', 0.85);
   }
-  if (!thumbGl) { const c = document.createElement('canvas'); c.width = TW; c.height = TH; thumbGl = c.getContext('webgl2', { preserveDrawingBuffer: true }); }
+  if (!thumbGl || thumbGl.isContextLost()) { const c = document.createElement('canvas'); c.width = TW; c.height = TH; thumbGl = c.getContext('webgl2', { preserveDrawingBuffer: true }); }
   const gl = thumbGl, prog = glProgram(gl, src), inputs = glTextures(gl, await channelsOf(e, src));
   glDraw(gl, prog, TW, TH, time, 0, inputs.sizes);
   const url = gl.canvas.toDataURL('image/jpeg', 0.85);

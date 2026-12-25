@@ -65,7 +65,7 @@ fn is_fading(hwnd: HWND) -> bool {
 
 /// What the wanted monitors (by index) show of the wallpapers. Monitors without
 /// one are left out. Works from any process. Takes each picture when it is asked
-/// for, so they are not all in memory at once.
+/// for.
 pub fn monitors(wanted: impl Fn(usize) -> bool) -> impl Iterator<Item = (MonitorInfo, Result<Picture, String>)> {
     let connected: Vec<MonitorInfo> = probe::monitors().into_iter().filter(|m| wanted(m.index)).collect();
     let (handles, windows): (Vec<HWND>, Vec<WallpaperWindow>) = wallpaper_windows().into_iter().unzip();

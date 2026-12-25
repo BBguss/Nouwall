@@ -3,6 +3,7 @@
 use std::fs::{self, File};
 use std::io::{self, BufWriter, Read, Write};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU32, Ordering};
 
 /// `path` with something added to its file name.
 pub fn with_suffix(path: &Path, suffix: &str) -> PathBuf {
@@ -11,11 +12,18 @@ pub fn with_suffix(path: &Path, suffix: &str) -> PathBuf {
     PathBuf::from(name)
 }
 
+/// Where to write a file before it takes the place of `path`. Another name each
+/// time: two threads, or the engine and nouwallctl, may write the same file at once.
+pub fn temp_name(path: &Path) -> PathBuf {
+    static COUNTER: AtomicU32 = AtomicU32::new(0);
+    let n = COUNTER.fetch_add(1, Ordering::Relaxed);
+    with_suffix(path, &format!(".{}-{n}.tmp", std::process::id()))
+}
+
 /// Replace a file in one step: after a crash or a power cut it holds either the
 /// old or the new content, never a part.
 pub fn write_atomic(path: &Path, content: &[u8]) -> io::Result<()> {
-    // The process id keeps the engine and nouwallctl out of each other's way.
-    let tmp = with_suffix(path, &format!(".{}.tmp", std::process::id()));
+    let tmp = temp_name(path);
     let written = fs::File::create(&tmp).and_then(|mut f| {
         f.write_all(content)?;
         f.sync_all()
@@ -98,5 +106,31 @@ impl<'a> Meter<'a> {
 
     pub fn copy_file(&mut self, from: &Path, to: &Path) -> io::Result<()> {
         self.write_file(&mut File::open(from)?, to)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testing::tmp;
+
+    #[test]
+    fn several_threads_can_replace_the_same_file() {
+        let dir = tmp("atomic");
+        fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("a.toml");
+        std::thread::scope(|s| {
+            for n in 0..8u8 {
+                let file = &file;
+                // Windows may refuse while another one replaces it, but no thread
+                // takes away the temporary file of another.
+                let gone = |r: io::Result<()>| r.is_err_and(|e| e.kind() == io::ErrorKind::NotFound);
+                s.spawn(move || (0..50).for_each(|_| assert!(!gone(write_atomic(file, &[n; 5000])))));
+            }
+        });
+        let last = fs::read(&file).unwrap();
+        assert!(last.len() == 5000 && last.iter().all(|b| *b == last[0]), "from one of them, not a mixture");
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 1, "no temporary file left");
+        fs::remove_dir_all(dir).unwrap();
     }
 }

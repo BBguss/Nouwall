@@ -45,7 +45,7 @@ const never = id => { timers.delete(id); };
 const painted = () => { seen.painted++; };
 const styles = () => new Proxy({ setProperty(k, v) { if (this[k] !== v) { this[k] = v; } } }, { set(o, k, v) { if (o[k] !== v) { o[k] = v; painted(); } return true; } });
 /** Accepts every call and counts what is drawn. */
-const gl = canvas => new Proxy({ canvas, drawArrays() { seen.draws++; }, getExtension: () => null }, { get: (o, k) => (k in o ? o[k] : /^[A-Z_0-9]+$/.test(k) ? 1 : () => ({})) });
+const gl = canvas => new Proxy({ canvas, drawArrays() { seen.draws++; }, getExtension: () => null, isContextLost: () => false }, { get: (o, k) => (k in o ? o[k] : /^[A-Z_0-9]+$/.test(k) ? 1 : () => ({})) });
 
 class Element {
   constructor(tag = 'div') {
@@ -134,12 +134,15 @@ export const state = {
   config: { general: { fps_cap: 60, volume: 1, mute: true, language: 'en', appearance: 'dark', tier_override: null, span: false }, hotkeys: {}, rules: [], schedule: [] },
 };
 const stats = () => ({ stats: { cpu_percent: 1, private_bytes: 1e8, video_memory: 1e8, frames: [0, 1].map(monitor => ({ monitor, frames: Math.round(clock.now / 16), late: 0, fps: 60, target_fps: 60, average_ms: 16.6, work_ms: 2, width: 1920, height: 1080 })) }, wallpapers: [] });
-const answers = { state: () => state, shader: () => 'void mainImage(out vec4 c, vec2 p) {}', performance: stats };
+/** What the app answers, by command. */
+export const answers = { state: () => state, shader: () => 'void mainImage(out vec4 c, vec2 p) {}', performance: stats };
 give('ipc', {
   postMessage(text) {
-    const { id, cmd } = JSON.parse(text);
+    const { id, cmd, args } = JSON.parse(text);
     seen.calls.push(cmd);
-    queueMicrotask(() => globalThis.__nouwall.resolve(id, true, structuredClone((answers[cmd] || (() => null))())));
+    queueMicrotask(async () => {
+      try { const answer = structuredClone(await (answers[cmd] || (() => null))(args)); globalThis.__nouwall.resolve(id, true, answer); } catch (e) { globalThis.__nouwall.resolve(id, false, e.message); }
+    });
   },
 });
 /** An event of the app. */

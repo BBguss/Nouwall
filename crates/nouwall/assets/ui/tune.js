@@ -1,7 +1,7 @@
 // The stage on the Library screen and the settings of the wallpaper on it.
 import { changesOf, clamp, cleared, draftOf, excerpt, fitted, kindOf, mmss, place, renderSize, stepOf, tabsOf, totalArea, trimmed } from './logic.js';
 import { $, $$, actions, call, emptyHtml, entry, esc, icon, libUrl, monitorName, primary, redraw, screens, segHtml, setRangeFill, settingRow, spanned, store, switchHtml, t, toast, tx, ui, warnLine } from './page.js';
-import { clearPreview, forgetThumb, pictures, pictureUrl, seek, shaderScale, showPicture, showPreview, shownPicture, smallPicture, videoLength, whenPlaying } from './preview.js';
+import { clearPreview, forgetThumb, pictures, seek, shaderScale, showPicture, showPreview, shownPicture, smallPicture, videoLength, whenPlaying } from './preview.js';
 
 let draft = null;             // settings being edited for the selected wallpaper
 let draftId = null;
@@ -268,7 +268,7 @@ async function drawSlides(e) {
   const boxes = $$('.slide .thumb', box);
   // One after the other: photos are large.
   for (let n = 0; n < shown.length && !old(); n++) {
-    const url = await smallPicture(pictureUrl(p, shown[n]));
+    const url = await smallPicture(p, shown[n]);
     if (url) boxes[n].innerHTML = `<img alt="" src="${url}">`;
   }
 }

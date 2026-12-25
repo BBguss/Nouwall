@@ -210,6 +210,8 @@ pub struct SettingsWindow {
     files: Arc<Files>,
     /// What the page was told last.
     told: Cell<Option<View>>,
+    /// The page asked for the state, so it hears events from now on.
+    pub listens: Cell<bool>,
 }
 
 impl Drop for SettingsWindow {
@@ -285,7 +287,7 @@ impl SettingsWindow {
             let _ = ShowWindow(hwnd, SW_SHOWNORMAL);
             let _ = SetForegroundWindow(hwnd);
         }
-        Ok(Self { webview, window, files, told: Cell::new(None) })
+        Ok(Self { webview, window, files, told: Cell::new(None), listens: Cell::new(false) })
     }
 
     pub fn view(&self) -> View {

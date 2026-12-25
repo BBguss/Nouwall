@@ -5,6 +5,8 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
+use crate::file_util::temp_name;
+
 /// A name for some content: the same bytes always give the same key.
 pub fn content_key(parts: &[&[u8]]) -> String {
     // FNV-1a with 128 bits.
@@ -48,7 +50,7 @@ impl DiskCache {
             return Ok(());
         }
         fs::create_dir_all(&self.dir)?;
-        let tmp = self.dir.join(format!("{key}.{}.tmp", std::process::id()));
+        let tmp = temp_name(&path);
         if let Err(e) = fs::write(&tmp, bytes).and_then(|()| fs::rename(&tmp, &path)) {
             let _ = fs::remove_file(&tmp);
             return Err(e);

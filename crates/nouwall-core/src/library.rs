@@ -5,6 +5,7 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use serde::Serialize;
@@ -61,6 +62,13 @@ pub enum LibraryError {
     EntryOutside(String),
     #[error("the folder contains the library itself")]
     ContainsLibrary,
+}
+
+/// For those that only show it.
+impl From<LibraryError> for String {
+    fn from(e: LibraryError) -> Self {
+        e.to_string()
+    }
 }
 
 /// What a folder chosen for import turned out to be.
@@ -351,10 +359,16 @@ impl Library {
         Ok(())
     }
 
-    pub fn update_manifest(&self, id: &str, manifest: &Manifest) -> Result<(), LibraryError> {
-        validate_id(id)?;
-        file_util::write_atomic(&self.root.join(id).join(MANIFEST_FILE), manifest.to_toml().as_bytes())?;
-        Ok(())
+    /// Change the manifest of a wallpaper. Nothing is written when `change` fails.
+    /// Changes from several threads wait for each other, so none of them is lost;
+    /// `change` must not call this again.
+    pub fn edit<E: From<LibraryError>>(&self, id: &str, change: impl FnOnce(&mut Manifest) -> Result<(), E>) -> Result<Entry, E> {
+        static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
+        let _turn = ONE_AT_A_TIME.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut entry = self.get(id)?;
+        change(&mut entry.manifest)?;
+        file_util::write_atomic(&entry.dir.join(MANIFEST_FILE), entry.manifest.to_toml().as_bytes()).map_err(LibraryError::Io)?;
+        Ok(entry)
     }
 }
 
@@ -657,6 +671,35 @@ mod tests {
             let m = Manifest { kind, entry: entry.into(), ..shader("Fine") };
             assert!(lib.create(id, &m, &[]).is_ok(), "{entry:?} was rejected");
         }
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn changes_from_several_threads_all_stay() {
+        let root = tmp("edits");
+        let lib = Library::new(&root);
+        lib.create("clip", &shader("Clip"), &[]).unwrap();
+        std::thread::scope(|s| {
+            for n in 0..8 {
+                let lib = &lib;
+                s.spawn(move || {
+                    for i in 0..20 {
+                        let add = |m: &mut Manifest| {
+                            m.tags.push(format!("{n}-{i}"));
+                            Ok::<_, LibraryError>(())
+                        };
+                        lib.edit("clip", add).unwrap();
+                    }
+                });
+            }
+        });
+        assert_eq!(lib.get("clip").unwrap().manifest.tags.len(), 160);
+        let refused = lib.edit("clip", |m| {
+            m.tags.clear();
+            Err("no".to_string())
+        });
+        assert_eq!((refused.unwrap_err().as_str(), lib.get("clip").unwrap().manifest.tags.len()), ("no", 160));
+        assert!(matches!(lib.edit("other", |_| Ok(())), Err(LibraryError::NotFound(_))));
         fs::remove_dir_all(root).unwrap();
     }
 

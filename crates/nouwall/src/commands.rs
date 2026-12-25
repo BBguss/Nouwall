@@ -222,14 +222,6 @@ pub fn import_url(lib: &Library, url: &str, title: &str) -> Result<Entry, String
     lib.install(&Manifest { added: unix_now(), ..Manifest::new(title, Kind::Web, url) }, |_| Ok(())).map_err(import_error)
 }
 
-/// Change the `wallpaper.toml` of a wallpaper.
-pub fn edit_manifest(lib: &Library, id: &str, edit: impl FnOnce(&mut Manifest) -> Result<(), String>) -> Result<Entry, String> {
-    let mut entry = lib.get(id).map_err(|e| e.to_string())?;
-    edit(&mut entry.manifest)?;
-    lib.update_manifest(id, &entry.manifest).map_err(|e| e.to_string())?;
-    Ok(entry)
-}
-
 /// Source and parameters of a shader wallpaper.
 pub struct Shader {
     pub lang: ShaderLang,
@@ -279,6 +271,11 @@ impl Shader {
     }
 }
 
+/// Change the `wallpaper.toml` of a wallpaper, see [`Library::edit`].
+pub fn edit_manifest(lib: &Library, id: &str, edit: impl FnOnce(&mut Manifest) -> Result<(), String>) -> Result<Entry, String> {
+    lib.edit(id, edit)
+}
+
 /// Re-read video metadata for entries imported before the info was available.
 pub fn refresh_video_meta(lib: &Library, entry: &mut Entry) {
     if entry.manifest.kind != Kind::Video || entry.manifest.video.is_some() {
@@ -286,11 +283,15 @@ pub fn refresh_video_meta(lib: &Library, entry: &mut Entry) {
     }
     let Ok(path) = entry.entry_path() else { return };
     if let Some(v) = video_info(&path) {
-        // Reading takes a moment, and the manifest may have changed meanwhile.
-        if let Ok(now) = lib.get(&entry.id) {
-            entry.manifest = now.manifest;
+        entry.manifest.video = Some(v.clone());
+        // Reading took a moment, and the manifest may have changed meanwhile.
+        let note = |m: &mut Manifest| {
+            m.video = Some(v);
+            Ok(())
+        };
+        match edit_manifest(lib, &entry.id, note) {
+            Ok(now) => *entry = now,
+            Err(e) => log::warn!("{}: {e}", entry.id),
         }
-        entry.manifest.video = Some(v);
-        let _ = lib.update_manifest(&entry.id, &entry.manifest);
     }
 }
