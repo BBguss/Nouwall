@@ -4,7 +4,7 @@
 use std::time::Instant;
 
 use nouwall_core::stats::FrameStats;
-use nouwall_core::{Display, Kind};
+use nouwall_core::{Display, Kind, Manifest};
 
 pub mod gpu;
 pub mod hlsl;
@@ -48,6 +48,10 @@ pub trait Renderer {
     /// Take new display settings of the wallpaper (fit, size, position,
     /// resolution) without restarting. `opts` already matches them.
     fn set_display(&mut self, _display: &Display, _opts: &RenderOptions) {}
+    /// Take new settings of the wallpaper that `set_display` and `update` do not
+    /// cover, such as the parameters of a shader. The app calls `frame` once
+    /// after this.
+    fn set_manifest(&mut self, _manifest: &Manifest) {}
     /// Problems that appear after the start.
     fn health(&self) -> Health {
         Health::Ok
@@ -55,6 +59,10 @@ pub trait Renderer {
     /// Counters for monitor `monitor`, when this renderer draws frames itself.
     fn stats(&self, _monitor: usize) -> Option<FrameStats> {
         None
+    }
+    /// True while a paused wallpaper has given back what it used.
+    fn released(&self) -> bool {
+        false
     }
     /// True once there is a picture on the screen.
     fn ready(&self) -> bool {

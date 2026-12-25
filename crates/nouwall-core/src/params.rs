@@ -337,6 +337,34 @@ pub fn declaration(params: &[Param], lang: ShaderLang) -> String {
     }
 }
 
+/// The parameters as constants with the user's values.
+pub fn constants(params: &[Param], values: &Values, lang: ShaderLang) -> String {
+    let mut out = String::new();
+    let (mut fields, mut list) = (String::new(), Vec::new());
+    for p in params {
+        let n = &p.name;
+        // {:?} always writes a decimal point.
+        let (glsl, wgsl, value) = match p.resolve(values.get(n)) {
+            Resolved::Float(f) => ("float", "f32", format!("{f:?}")),
+            Resolved::Color([r, g, b]) => ("vec3", "vec3<f32>", format!("({r:?}, {g:?}, {b:?})")),
+            Resolved::Int(i) if matches!(p.kind, ParamKind::Bool { .. }) && lang == ShaderLang::Glsl => ("bool", "i32", (i != 0).to_string()),
+            Resolved::Int(i) => ("int", "i32", i.to_string()),
+        };
+        let color = value.starts_with('(');
+        match lang {
+            ShaderLang::Glsl => out += &format!("const {glsl} {n} = {}{value};\n", if color { glsl } else { "" }),
+            ShaderLang::Wgsl => {
+                fields += &format!(" {n}: {wgsl},");
+                list.push(format!("{}{value}", if color { wgsl } else { "" }));
+            }
+        }
+    }
+    if !list.is_empty() {
+        out = format!("struct NouwallParams {{{fields} }};\nconst p = NouwallParams({});\n", list.join(", "));
+    }
+    out
+}
+
 /// Contents of the uniform buffer behind [`declaration`].
 pub fn pack(params: &[Param], values: &Values) -> Vec<u8> {
     let (members, size) = layout(params);

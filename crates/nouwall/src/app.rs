@@ -11,14 +11,13 @@ use std::time::{Duration, Instant, SystemTime};
 use nouwall_core::hardware::unchanged_monitors;
 use nouwall_core::memory::MemoryGuard;
 use nouwall_core::pause::{self, PauseInputs};
-use nouwall_core::shader_source::NO_ADJUST;
 use nouwall_core::stats::{Rate, Stats};
 use nouwall_core::tier::effective_shader_fps;
 use nouwall_core::timing::{Debounce, DeviceLoss, Recovery};
 use nouwall_core::update::Version;
 use nouwall_core::{
-    Codec, Config, ConfigError, Display, Entry, GeneralSettings, HardwareInfo, Kind, Library, MonitorInfo, MonitorTarget, PauseReason,
-    PowerSource, Profiles, Severity, ShaderLang, TierReport,
+    Codec, Config, ConfigError, Display, Entry, GeneralSettings, HardwareInfo, Kind, Library, Manifest, MonitorInfo, MonitorTarget,
+    PauseReason, PowerSource, Profiles, Severity, TierReport,
 };
 use nouwall_core::{i18n, tr};
 use serde::Deserialize;
@@ -49,7 +48,10 @@ use crate::tray::{Tray, TrayAction};
 use crate::usage::{self, LowMemory};
 use crate::util::{hstring, lower_priority, Hwnd};
 use crate::watch::{self, WindowEvents};
-use crate::{autostart, builtin, commands, desktop, instance, media_info, paths, probe, update};
+use crate::{autostart, builtin, commands, desktop, hotkeys, instance, media_info, paths, probe, stills, update};
+
+mod features;
+use features::Features;
 
 /// A window that comes to the front or is minimized needs a moment to get there.
 const WINDOW_DELAY: Duration = Duration::from_millis(100);
@@ -127,7 +129,13 @@ unsafe extern "system" fn controller_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LP
             LRESULT(1)
         }
         WM_ENDSESSION => {
-            push(ControllerEvent::Command("quit".into()));
+            push(ControllerEvent::Command("shutdown".into()));
+            LRESULT(0)
+        }
+        WM_HOTKEY => {
+            if let Some(c) = hotkeys::command(w.0) {
+                push(ControllerEvent::Command(c.into()));
+            }
             LRESULT(0)
         }
         _ => DefWindowProcW(hwnd, msg, w, l),
@@ -236,13 +244,21 @@ struct IpcRequest {
 
 /// Work that ran on another thread, handed back to the engine loop.
 enum Done {
-    /// The answer to IPC request `id`; `None` when the dialog was cancelled.
-    Import { id: u64, result: Result<Option<Entry>, String> },
+    /// How far a file job is, for the settings page.
+    Progress(Value),
+    /// What to do with the result, on the engine loop.
+    Then(Box<dyn FnOnce(&mut App) + Send>),
     /// The version of the latest release on GitHub.
     Latest(Result<Version, String>),
     /// Videos with the information that was missing, and the codecs Windows has
     /// no decoder for.
     Videos { entries: Vec<Entry>, missing: Option<Vec<Codec>> },
+}
+
+impl Done {
+    fn then<T: Send + 'static>(finish: impl FnOnce(&mut App, T) + Send + 'static, result: T) -> Self {
+        Done::Then(Box::new(move |app| finish(app, result)))
+    }
 }
 
 pub struct App {
@@ -276,7 +292,7 @@ pub struct App {
     settings: Option<SettingsWindow>,
     ipc: Rc<RefCell<Vec<String>>>,
     done: (mpsc::Sender<Done>, mpsc::Receiver<Done>),
-    importing: bool,
+    features: Features,
     /// Latest release, once the check (off by default) got an answer.
     latest: Option<Version>,
     next_update_check: Instant,
@@ -288,6 +304,8 @@ pub struct App {
     power: PowerSource,
     quit: bool,
     wakeups: Rate,
+    /// Windows is signing out or shutting down.
+    ending: bool,
     windows: WindowEvents,
     /// Efficiency mode is on.
     efficient: bool,
@@ -389,7 +407,7 @@ impl App {
             settings: None,
             ipc: Rc::new(RefCell::new(Vec::new())),
             done: mpsc::channel(),
-            importing: false,
+            features: Features::load(),
             latest: None,
             next_update_check: Instant::now() + UPDATE_DELAY,
             tray: None,
@@ -400,6 +418,7 @@ impl App {
             power,
             quit: false,
             wakeups: Rate::new(Instant::now()),
+            ending: false,
             windows: WindowEvents::new(),
             efficient: false,
             tick: Duration::from_secs(1),
@@ -409,6 +428,7 @@ impl App {
             log::warn!("Windows does not report changes of other windows, checking more often");
         }
         app.rescan_library();
+        app.apply_rules();
         // The wallpaper first: right after signing in the tray can take a while.
         app.attach();
         app.tray = match Tray::new(&app.entries, app.current_all(), false, autostart::is_enabled()) {
@@ -422,7 +442,7 @@ impl App {
     }
 
     fn current_all(&self) -> Option<&str> {
-        commands::primary_wallpaper(&self.config, &self.hw.monitors)
+        self.features.wallpaper(0).or_else(|| commands::primary_wallpaper(&self.config, &self.hw.monitors))
     }
 
     fn rescan_library(&mut self) {
@@ -430,6 +450,7 @@ impl App {
         for e in errors {
             log::warn!("library: {e}");
         }
+        self.features.read_params(&entries);
         self.entries = entries;
         self.read_videos();
     }
@@ -515,8 +536,7 @@ impl App {
         for i in 0..self.hosts.len() {
             let host = &self.hosts[i];
             let entry = host.wallpaper.as_ref().and_then(|id| self.entries.iter().find(|e| e.id == *id));
-            let display = entry.map(|e| e.manifest.display.sanitized()).unwrap_or_default();
-            let opts = self.options(&host.monitor, &display);
+            let opts = self.options(&host.monitor, entry.map(|e| &e.manifest));
             let host = &mut self.hosts[i];
             if let Some(r) = host.renderer.as_mut() {
                 r.update(&opts);
@@ -525,8 +545,9 @@ impl App {
         }
     }
 
-    fn options(&self, m: &MonitorInfo, display: &Display) -> RenderOptions {
+    fn options(&self, m: &MonitorInfo, wallpaper: Option<&Manifest>) -> RenderOptions {
         let g = &self.config.general;
+        let display = wallpaper.map(|w| w.display.sanitized()).unwrap_or_default();
         RenderOptions {
             fps: effective_shader_fps(&self.report, g.fps_cap.min(m.refresh_hz.max(1)), self.power, g.battery_saver),
             // An explicit resolution replaces the tier's default render scale;
@@ -536,12 +557,12 @@ impl App {
                     .resolution
                     .map_or(self.report.budget.render_scale, |r| (r as f32 / m.height.max(1) as f32).clamp(0.25, 1.0)),
             auto_downgrade: g.auto_downgrade,
-            mute: g.mute,
+            mute: g.mute || self.features.muted(m.index),
             volume: g.volume,
             monitor_x: m.x,
             monitor_y: m.y,
             save_memory: self.memory_low,
-            adjust: NO_ADJUST,
+            adjust: wallpaper.map(|w| w.adjust).unwrap_or_default().uniform(),
         }
     }
 
@@ -555,20 +576,23 @@ impl App {
             Err(e) => return Err(LoadError::Wallpaper(e.to_string())),
         };
         let display = entry.manifest.display.sanitized();
-        let opts = self.options(&self.hosts[idx].monitor, &display);
+        let opts = self.options(&self.hosts[idx].monitor, Some(&entry.manifest));
         let device = &self.hosts[idx].monitor.device;
         let renderer: Box<dyn Renderer> = match entry.manifest.kind {
             Kind::Shader => {
-                let text = std::fs::read_to_string(&path).map_err(|e| LoadError::Wallpaper(format!("{}: {e}", path.display())))?;
-                let source = Source { lang: ShaderLang::from_path(&path), text, params: Vec::new() };
+                let shader = commands::Shader::read(&entry).map_err(LoadError::Wallpaper)?;
+                let source = Source { lang: shader.lang, text: shader.source, params: shader.params };
                 let gpu = self.gpus.get(device).map_err(LoadError::Device)?;
-                Box::new(ShaderRenderer::new(&gpu, hwnd, size, source, opts).map_err(LoadError::Device)?)
+                let mut r = ShaderRenderer::new(&gpu, hwnd, size, source, opts).map_err(LoadError::Device)?;
+                r.set_params(&entry.manifest.values);
+                Box::new(r)
             }
             Kind::Video => {
                 let gpu = self.gpus.get(device).map_err(LoadError::Device)?;
                 let stream = self.videos.open(&gpu, &path, entry.manifest.video.as_ref());
                 Box::new(VideoRenderer::new(stream, hwnd, size, display, opts).map_err(LoadError::Device)?)
             }
+            Kind::Image => return Err(LoadError::Wallpaper(tr!("pictures cannot be shown yet", "gambar belum bisa ditampilkan"))),
             Kind::Web => {
                 let url = if entry.manifest.is_remote() { entry.manifest.entry.clone() } else { file_url(&path) };
                 Box::new(WebRenderer::new(&self.web_ctx, Hwnd(hwnd), size, &url, display.zoom, opts).map_err(LoadError::Wallpaper)?)
@@ -650,8 +674,9 @@ impl App {
     /// Start the configured wallpaper on every host whose assignment changed
     /// (or on all of them with `force`).
     fn load_wallpapers(&mut self, force: bool) {
+        self.decide();
         for i in 0..self.hosts.len() {
-            let want = self.config.wallpaper_for(&self.hosts[i].monitor, &self.hw.monitors).map(str::to_string);
+            let want = self.features.wallpaper(self.hosts[i].monitor.index).map(str::to_string);
             if !force && want == self.hosts[i].wallpaper && self.hosts[i].renderer.is_some() {
                 continue;
             }
@@ -689,6 +714,7 @@ impl App {
             }
         }
         self.update_pause();
+        self.watch_shaders();
     }
 
     fn update_pause(&mut self) {
@@ -705,6 +731,7 @@ impl App {
                 display_off: self.display_off,
                 user_paused: self.user_paused,
                 memory_low: self.memory_low,
+                app: self.features.showing(host.monitor.index).is_some_and(|s| s.paused_by.is_some()),
             };
             let reason = pause::decide(&inputs, &g);
             states.push((inputs, reason));
@@ -741,7 +768,7 @@ impl App {
     /// Be modest while there is nothing to see of us.
     fn update_efficiency(&mut self) {
         let idle = !self.hosts.is_empty() && self.hosts.iter().all(|h| h.paused.is_some());
-        let on = idle && self.settings.is_none() && !self.importing;
+        let on = idle && self.settings.is_none() && !self.features.busy();
         if on != self.efficient {
             self.efficient = on;
             watch::set_efficient(on);
@@ -784,6 +811,7 @@ impl App {
             self.reload_config();
         }
         self.check_memory();
+        self.features_tick();
         self.update_pause();
         self.check_for_update();
     }
@@ -847,6 +875,7 @@ impl App {
         commands::apply_language(&self.config);
         self.report = commands::tier_report(&self.hw, &self.profiles, &self.config);
         self.rescan_library();
+        self.apply_rules();
         self.load_wallpapers(false);
         self.update_renderers();
         self.refresh_tray();
@@ -875,7 +904,8 @@ impl App {
         if serious && !force && !self.config.general.suppress_warnings {
             return Ok(json!({ "applied": false, "warnings": warnings }));
         }
-        commands::assign(&mut self.config, &self.hw, target, id);
+        commands::assign(&mut self.config, &self.hw, target.clone(), id);
+        self.picked(&target);
         self.save_config();
         self.load_wallpapers(false);
         self.refresh_tray();
@@ -907,7 +937,8 @@ impl App {
             .entries
             .iter()
             .map(|e| {
-                json!({
+                let mut entry = self.features.describe(e);
+                let basics = json!({
                     "id": e.id,
                     "title": e.manifest.title,
                     "kind": e.manifest.kind,
@@ -919,7 +950,11 @@ impl App {
                     "shader_cost": e.manifest.shader_cost,
                     "remote": e.manifest.is_remote(),
                     "warnings": commands::warnings(e, &self.hw, &self.report, &target),
-                })
+                });
+                if let (Value::Object(all), Value::Object(basics)) = (&mut entry, basics) {
+                    all.extend(basics);
+                }
+                entry
             })
             .collect();
         let monitors: Vec<Value> = self
@@ -937,7 +972,8 @@ impl App {
                     "height": m.height,
                     "refresh_hz": m.refresh_hz,
                     "primary": m.primary,
-                    "wallpaper": self.config.wallpaper_for(m, &self.hw.monitors),
+                    "wallpaper": self.features.wallpaper(m.index).or_else(|| self.config.wallpaper_for(m, &self.hw.monitors)),
+                    "showing": self.features.showing(m.index),
                     "status": host.and_then(|h| h.renderer.as_ref()).map(|r| r.status()).unwrap_or_default(),
                     "paused": host.and_then(|h| h.paused.as_ref()).map(|p| p.reason),
                 })
@@ -960,6 +996,7 @@ impl App {
             "paused": self.user_paused,
             "attached": self.desktop.is_some(),
             "problems": self.problems(),
+            "still": stills::can_restore(),
             "paths": { "library": paths::library_dir(), "log": paths::log_file(), "config": paths::config_file() },
         })
     }
@@ -986,12 +1023,12 @@ impl App {
             let title = self.entries.iter().find(|e| e.id == id).map_or(id, |e| e.manifest.title.as_str());
             Some(format!("{title}: {}", f.text))
         });
-        self.config_error.iter().cloned().chain(failures).collect()
+        self.config_error.iter().cloned().chain(failures).chain(self.feature_problems()).collect()
     }
 
     fn push_state(&self) {
-        if let Some(s) = &self.settings {
-            s.send(&format!("window.__nouwall && window.__nouwall.emit('state', {})", self.state()));
+        if self.settings.is_some() {
+            self.emit("state", &self.state());
         }
     }
 
@@ -1003,9 +1040,8 @@ impl App {
                 return;
             }
         };
-        // These answer when the files are in the library, see `finish`.
-        if req.cmd == "import" || req.cmd == "import_folder" {
-            if let Err(e) = self.start_import(req.id, req.cmd == "import_folder") {
+        if let Some(started) = self.start_work(req.id, &req.cmd, &req.args) {
+            if let Err(e) = started {
                 self.reply(req.id, Err(e));
             }
             return;
@@ -1027,34 +1063,41 @@ impl App {
         }
     }
 
+    /// Hands a result to `finish` from any thread.
+    fn reporter(&self) -> impl Fn(Done) + Send + 'static {
+        let done = self.done.0.clone();
+        let controller = Hwnd(self.controller);
+        move |result| {
+            let controller = &controller;
+            let _ = done.send(result);
+            unsafe {
+                // Any message wakes the loop.
+                let _ = PostMessageW(Some(controller.0), WM_NULL, WPARAM(0), LPARAM(0));
+            }
+        }
+    }
+
     /// Run something slow away from the engine loop, so wallpapers keep moving.
     /// `finish` gets the result.
     fn in_background(&self, name: &str, work: impl FnOnce() -> Done + Send + 'static) -> Result<(), String> {
-        let done = self.done.0.clone();
-        let controller = Hwnd(self.controller);
+        let report = self.reporter();
         let run = move || {
             unsafe {
                 let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
             }
-            let _ = done.send(work());
-            let controller = controller;
+            let done = work();
             unsafe {
                 CoUninitialize();
-                // Any message wakes the loop.
-                let _ = PostMessageW(Some(controller.0), WM_NULL, WPARAM(0), LPARAM(0));
             }
+            report(done);
         };
         std::thread::Builder::new().name(name.into()).spawn(run).map(|_| ()).map_err(|e| e.to_string())
     }
 
     fn finish(&mut self, done: Done) {
         match done {
-            Done::Import { id, result } => {
-                self.importing = false;
-                let answer = result.and_then(|entry| entry.map_or(Ok(Value::Null), |e| self.after_import(e)));
-                self.reply(id, answer);
-                self.push_state();
-            }
+            Done::Progress(p) => self.emit("progress", &p),
+            Done::Then(finish) => finish(self),
             Done::Latest(Ok(version)) => {
                 log::info!("latest release: {version}");
                 self.latest = Some(version);
@@ -1076,34 +1119,6 @@ impl App {
                 self.next_update_check = Instant::now() + UPDATE_RETRY;
             }
         }
-    }
-
-    /// Ask for a file or folder and copy it into the library.
-    fn start_import(&mut self, id: u64, folder: bool) -> Result<(), String> {
-        if self.importing {
-            return Err(tr!("Another import is still running", "Impor lain masih berjalan"));
-        }
-        let mut dialog = rfd::FileDialog::new();
-        if folder {
-            dialog = dialog.set_title(tr!("Choose a wallpaper folder", "Pilih folder wallpaper"));
-        } else {
-            dialog = dialog
-                .set_title(tr!("Import wallpaper", "Impor wallpaper"))
-                .add_filter("Wallpaper", &["mp4", "m4v", "mov", "webm", "mkv", "wmv", "glsl", "frag", "wgsl", "html", "htm"])
-                .add_filter("Video", &["mp4", "m4v", "mov", "webm", "mkv", "wmv"])
-                .add_filter("Shader", &["glsl", "frag", "wgsl"])
-                .add_filter(tr!("Web page", "Halaman web"), &["html", "htm"]);
-        }
-        if let Some(p) = self.parent_hwnd() {
-            dialog = dialog.set_parent(&p);
-        }
-        let library = self.library.clone();
-        self.in_background("import", move || {
-            let path = if folder { dialog.pick_folder() } else { dialog.pick_file() };
-            Done::Import { id, result: path.map(|p| commands::import_path(&library, &p)).transpose() }
-        })?;
-        self.importing = true;
-        Ok(())
     }
 
     fn parse_target(args: &Value) -> MonitorTarget {
@@ -1157,27 +1172,6 @@ impl App {
                 self.refresh_tray();
                 Ok(Value::Null)
             }
-            "display" => {
-                let id = str_arg("id");
-                let display: Display =
-                    serde_json::from_value(args.get("display").cloned().unwrap_or_default()).map_err(|e| e.to_string())?;
-                let mut entry = self.library.get(&id).map_err(|e| e.to_string())?;
-                entry.manifest.display = display.sanitized();
-                self.library.update_manifest(&id, &entry.manifest).map_err(|e| e.to_string())?;
-                self.rescan_library();
-                let display = entry.manifest.display;
-                for i in 0..self.hosts.len() {
-                    if self.hosts[i].wallpaper.as_deref() != Some(id.as_str()) {
-                        continue;
-                    }
-                    let opts = self.options(&self.hosts[i].monitor, &display);
-                    if let Some(r) = self.hosts[i].renderer.as_mut() {
-                        r.set_display(&display, &opts);
-                        self.hosts[i].next = Some(Instant::now());
-                    }
-                }
-                Ok(json!(display))
-            }
             "pause" => {
                 let paused = args.get("paused").and_then(Value::as_bool).unwrap_or(!self.user_paused);
                 self.set_user_paused(paused);
@@ -1213,7 +1207,10 @@ impl App {
                 self.quit = true;
                 Ok(Value::Null)
             }
-            other => Err(tr!("unknown command: {other}", "perintah tidak dikenal: {other}")),
+            other => {
+                let done = self.feature_command(other, args);
+                done.unwrap_or_else(|| Err(tr!("unknown command: {other}", "perintah tidak dikenal: {other}")))
+            }
         }
     }
 
@@ -1235,7 +1232,12 @@ impl App {
             "toggle" => self.set_user_paused(!self.user_paused),
             "reload" => self.reload_config(),
             "quit" => self.quit = true,
-            other => log::warn!("unknown command: {other}"),
+            "shutdown" => (self.quit, self.ending) = (true, true),
+            other => {
+                if !self.feature_control(other, parts.next()) {
+                    log::warn!("unknown command: {other}");
+                }
+            }
         }
     }
 
@@ -1247,9 +1249,7 @@ impl App {
                 Ok(v) if v["applied"] == json!(false) => {
                     // Needs confirmation: open the settings window with the warning dialog.
                     self.open_settings();
-                    if let Some(s) = &self.settings {
-                        s.send(&format!("window.__nouwall && window.__nouwall.emit('confirm', {})", json!({ "id": id, "monitor": "all", "warnings": v["warnings"] })));
-                    }
+                    self.emit("confirm", &json!({ "id": id, "monitor": "all", "warnings": v["warnings"] }));
                 }
                 Ok(_) => self.push_state(),
                 Err(e) => log::error!("apply {id}: {e}"),
@@ -1308,6 +1308,11 @@ impl App {
                 settings::WindowEvent::Closed => {
                     self.settings = None;
                     self.update_efficiency();
+                }
+                settings::WindowEvent::Dragging(over) => self.emit("drag", &json!(over)),
+                settings::WindowEvent::Dropped(files) => {
+                    self.emit("drag", &json!(false));
+                    self.import_dropped(files);
                 }
             }
         }
@@ -1409,9 +1414,13 @@ impl App {
         if let Some(s) = self.settings.take() {
             s.close();
         }
+        // There is no time for this when Windows signs out.
+        let saved = self.config.general.still_on_quit && !self.ending && stills::save().inspect_err(|e| log::warn!("still: {e}")).is_ok();
         self.hosts.clear();
         self.tray = None;
-        desktop::refresh_static_wallpaper();
+        if !saved {
+            desktop::refresh_static_wallpaper();
+        }
         unsafe {
             let _ = DestroyWindow(self.controller);
         }

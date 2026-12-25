@@ -37,6 +37,9 @@ ketika wallpaper melebihi kemampuan perangkat Anda.
   - Jeda saat jendela dimaksimalkan atau saat memakai baterai bisa diaktifkan.
   - Governor frame time menurunkan kualitas saat frame terlambat.
 - **Pratinjau langsung.** Lihat wallpaper sebelum dipasang. Atur tampilan, ukuran, posisi, dan resolusi render per wallpaper.
+- **Playlist dan aturan.** Ganti wallpaper berkala, pada jam tertentu, atau mengikuti mode terang dan gelap Windows. Jeda, bisukan, atau ganti wallpaper selama program pilihan Anda berjalan.
+- **Mudah dibagikan.** Ekspor wallpaper sebagai `.zip`, dan impor dengan menjatuhkannya ke jendela pengaturan.
+- **Enak untuk bereksperimen.** Shader bisa punya parameter, dan shader yang sedang Anda edit dimuat ulang di desktop tiap kali disimpan.
 - **Multi-monitor.** Wallpaper berbeda di tiap monitor, atau satu untuk semua.
 - **Bahasa Inggris dan Indonesia.** Mengikuti bahasa tampilan Windows, atau pilih di Pengaturan.
 - **Tray dan CLI.** Ganti dan jeda dari ikon tray, atau otomatisasi lewat `nouwallctl`.
@@ -52,7 +55,7 @@ ketika wallpaper melebihi kemampuan perangkat Anda.
 
 1. Unduh `nouwall-<versi>-windows-x64.zip` dari [Releases](https://github.com/BBguss/Nouwall/releases).
 2. Ekstrak di mana saja, lalu jalankan `nouwall.exe`.
-3. Ikon tray muncul. Saat pertama kali dijalankan, jendela pengaturan langsung terbuka. Ada empat contoh wallpaper di library.
+3. Ikon tray muncul. Saat pertama kali dijalankan, jendela pengaturan langsung terbuka. Ada sepuluh contoh wallpaper di library.
 
 Agar nouwall jalan otomatis, aktifkan **Pengaturan › Umum › Mulai bersama Windows**.
 
@@ -82,11 +85,26 @@ Tier GPU Anda keliru? [Kirim laporan hardware](https://github.com/BBguss/Nouwall
 ## Baris perintah
 
 ```text
+nouwallctl status [--json]           isi tiap monitor, dan alasan bila dijeda
 nouwallctl probe [--json]            hardware, tier, dan kemampuan decode
-nouwallctl list                      wallpaper di library (* = aktif)
-nouwallctl apply <id> [--monitor N] [--force]
-nouwallctl import <file|folder>      tambah video, shader, halaman web, atau folder wallpaper
 nouwallctl settings | pause | resume | toggle | reload | quit
+
+nouwallctl list [--search TEKS] [--tag TAG] [--kind JENIS] [--favourites] [--sort URUTAN] [--reverse] [--json]
+nouwallctl apply <id> [--monitor N] [--force]
+nouwallctl import <file|folder>      tambah video, shader, halaman web, folder wallpaper, atau .zip hasil ekspor
+nouwallctl export <id> [file.zip]    simpan wallpaper sebagai .zip untuk dibagikan
+nouwallctl tag <id> [tag ...]        ganti tag sebuah wallpaper
+nouwallctl favourite <id> [on|off]
+nouwallctl params <id>               parameter sebuah shader
+nouwallctl set <id> nama=nilai ...   ubah parameter (nama= mengembalikan nilai bawaan)
+
+nouwallctl playlist [list]
+nouwallctl playlist set <nama> <id> ... [--every MENIT] [--fade DETIK] [--shuffle]
+nouwallctl playlist apply <playlist> [--monitor N]
+nouwallctl playlist remove <playlist>
+nouwallctl next | previous [--monitor N]
+
+nouwallctl still save | restore      pakai frame saat ini sebagai wallpaper Windows, atau kembalikan yang lama
 nouwallctl paths                     lokasi config, library, dan log
 nouwallctl capture [folder]          simpan jendela wallpaper sebagai BMP (diagnostik)
 ```
@@ -102,6 +120,33 @@ nouwall sendiri hanya terhubung ke internet bila `check_updates = true` (default
 sekali sehari menanyakan nomor rilis terbaru ke GitHub, tanpa data tentang Anda atau
 perangkat Anda, dan tidak mengunduh apa pun. Wallpaper web memuat apa yang dibutuhkan
 halamannya.
+
+Playlist, jadwal, aturan aplikasi, dan hotkey adalah bagian dari `config.toml` yang sama:
+
+```toml
+[[playlist]]
+id = "tenang"
+name = "Tenang"
+items = ["silk", "dunes", "bokeh"]
+order = "shuffle"          # sequence | shuffle
+interval_minutes = 30      # 0 = hanya diganti manual
+fade_seconds = 1.0         # lama transisi, 0 = tanpa transisi, paling lama 10
+
+[[schedule]]               # aturan pertama yang cocok dipakai
+from = "20:00"             # boleh melewati tengah malam
+to = "06:00"
+playlist = "tenang"        # atau wallpaper = "starfield"
+
+[[app_rule]]
+program = "obs64.exe"
+action = "mute"            # pause | mute | switch
+when = "running"           # running | focused
+
+[hotkeys]
+enabled = true
+```
+
+Semua pilihannya ada di [README bahasa Inggris](README.md#playlists-schedule-app-rules-and-hotkeys).
 
 Format `wallpaper.toml`, panduan membuat shader GLSL/WGSL, dan cara build dari source
 dijelaskan di [README bahasa Inggris](README.md#making-wallpapers).

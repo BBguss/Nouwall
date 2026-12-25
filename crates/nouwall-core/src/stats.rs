@@ -16,6 +16,8 @@ pub struct Stats {
     /// Graphics memory in use, and how much Windows grants right now, in bytes.
     pub video_memory: u64,
     pub video_memory_budget: u64,
+    /// Processor time since the start, over all cores. Two readings give the load.
+    pub cpu_ms: u64,
     pub private_bytes: u64,
     pub handles: u32,
     pub gdi_objects: u32,
@@ -27,12 +29,21 @@ pub struct Stats {
 #[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
 pub struct FrameStats {
     pub monitor: usize,
+    /// Pixels that are drawn; Windows stretches them to the monitor.
+    pub width: u32,
+    pub height: u32,
+    /// Frames per second lately, and how many there should be. 0 while the
+    /// wallpaper is paused or has nothing that moves.
+    pub fps: f32,
+    pub target_fps: f32,
     /// Frames and late frames since the wallpaper started.
     pub frames: u64,
     pub late: u64,
-    /// Time between two frames, over the latest ones. 0 when nothing moves.
+    /// Time between two frames, over the latest 300: on average, and the times
+    /// that 95 and 99 of 100 frames stay within.
     pub average_ms: f32,
     pub p95_ms: f32,
+    pub p99_ms: f32,
     /// What one frame costs the app thread or the graphics card, whichever is more.
     pub work_ms: f32,
 }
@@ -43,6 +54,7 @@ pub struct FrameMeter {
     frames: u64,
     late: u64,
     last: Option<Instant>,
+    expected: Duration,
     /// Between frames and per frame, latest last.
     gaps: VecDeque<Duration>,
     work: VecDeque<Duration>,
@@ -62,11 +74,13 @@ fn average_ms(list: &VecDeque<Duration>) -> f32 {
 impl FrameMeter {
     /// Five seconds at 60 fps.
     const KEEP: usize = 300;
+    const STUCK: Duration = Duration::from_secs(2);
 
     /// A frame was drawn. It is late when the time since the one before is more
     /// than half a frame over `expected`.
     pub fn frame(&mut self, now: Instant, expected: Duration) {
         self.frames += 1;
+        self.expected = expected;
         if let Some(last) = self.last.replace(now) {
             let gap = now.saturating_duration_since(last);
             self.late += u64::from(gap > expected.mul_f32(1.5));
@@ -89,17 +103,28 @@ impl FrameMeter {
         self.frames
     }
 
-    pub fn stats(&self, monitor: usize) -> FrameStats {
+    pub fn stats(&self, monitor: usize, (width, height): (u32, u32), now: Instant) -> FrameStats {
         let mut sorted: Vec<Duration> = self.gaps.iter().copied().collect();
         sorted.sort_unstable();
-        // The smallest value that at least 95 % of all are not above.
-        let p95 = sorted.get((sorted.len() * 95).div_ceil(100).saturating_sub(1)).copied().unwrap_or_default();
+        // The smallest value that at least this share of all is not above.
+        let within = |percent: usize| {
+            let at = (sorted.len() * percent).div_ceil(100).saturating_sub(1);
+            sorted.get(at).map_or(0.0, |d| d.as_secs_f32() * 1000.0)
+        };
+        let average = average_ms(&self.gaps);
+        // A video that got stuck must not keep the rate it had.
+        let moving = average > 0.0 && self.last.is_some_and(|t| now.saturating_duration_since(t) < Self::STUCK);
         FrameStats {
             monitor,
+            width,
+            height,
+            fps: if moving { 1000.0 / average } else { 0.0 },
+            target_fps: if moving { 1.0 / self.expected.as_secs_f32().max(0.001) } else { 0.0 },
             frames: self.frames,
             late: self.late,
-            average_ms: average_ms(&self.gaps),
-            p95_ms: p95.as_secs_f32() * 1000.0,
+            average_ms: average,
+            p95_ms: within(95),
+            p99_ms: within(99),
             work_ms: average_ms(&self.work),
         }
     }
@@ -157,10 +182,14 @@ mod tests {
             m.frame(t, 16 * MS);
             m.work(4 * MS);
         }
-        let s = m.stats(1);
-        assert_eq!((s.monitor, s.frames, s.late), (1, 101, 10));
-        assert!((s.average_ms - 17.6).abs() < 0.01 && (s.p95_ms - 32.0).abs() < 0.01, "{s:?}");
+        let s = m.stats(1, (1280, 720), t);
+        assert_eq!((s.monitor, s.width, s.height, s.frames, s.late), (1, 1280, 720, 101, 10));
+        assert!((s.average_ms - 17.6).abs() < 0.01 && (s.p95_ms - 32.0).abs() < 0.01 && (s.p99_ms - 32.0).abs() < 0.01, "{s:?}");
+        assert!((s.fps - 1000.0 / 17.6).abs() < 0.01 && (s.target_fps - 62.5).abs() < 0.01, "{s:?}");
         assert!((s.work_ms - 4.0).abs() < 0.01);
+        // No frame for a while: stuck, not running at the old rate.
+        let s = m.stats(1, (1280, 720), t + 3000 * MS);
+        assert_eq!((s.fps, s.target_fps, s.frames), (0.0, 0.0, 101));
     }
 
     #[test]
@@ -170,10 +199,12 @@ mod tests {
         m.rest();
         m.frame(t + 90_000 * MS, 16 * MS);
         m.frame(t + 90_016 * MS, 16 * MS);
-        let s = m.stats(0);
+        let s = m.stats(0, (0, 0), t + 90_020 * MS);
         assert_eq!((s.frames, s.late), (3, 0));
-        assert!((s.p95_ms - 16.0).abs() < 0.01);
-        assert_eq!(FrameMeter::default().stats(0), FrameStats::default());
+        assert!((s.p95_ms - 16.0).abs() < 0.01 && s.fps > 62.0);
+        m.rest();
+        assert_eq!(m.stats(0, (0, 0), t + 90_020 * MS).fps, 0.0);
+        assert_eq!(FrameMeter::default().stats(0, (0, 0), t), FrameStats::default());
     }
 
     #[test]
@@ -184,7 +215,7 @@ mod tests {
             m.frame(t, 10 * MS);
         }
         assert_eq!(m.gaps.len(), FrameMeter::KEEP);
-        assert!((m.stats(0).average_ms - 10.0).abs() < 0.01);
+        assert!((m.stats(0, (0, 0), t).average_ms - 10.0).abs() < 0.01);
     }
 
     #[test]

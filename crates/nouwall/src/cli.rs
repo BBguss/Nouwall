@@ -7,6 +7,9 @@ use serde_json::json;
 use windows::Win32::System::Com::{CoInitializeEx, COINIT_APARTMENTTHREADED};
 use windows::Win32::UI::HiDpi::{SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2};
 
+mod manage;
+use manage::Args;
+
 use crate::{app, builtin, commands, instance, logging, paths, probe};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -19,14 +22,39 @@ const HELP_EN: &str = "nouwall - live wallpapers for Windows
 
 Usage:
   nouwall                      run the engine (tray icon)
+  nouwallctl status [--json]   what every monitor shows, and why it is paused
   nouwallctl probe [--json]    show hardware, tier and decode support
-  nouwallctl list              list wallpapers in the library
+  nouwallctl settings          open the settings window
+  nouwallctl pause | resume | toggle | reload | quit
+
+Library:
+  nouwallctl list [--search TEXT] [--tag TAG] [--kind video|shader|web|image] [--favourites]
+                  [--sort title|added|kind|favourite] [--reverse] [--json]
   nouwallctl apply <id> [--monitor N] [--force]
                                apply a wallpaper (all monitors unless --monitor is given)
   nouwallctl import <file|folder>
-                               import a video, shader (.glsl/.frag/.wgsl) or web page
-  nouwallctl settings          open the settings window
-  nouwallctl pause | resume | toggle | reload | quit
+                               import a video, shader (.glsl/.frag/.wgsl), picture, web page,
+                               a folder, or an exported .zip
+  nouwallctl slideshow <folder> [--seconds N] [--shuffle] [--subfolders]
+                               show the pictures of a folder that stays where it is
+  nouwallctl export <id> [file.zip]
+                               save a wallpaper as a .zip to share
+  nouwallctl tag <id> [tag ...]   replace the tags of a wallpaper
+  nouwallctl favourite <id> [on|off]
+  nouwallctl params <id>       show the parameters of a shader
+  nouwallctl set <id> name=value ...
+                               change them (name= puts back the default)
+
+Playlists:
+  nouwallctl playlist [list]
+  nouwallctl playlist set <name> <id> ... [--every MINUTES] [--fade SECONDS] [--shuffle]
+  nouwallctl playlist apply <playlist> [--monitor N]
+  nouwallctl playlist remove <playlist>
+  nouwallctl next | previous [--monitor N]
+
+Other:
+  nouwallctl still save | restore
+                               keep the current frame as Windows wallpaper, or put the old one back
   nouwallctl paths             config, library and log locations
   nouwallctl capture [folder]  save wallpaper windows as BMP (diagnostics)
   nouwallctl --version
@@ -43,20 +71,45 @@ const HELP_ID: &str = "nouwall - live wallpaper untuk Windows
 
 Pemakaian:
   nouwall                      jalankan engine (tray icon)
+  nouwallctl status [--json]   isi tiap monitor, dan alasan bila dijeda
   nouwallctl probe [--json]    tampilkan hardware, tier dan kemampuan decode
-  nouwallctl list              daftar wallpaper di library
+  nouwallctl settings          buka jendela pengaturan
+  nouwallctl pause | resume | toggle | reload | quit
+
+Library:
+  nouwallctl list [--search TEKS] [--tag TAG] [--kind video|shader|web|image] [--favourites]
+                  [--sort title|added|kind|favourite] [--reverse] [--json]
   nouwallctl apply <id> [--monitor N] [--force]
                                pasang wallpaper (semua monitor bila --monitor tidak diberikan)
   nouwallctl import <file|folder>
-                               impor video, shader (.glsl/.frag/.wgsl) atau halaman web
-  nouwallctl settings          buka jendela pengaturan
-  nouwallctl pause | resume | toggle | reload | quit
+                               impor video, shader (.glsl/.frag/.wgsl), gambar, halaman web,
+                               folder, atau .zip hasil ekspor
+  nouwallctl slideshow <folder> [--seconds N] [--shuffle] [--subfolders]
+                               tampilkan gambar dari folder yang tetap di tempatnya
+  nouwallctl export <id> [file.zip]
+                               simpan wallpaper sebagai .zip untuk dibagikan
+  nouwallctl tag <id> [tag ...]   ganti tag sebuah wallpaper
+  nouwallctl favourite <id> [on|off]
+  nouwallctl params <id>       tampilkan parameter shader
+  nouwallctl set <id> nama=nilai ...
+                               ubah parameter (nama= mengembalikan nilai bawaan)
+
+Playlist:
+  nouwallctl playlist [list]
+  nouwallctl playlist set <nama> <id> ... [--every MENIT] [--fade DETIK] [--shuffle]
+  nouwallctl playlist apply <playlist> [--monitor N]
+  nouwallctl playlist remove <playlist>
+  nouwallctl next | previous [--monitor N]
+
+Lainnya:
+  nouwallctl still save | restore
+                               pakai frame saat ini sebagai wallpaper Windows, atau kembalikan yang lama
   nouwallctl paths             lokasi config, library dan log
   nouwallctl capture [folder]  simpan isi jendela wallpaper sebagai BMP (diagnostik)
   nouwallctl --version
 ";
 
-struct Out(Frontend);
+pub struct Out(Frontend);
 
 impl Out {
     fn line(&self, s: impl AsRef<str>) {
@@ -109,7 +162,7 @@ pub fn main(frontend: Frontend) -> i32 {
         }
         "list" => {
             init_com();
-            list_cmd(&out)
+            list_cmd(&out, &Args(&args[1..]))
         }
         "apply" => {
             init_com();
@@ -122,7 +175,7 @@ pub fn main(frontend: Frontend) -> i32 {
                 return 2;
             };
             let lib = commands::library();
-            match commands::import_path(&lib, &PathBuf::from(p)) {
+            match commands::import_path(&lib, &PathBuf::from(p), &mut |_, _| true) {
                 Ok(e) => {
                     out.line(tr!("imported as \"{}\" ({})", "diimpor sebagai \"{}\" ({})", e.id, e.manifest.kind.label()));
                     if instance::is_running() {
@@ -162,6 +215,10 @@ pub fn main(frontend: Frontend) -> i32 {
             }
         }
         other => {
+            init_com();
+            if let Some(code) = manage::run(&out, other, &args[1..]) {
+                return code;
+            }
             out.line(tr!("unknown command: {other}\n\n{}", "perintah tidak dikenal: {other}\n\n{}", help()));
             2
         }
@@ -236,7 +293,22 @@ fn probe_cmd(out: &Out, as_json: bool) -> i32 {
     0
 }
 
-fn list_cmd(out: &Out) -> i32 {
+/// A wallpaper picked by hand wins over a schedule rule that is active now.
+fn tell_picked(target: &MonitorTarget) {
+    match target {
+        MonitorTarget::Index(n) => instance::send(&format!("picked {n}")),
+        MonitorTarget::All(_) => instance::send("picked"),
+    };
+}
+
+fn list_cmd(out: &Out, args: &Args) -> i32 {
+    let query = match manage::query(args) {
+        Ok(q) => q,
+        Err(e) => {
+            out.line(e);
+            return 2;
+        }
+    };
     let lib = commands::library();
     let loaded = commands::config_file().load();
     let usable = loaded.is_ok();
@@ -246,7 +318,12 @@ fn list_cmd(out: &Out) -> i32 {
     }
     let (entries, errors) = lib.scan();
     let current = commands::primary_wallpaper(&config, &probe::monitors()).map(str::to_string);
-    for e in &entries {
+    let found = query.run(&entries);
+    if args.flag("--json") {
+        out.line(serde_json::to_string_pretty(&found).unwrap_or_default());
+        return 0;
+    }
+    for e in found {
         let mark = if current.as_deref() == Some(e.id.as_str()) { "*" } else { " " };
         let extra = match &e.manifest.video {
             Some(v) => format!(
@@ -258,7 +335,9 @@ fn list_cmd(out: &Out) -> i32 {
             ),
             None => String::new(),
         };
-        out.line(format!("{mark} {:<24} {:<7} {}{extra}", e.id, e.manifest.kind.label(), e.manifest.title));
+        let star = if e.manifest.favourite { tr!(" (favourite)", " (favorit)") } else { String::new() };
+        let tags: String = e.manifest.tags.iter().map(|t| format!(" #{}", t.replace(' ', "-"))).collect();
+        out.line(format!("{mark} {:<24} {:<7} {}{star}{extra}{tags}", e.id, e.manifest.kind.label(), e.manifest.title));
     }
     for e in errors {
         out.line(format!("! {e}"));
@@ -272,13 +351,13 @@ fn apply_cmd(out: &Out, args: &[String]) -> i32 {
         return 2;
     };
     let force = args.iter().any(|a| a == "--force");
-    let target = args
-        .iter()
-        .position(|a| a == "--monitor")
-        .and_then(|i| args.get(i + 1))
-        .and_then(|n| n.parse().ok())
-        .map(MonitorTarget::Index)
-        .unwrap_or(MonitorTarget::ALL);
+    let target = match Args(args).monitor() {
+        Ok(t) => t,
+        Err(e) => {
+            out.line(e);
+            return 2;
+        }
+    };
     let lib = commands::library();
     let mut entry = match lib.get(id) {
         Ok(e) => e,
@@ -311,12 +390,13 @@ fn apply_cmd(out: &Out, args: &[String]) -> i32 {
         return 3;
     }
     config.bind_monitors(&hw.monitors);
-    commands::assign(&mut config, &hw, target, id);
+    commands::assign(&mut config, &hw, target.clone(), id);
     if let Err(e) = commands::save_config(&config) {
         out.line(tr!("cannot save config: {e}", "gagal menyimpan config: {e}"));
         return 1;
     }
     if instance::send("reload") {
+        tell_picked(&target);
         out.line(tr!("\"{}\" applied", "\"{}\" dipasang", entry.manifest.title));
     } else {
         // The engine may run in another session (e.g. when called over SSH);

@@ -11,5 +11,14 @@ authors.workspace = true
 serde = { version = "1", features = ["derive"] }
 toml = "1.1"
 thiserror = "2"
-bytemuck = { version = "1", features = ["derive"] }
+# Compiles shaders to HLSL and reports errors with line numbers.
 naga = { version = "30", features = ["glsl-in", "wgsl-in", "hlsl-out"] }
+bytemuck = { version = "1", features = ["derive"] }
+# Picture wallpapers, channel images and saved frames.
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp"] }
+# Import and export of wallpapers. Pure Rust, only the deflate method.
+zip = { version = "9", default-features = false, features = ["deflate-flate2"] }
+flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
+
+[dev-dependencies]
+serde_json = "1"

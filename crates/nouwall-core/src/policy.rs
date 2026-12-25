@@ -181,6 +181,8 @@ pub fn evaluate(manifest: &Manifest, hw: &HardwareInfo, report: &TierReport, mon
                 ));
             }
         }
+        // Decoded once and no larger than the screen: fine on every tier.
+        Kind::Image => {}
         Kind::Web => {
             if manifest.is_remote() {
                 out.push(Warning::new(
@@ -208,16 +210,7 @@ mod tests {
     use crate::tier::{classify, Profiles};
 
     fn video(w: u32, h: u32, fps: u32, codec: Option<Codec>) -> Manifest {
-        Manifest {
-            title: "v".into(),
-            kind: Kind::Video,
-            entry: "v.mp4".into(),
-            author: String::new(),
-            description: String::new(),
-            video: Some(VideoMeta { width: w, height: h, fps, codec }),
-            shader_cost: None,
-            display: Default::default(),
-        }
+        Manifest { video: Some(VideoMeta { width: w, height: h, fps, codec }), ..Manifest::new("v", Kind::Video, "v.mp4") }
     }
 
     fn codes(m: &Manifest, hw: &HardwareInfo) -> Vec<WarningCode> {

@@ -10,9 +10,21 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - A `wallpaper.toml` can only name files inside its own folder. Entries that point anywhere else are refused.
 - The settings window stays on its own page and accepts commands only from there.
+- Shared `.zip` wallpapers are checked before anything reaches the library: file names, number and size of files, and no programs.
 
 ### Added
 
+- Playlists: an ordered or shuffled list of wallpapers per monitor that changes on a timer or by hand. A shuffled list shows everything once before anything repeats, and continues where it was after a restart.
+- A schedule: show a wallpaper or playlist at a time of day, on certain weekdays, or while Windows uses its light or dark mode.
+- App rules: pause, mute or switch the wallpaper while a chosen program runs or is in front.
+- `nouwallctl next` and `previous`, and optional global hotkeys for next, previous and pause. They are off by default, and Nouwall says so when another program already uses a combination.
+- Shader parameters: a shader can declare numbers, colours, switches and choices. `nouwallctl params` and `set` show and change them.
+- Live reload: after you save a shader that is on screen, the desktop shows the new version. When it does not compile, the last good version stays and Nouwall names the line.
+- Import from a `.zip` file, and export of any wallpaper as a `.zip` that others can import. Files can also be dropped on the settings window.
+- Tags, favourites, search and sorting for the library in `nouwallctl list`.
+- The current frame can be kept as the normal Windows wallpaper, by hand (`nouwallctl still save`) or each time Nouwall is closed. The earlier wallpaper is remembered and can be put back.
+- `nouwallctl status [--json]`: what every monitor shows, where that comes from and why it is paused.
+- Six new built-in wallpapers: Silk, Dunes, Contours, Bokeh, Day Sky and Strings. All are light enough for low-tier devices and have parameters.
 - An optional check for new versions (Settings > General, off by default). It asks GitHub once a day and shows a link; nothing is downloaded or installed.
 
 ### Changed
