@@ -196,7 +196,7 @@ $('#controls').addEventListener('change', ev => {
   const el = ev.target, key = el.dataset.d;
   if (el.id === 'targetSel') { changed(); redrawControls(); }
   else if (el.id === 'resSel') { edit('display.resolution', el.value ? Number(el.value) : null); redrawControls(); }
-  else if (el.type === 'checkbox') edit(key, el.checked);
+  else if (el.type === 'checkbox') { edit(key, el.checked); if (key === 'slideshow.subfolders') drawSlides(current()); }
   else if (el.tagName === 'SELECT') edit(key, Number(el.value));
 });
 
@@ -255,17 +255,18 @@ $('#controls').addEventListener('pointerdown', ev => {
 // ---------- slideshow pictures ----------
 const MANY = 12;
 async function drawSlides(e) {
-  const box = $('#slideBox');
+  const box = $('#slideBox'), { subfolders } = draft.slideshow;
+  const old = () => !box.isConnected || draft?.slideshow?.subfolders !== subfolders;
   let p;
-  try { p = await pictures(e); } catch (err) { box.innerHTML = warnLine('warn', t('slides.missing'), err.message); return; }
-  if (!box.isConnected) return;
+  try { p = await pictures(e, subfolders); } catch (err) { if (!old()) box.innerHTML = warnLine('warn', t('slides.missing'), err.message); return; }
+  if (old()) return;
   const shown = p.files.slice(0, MANY);
   box.innerHTML = `<div class="src-file">${icon('folder')}<div class="t"><b>${tx('slides.count', { n: p.files.length })}</b><span class="mono" title="${esc(p.folder)}">${esc(p.folder)}</span></div></div>
     <div class="slides">${shown.map((f, n) => `<div class="slide"><button type="button" class="pic" data-a="picture" data-v="${n}" aria-pressed="${n === shownPicture()}" title="${esc(f)}"><div class="thumb image">${icon('image')}</div>${esc(f.split('/').pop())}</button></div>`).join('')}</div>
     ${p.files.length > MANY ? `<div class="hint">${tx('slides.more', { n: p.files.length - MANY })}</div>` : ''}<div class="hint">${tx('slides.hint')}</div>`;
   const boxes = $$('.slide .thumb', box);
   // One after the other: photos are large.
-  for (let n = 0; n < shown.length && box.isConnected; n++) {
+  for (let n = 0; n < shown.length && !old(); n++) {
     const url = await smallPicture(pictureUrl(p, shown[n]));
     if (url) boxes[n].innerHTML = `<img alt="" src="${url}">`;
   }
