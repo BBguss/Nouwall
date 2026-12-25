@@ -15,6 +15,7 @@ pub mod gpu;
 pub mod hlsl;
 pub mod image;
 pub mod shader;
+pub mod site;
 pub mod solid;
 pub mod sound;
 pub mod still;

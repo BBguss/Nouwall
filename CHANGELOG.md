@@ -12,6 +12,7 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - A `wallpaper.toml` can only name files inside its own folder. Entries that point anywhere else are refused.
 - The settings window stays on its own page and accepts commands only from there.
+- A web wallpaper from the library has an address of its own instead of `file://` and can only read files in its folder. It cannot open other pages or windows, download files or ask for the camera, microphone or location; web addresses you add cannot open windows or download files either. What such a page had stored in the browser starts empty once.
 - Shared `.zip` wallpapers are checked before anything reaches the library: file names, number and size of files, and no programs.
 - A shader is checked for its size and nesting first, and compiled in a process of its own with a limit on time and memory. A shader that the compiler cannot take is an error with a line number and no longer ends Nouwall.
 
@@ -74,6 +75,8 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - 120 and 144 fps for shaders now have an effect on high-tier devices. Rates above the limit of the device tier can no longer be chosen.
 - When the graphics driver restarts or is updated, wallpapers come back by themselves.
 - A paused web wallpaper stays on the screen instead of disappearing.
+- A change made by hand in `config.toml` is no longer lost when a setting is saved in the same moment; both changes stay.
+- Deleting a wallpaper that is on a monitor takes it off first, and then removes its folder as a whole or not at all.
 - A web wallpaper whose browser process ends starts again by itself.
 - A video that stops working after the start says why. When Windows has no decoder for a video, Nouwall says so before the wallpaper is applied.
 - A wallpaper that starts while another program covers the screen shows its first frame instead of staying black.

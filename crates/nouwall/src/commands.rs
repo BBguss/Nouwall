@@ -35,11 +35,23 @@ pub fn config_or_default() -> Config {
     })
 }
 
+/// Save settings that were read a moment ago.
 pub fn save_config(config: &Config) -> std::io::Result<()> {
-    if let Some(copy) = config_file().save(config)? {
+    config_file().save(config).map(tell_kept)
+}
+
+/// Save settings that started as `base`, and return them with what somebody else
+/// changed in the file since then.
+pub fn save_changes(base: &Config, config: &Config) -> std::io::Result<Config> {
+    let (now, kept) = config_file().save_changes(base, config)?;
+    tell_kept(kept);
+    Ok(now)
+}
+
+fn tell_kept(copy: Option<std::path::PathBuf>) {
+    if let Some(copy) = copy {
         log::warn!("config.toml had an error; it was kept as {}", copy.display());
     }
-    Ok(())
 }
 
 pub fn load_profiles() -> Profiles {

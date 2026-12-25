@@ -9,6 +9,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use thiserror::Error;
+use toml::{Table, Value};
 
 use crate::config::Config;
 use crate::file_util::{with_suffix, write_atomic};
@@ -71,6 +72,17 @@ impl ConfigFile {
         Ok(kept)
     }
 
+    /// Save `mine`, which started as `base`. When somebody else changed the file
+    /// since `base` was read, their changes stay and only the differences between
+    /// `base` and `mine` are added. Returns what the file holds now, and the copy
+    /// of a file that did not load.
+    pub fn save_changes(&self, base: &Config, mine: &Config) -> io::Result<(Config, Option<PathBuf>)> {
+        let theirs = if self.exists() { self.load().ok() } else { None };
+        let merged = theirs.filter(|t| t != base).and_then(|t| merge(base, mine, &t)).unwrap_or_else(|| mine.clone());
+        let kept = self.save(&merged)?;
+        Ok((merged, kept))
+    }
+
     /// Copy to `config.toml.bak`, `config.toml.bak2`, ... without overwriting
     /// an earlier copy that has different content.
     fn keep_copy(&self, content: &[u8]) -> io::Result<PathBuf> {
@@ -88,6 +100,33 @@ impl ConfigFile {
         }
         Err(io::Error::other("too many copies of config.toml"))
     }
+}
+
+/// `theirs` with everything that `mine` changed since `base`.
+fn merge(base: &Config, mine: &Config, theirs: &Config) -> Option<Config> {
+    let table = |c: &Config| Table::try_from(c).ok();
+    merge_tables(&table(base)?, &table(mine)?, table(theirs)?).try_into().ok()
+}
+
+/// Lists count as one value: half of a playlist from each side is of no use.
+fn merge_tables(base: &Table, mine: &Table, mut theirs: Table) -> Table {
+    let empty = Table::new();
+    for name in base.keys().chain(mine.keys().filter(|k| !base.contains_key(*k))) {
+        let (old, new) = (base.get(name), mine.get(name));
+        if old == new {
+            continue;
+        }
+        let merged = match (new, theirs.remove(name)) {
+            (Some(Value::Table(new)), Some(Value::Table(t))) => {
+                Some(Value::Table(merge_tables(old.and_then(Value::as_table).unwrap_or(&empty), new, t)))
+            }
+            (new, _) => new.cloned(),
+        };
+        if let Some(v) = merged {
+            theirs.insert(name.clone(), v);
+        }
+    }
+    theirs
 }
 
 fn parse(bytes: &[u8]) -> Result<Config, ConfigError> {
@@ -177,6 +216,56 @@ mod tests {
             kept.push(copy.file_name().unwrap().to_string_lossy().into_owned());
         }
         assert_eq!(kept, ["config.toml.bak", "config.toml.bak2", "config.toml.bak"]);
+    }
+
+    #[test]
+    fn a_hand_edit_since_the_last_look_survives_a_save() {
+        let d = Dir::new("both");
+        let base = waves();
+        d.file().save(&base).unwrap();
+        // In the editor: another frame rate, a hotkey and a picture folder.
+        let mut theirs = base.clone();
+        theirs.general.fps_cap = 24;
+        theirs.hotkeys.next = "Ctrl+Alt+N".into();
+        theirs.slideshow_folders.insert("trip".into(), "D:/trip".into());
+        fs::write(d.file().path(), theirs.to_toml()).unwrap();
+        // In the settings window: another wallpaper, no sound, one more folder.
+        let mut mine = base.clone();
+        mine.general.mute = !base.general.mute;
+        mine.assign(MonitorTarget::ALL, "silk");
+        mine.slideshow_folders.insert("home".into(), "D:/home".into());
+
+        let (now, kept) = d.file().save_changes(&base, &mine).unwrap();
+        assert_eq!((d.file().load().unwrap(), kept), (now.clone(), None));
+        assert_eq!((now.general.fps_cap, now.general.mute), (24, mine.general.mute));
+        assert_eq!((now.assignments, now.hotkeys), (mine.assignments, theirs.hotkeys));
+        assert_eq!(now.slideshow_folders.keys().collect::<Vec<_>>(), ["home", "trip"]);
+    }
+
+    #[test]
+    fn the_last_change_of_one_setting_wins_and_removed_ones_stay_away() {
+        let d = Dir::new("same");
+        let mut base = waves();
+        base.slideshow_folders.insert("trip".into(), "D:/trip".into());
+        let (mut mine, mut theirs) = (base.clone(), base.clone());
+        (mine.general.fps_cap, theirs.general.fps_cap) = (60, 24);
+        mine.slideshow_folders.clear();
+        theirs.general.mute = !base.general.mute;
+        assert_eq!(merge(&base, &mine, &theirs).unwrap(), {
+            let mut both = mine.clone();
+            both.general.mute = theirs.general.mute;
+            both
+        });
+        assert_eq!(merge(&base, &base, &theirs).unwrap(), theirs);
+        // Nobody else touched it, it is gone, or it does not load.
+        d.file().save(&base).unwrap();
+        assert_eq!(d.file().save_changes(&base, &mine).unwrap(), (mine.clone(), None));
+        fs::remove_file(d.file().path()).unwrap();
+        assert_eq!(d.file().save_changes(&base, &mine).unwrap(), (mine.clone(), None));
+        fs::write(d.file().path(), "fps_cap =").unwrap();
+        let (now, kept) = d.file().save_changes(&base, &mine).unwrap();
+        assert_eq!(now, mine);
+        assert_eq!(fs::read_to_string(kept.unwrap()).unwrap(), "fps_cap =");
     }
 
     #[test]

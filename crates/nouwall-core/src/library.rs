@@ -5,7 +5,7 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde::Serialize;
 
@@ -261,13 +261,18 @@ impl Library {
         result
     }
 
+    /// Another path each time. Folders with such a name are never shown.
+    fn hidden_name(&self) -> PathBuf {
+        static COUNTER: AtomicU32 = AtomicU32::new(0);
+        let n = COUNTER.fetch_add(1, Ordering::Relaxed);
+        self.root.join(format!("{STAGING_PREFIX}{}-{n}", std::process::id()))
+    }
+
     /// A new, empty, hidden folder in the library to put a wallpaper together in.
     fn staging_dir(&self) -> io::Result<PathBuf> {
-        static COUNTER: AtomicU32 = AtomicU32::new(0);
         fs::create_dir_all(&self.root)?;
         loop {
-            let n = COUNTER.fetch_add(1, Ordering::Relaxed);
-            let dir = self.root.join(format!("{STAGING_PREFIX}{}-{n}", std::process::id()));
+            let dir = self.hidden_name();
             match fs::create_dir(&dir) {
                 Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
                 result => return result.map(|()| dir),
@@ -323,13 +328,26 @@ impl Library {
         self.install(&manifest, |dir| copy_dir(source, dir, &mut meter))
     }
 
-    pub fn remove(&self, id: &str) -> Result<(), LibraryError> {
+    /// Take a wallpaper out of the library. Its folder is moved aside in one step
+    /// before anything is deleted, so it goes as a whole or stays as it is.
+    /// Programs that still use one of its files get `patience` to close it.
+    pub fn remove(&self, id: &str, patience: Duration) -> Result<(), LibraryError> {
         validate_id(id)?;
         let dir = self.root.join(id);
         if !dir.join(MANIFEST_FILE).exists() {
             return Err(LibraryError::NotFound(id.into()));
         }
-        fs::remove_dir_all(dir)?;
+        let give_up = Instant::now() + patience;
+        let aside = loop {
+            let aside = self.hidden_name();
+            match fs::rename(&dir, &aside) {
+                Ok(()) => break aside,
+                Err(e) if e.kind() == io::ErrorKind::NotFound || Instant::now() >= give_up => return Err(e.into()),
+                Err(_) => std::thread::sleep(Duration::from_millis(100)),
+            }
+        };
+        // What is left now is nobody's wallpaper; `clean_up` takes it later.
+        let _ = fs::remove_dir_all(aside);
         Ok(())
     }
 
@@ -434,8 +452,31 @@ mod tests {
         let (entries, errors) = lib.scan();
         assert_eq!(entries.iter().map(|e| e.id.as_str()).collect::<Vec<_>>(), ["a-aurora", "b-waves"]);
         assert_eq!(errors.len(), 1);
-        lib.remove("b-waves").unwrap();
+        lib.remove("b-waves", Duration::ZERO).unwrap();
         assert!(matches!(lib.get("b-waves"), Err(LibraryError::NotFound(_))));
+        assert_eq!(names(&root), ["a-aurora", "broken"], "nothing left, not even hidden");
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn a_folder_in_use_stays_whole_until_it_is_free() {
+        use std::os::unix::fs::PermissionsExt;
+        let root = tmp("in-use");
+        let lib = Library::new(&root);
+        lib.create("clip", &shader("Clip"), &[("main.glsl", b"a"), ("more.png", b"b")]).unwrap();
+        // Stands in for a file that is open on Windows: the folder cannot move.
+        let lock = |mode| fs::set_permissions(&root, fs::Permissions::from_mode(mode)).unwrap();
+        lock(0o555);
+        assert!(matches!(lib.remove("clip", Duration::from_millis(150)), Err(LibraryError::Io(_))));
+        assert_eq!(names(&root.join("clip")), ["main.glsl", "more.png", MANIFEST_FILE]);
+        std::thread::scope(|s| {
+            let removed = s.spawn(|| lib.remove("clip", Duration::from_secs(20)));
+            std::thread::sleep(Duration::from_millis(150));
+            lock(0o755);
+            removed.join().unwrap().unwrap();
+        });
+        assert!(names(&root).is_empty());
         fs::remove_dir_all(root).unwrap();
     }
 
@@ -561,7 +602,7 @@ mod tests {
     fn rejects_path_traversal() {
         let lib = Library::new(tmp("trav"));
         assert!(matches!(lib.get("../etc"), Err(LibraryError::InvalidId(_))));
-        assert!(matches!(lib.remove(".."), Err(LibraryError::InvalidId(_))));
+        assert!(matches!(lib.remove("..", Duration::ZERO), Err(LibraryError::InvalidId(_))));
     }
 
     #[test]
