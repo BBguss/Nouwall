@@ -13,6 +13,7 @@ use nouwall_core::hardware::unchanged_monitors;
 use nouwall_core::memory::MemoryGuard;
 use nouwall_core::pause::{self, Coverage, PauseInputs};
 use nouwall_core::sound::Sound;
+use nouwall_core::site::Site;
 use nouwall_core::span;
 use nouwall_core::stats::{CpuLoad, Rate, Stats};
 use nouwall_core::tier::effective_shader_fps;
@@ -379,21 +380,6 @@ fn config_problem(e: &ConfigError) -> String {
     tr!("Your last working settings stay active. {e}", "Pengaturan terakhir yang benar tetap dipakai. {e}")
 }
 
-fn file_url(path: &Path) -> String {
-    let p = path.to_string_lossy().replace('\\', "/");
-    let mut out = String::from("file:///");
-    for ch in p.chars() {
-        match ch {
-            ' ' => out.push_str("%20"),
-            '#' => out.push_str("%23"),
-            '%' => out.push_str("%25"),
-            '?' => out.push_str("%3F"),
-            c => out.push(c),
-        }
-    }
-    out
-}
-
 impl App {
     pub fn new() -> Result<Self, String> {
         let controller = create_controller().map_err(|e| format!("controller window: {e}"))?;
@@ -727,8 +713,9 @@ impl App {
                 Box::new(ImageRenderer::new(&gpu, hwnd, size, source, &entry.manifest, opts).map_err(LoadError::Device)?)
             }
             Kind::Web => {
-                let url = if entry.manifest.is_remote() { entry.manifest.entry.clone() } else { file_url(&path) };
-                Box::new(WebRenderer::new(&self.web_ctx, Hwnd(hwnd), size, &url, display.zoom, opts).map_err(LoadError::Wallpaper)?)
+                let site = (!entry.manifest.is_remote()).then(|| Site::new(id, &entry.dir));
+                let url = site.as_ref().map_or_else(|| entry.manifest.entry.clone(), |s| s.address(&entry.manifest.entry));
+                Box::new(WebRenderer::new(&self.web_ctx, Hwnd(hwnd), size, &url, site, display.zoom, opts).map_err(LoadError::Wallpaper)?)
             }
         };
         log::info!("monitor {}: {} ({})", idx, entry.manifest.title, entry.manifest.kind.label());

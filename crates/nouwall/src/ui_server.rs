@@ -11,6 +11,7 @@ use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
+use nouwall_core::site::percent_decode;
 use nouwall_core::{safe_path, Kind};
 use wry::http::{header, Request, Response, StatusCode};
 
@@ -43,7 +44,7 @@ const PAGE: &[(&str, &str, &[u8])] = &[
 /// Largest slice returned for one range request.
 const MAX_CHUNK: u64 = 4 * 1024 * 1024;
 
-type Resp = Response<Cow<'static, [u8]>>;
+pub type Resp = Response<Cow<'static, [u8]>>;
 
 pub fn handle(request: Request<Vec<u8>>) -> Resp {
     let path = request.uri().path();
@@ -55,11 +56,13 @@ pub fn handle(request: Request<Vec<u8>>) -> Resp {
         (_, Some(rest)) => shared_picture(rest),
         _ => None,
     };
-    let Some(file) = file else {
-        return not_found();
-    };
+    file.map_or_else(not_found, |f| self::file(&f, &request))
+}
+
+/// A file, or the part of it that the request asks for.
+pub fn file(file: &Path, request: &Request<Vec<u8>>) -> Resp {
     let range = request.headers().get(header::RANGE).and_then(|v| v.to_str().ok()).map(str::to_string);
-    match serve_file(&file, range.as_deref()) {
+    match serve_file(file, range.as_deref()) {
         Ok(r) => r,
         Err(e) => {
             log::debug!("ui_server {}: {e}", file.display());
@@ -108,7 +111,7 @@ fn respond(status: StatusCode, mime: &str, body: Cow<'static, [u8]>) -> Resp {
         .unwrap_or_else(|_| Response::new(Cow::Borrowed(&[][..])))
 }
 
-fn not_found() -> Resp {
+pub fn not_found() -> Resp {
     respond(StatusCode::NOT_FOUND, "text/plain", Cow::Borrowed(b"not found"))
 }
 
@@ -186,24 +189,6 @@ fn parse_range(header: &str, len: u64) -> Option<(u64, u64)> {
     (start <= end && start < len).then_some((start, end))
 }
 
-fn percent_decode(s: &str) -> String {
-    let bytes = s.as_bytes();
-    let mut out = Vec::with_capacity(bytes.len());
-    let mut i = 0;
-    while i < bytes.len() {
-        if bytes[i] == b'%' && i + 2 < bytes.len() {
-            if let Ok(v) = u8::from_str_radix(&s[i + 1..i + 3], 16) {
-                out.push(v);
-                i += 3;
-                continue;
-            }
-        }
-        out.push(bytes[i]);
-        i += 1;
-    }
-    String::from_utf8_lossy(&out).into_owned()
-}
-
 fn mime_for(path: &Path) -> &'static str {
     match path.extension().and_then(|e| e.to_str()).map(str::to_ascii_lowercase).as_deref() {
         Some("html" | "htm") => "text/html; charset=utf-8",
@@ -216,12 +201,22 @@ fn mime_for(path: &Path) -> &'static str {
         Some("jpg" | "jpeg") => "image/jpeg",
         Some("gif") => "image/gif",
         Some("webp") => "image/webp",
+        Some("avif") => "image/avif",
+        Some("ico") => "image/x-icon",
+        Some("bmp") => "image/bmp",
         Some("woff2") => "font/woff2",
+        Some("woff") => "font/woff",
+        Some("ttf") => "font/ttf",
+        Some("otf") => "font/otf",
         Some("wasm") => "application/wasm",
         Some("mp4" | "m4v" | "mov") => "video/mp4",
         Some("webm" | "mkv") => "video/webm",
         Some("mp3") => "audio/mpeg",
-        Some("ogg") => "audio/ogg",
+        Some("ogg" | "opus") => "audio/ogg",
+        Some("wav") => "audio/wav",
+        Some("flac") => "audio/flac",
+        Some("m4a") => "audio/mp4",
+        Some("xml") => "application/xml",
         _ => "application/octet-stream",
     }
 }
@@ -259,12 +254,6 @@ mod tests {
             }
             seen += 1;
         }
-    }
-
-    #[test]
-    fn decode() {
-        assert_eq!(percent_decode("my%20clip.mp4"), "my clip.mp4");
-        assert_eq!(percent_decode("a%2"), "a%2");
     }
 
     #[test]
