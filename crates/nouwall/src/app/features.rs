@@ -18,6 +18,8 @@ use super::*;
 use crate::commands::Shader;
 use crate::{environment, hotkeys, stills};
 
+mod page;
+
 /// How often a running import or export reports.
 const REPORT: Duration = Duration::from_millis(100);
 
@@ -290,7 +292,7 @@ impl App {
             "export" => arg(args, "id").and_then(|wallpaper: String| self.export_dialog(id, &wallpaper)),
             "still_save" => self.in_background("still", move || Done::then(move |app, result| app.answer(id, result), stills::save())),
             "still_restore" => self.in_background("still", move || Done::then(move |app, result| app.answer(id, result), stills::restore())),
-            _ => return None,
+            _ => return self.start_page_work(id, cmd, args),
         })
     }
 
@@ -479,7 +481,7 @@ impl App {
             "playback" => self.change_entry(args, true, |m| arg::<Playback>(args, "playback").map(|p| m.playback = p)),
             "slideshow" => self.change_entry(args, true, |m| arg::<Slideshow>(args, "slideshow").map(|s| m.slideshow = Some(s))),
             "values" => self.set_values(args),
-            _ => return None,
+            _ => return self.page_command(cmd, args),
         })
     }
 

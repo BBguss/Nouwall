@@ -1,0 +1,79 @@
+//! Commands that only the screens of the settings page need.
+
+use nouwall_core::slideshow::list_images;
+use nouwall_core::Tune;
+
+use super::*;
+use crate::ui_server;
+
+/// Shader files that may be handed to the program Windows opens them with.
+/// Anything else could be something Windows runs.
+const EDITABLE: [&str; 5] = ["glsl", "frag", "fs", "wgsl", "txt"];
+
+impl App {
+    /// Commands that answer when their work is done. `None` for all others.
+    pub(super) fn start_page_work(&mut self, id: u64, cmd: &str, args: &Value) -> Option<Result<(), String>> {
+        Some(match cmd {
+            "pictures" => self.list_pictures(id, args),
+            _ => return None,
+        })
+    }
+
+    /// `None` when the command is not one of these.
+    pub(super) fn page_command(&mut self, cmd: &str, args: &Value) -> Option<Result<Value, String>> {
+        Some(match cmd {
+            "tune" => self.tune(args),
+            "edit_shader" => self.edit_shader(args),
+            _ => return None,
+        })
+    }
+
+    /// Save everything that was changed under the preview.
+    fn tune(&mut self, args: &Value) -> Result<Value, String> {
+        let change: Tune = arg(args, "change")?;
+        let shader = match change.values.is_empty() {
+            true => None,
+            false => Some(Shader::read(&self.library.get(&arg::<String>(args, "id")?).map_err(|e| e.to_string())?)?),
+        };
+        self.change_entry(args, true, |m| {
+            change.apply(m);
+            shader.map_or(Ok(()), |s| s.merge(&mut m.values, change.values))
+        })
+    }
+
+    /// The pictures of a slideshow, with an address where the page can load them.
+    fn list_pictures(&mut self, id: u64, args: &Value) -> Result<(), String> {
+        let entry = self.library.get(&arg::<String>(args, "id")?).map_err(|e| e.to_string())?;
+        let show = entry.manifest.slideshow.clone().ok_or_else(|| tr!("This is not a slideshow", "Ini bukan slideshow"))?;
+        let chosen = self.config.slideshow_folders.get(&entry.id).map(PathBuf::from);
+        self.in_background("pictures", move || {
+            let root = show.root(&entry.dir, chosen.as_deref());
+            let found = root.map(|r| (list_images(&r, show.subfolders), r));
+            let answer = found.map(|(files, r)| json!({ "files": files, "folder": r, "url": ui_server::share(&r) }));
+            let answer = answer.ok_or_else(|| tr!("The folder with the pictures is not there", "Folder gambarnya tidak ada"));
+            Done::then(move |app: &mut App, a| app.reply(id, a), answer)
+        })
+    }
+
+    /// Open the shader file in the program the user edits such files with.
+    fn edit_shader(&self, args: &Value) -> Result<Value, String> {
+        let entry = self.library.get(&arg::<String>(args, "id")?).map_err(|e| e.to_string())?;
+        let path = entry.entry_path().map_err(|e| e.to_string())?;
+        let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
+        if entry.manifest.kind != Kind::Shader || !EDITABLE.contains(&ext.as_str()) {
+            return Err(tr!("This file cannot be opened from here", "Berkas ini tidak bisa dibuka dari sini"));
+        }
+        let file = path.to_string_lossy();
+        let open = |program: &str, args: Option<&str>| unsafe {
+            let args = args.map(hstring);
+            // More than 32 means that it worked.
+            ShellExecuteW(None, w!("open"), &hstring(program), args.as_ref(), None, SW_SHOWNORMAL).0 as isize > 32
+        };
+        // Many computers have no program for shader files.
+        if open(&file, None) || open("notepad.exe", Some(&format!("\"{file}\""))) {
+            Ok(Value::Null)
+        } else {
+            Err(tr!("No program opened {file}", "Tidak ada program yang membuka {file}"))
+        }
+    }
+}

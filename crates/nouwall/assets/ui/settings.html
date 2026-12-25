@@ -39,17 +39,25 @@
   <symbol id="i-cog" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1Z"/></symbol>
   <symbol id="i-code" viewBox="0 0 24 24"><path d="m16 18 6-6-6-6M8 6l-6 6 6 6"/></symbol>
   <symbol id="i-chevron" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+  <symbol id="i-star" viewBox="0 0 24 24"><path d="m12 2 3.1 6.3 6.9 1-5 4.9 1.2 6.8-6.2-3.2L5.8 21 7 14.2 2 9.3l6.9-1L12 2Z"/></symbol>
+  <symbol id="i-more" viewBox="0 0 24 24"><path d="M5 12h.01M12 12h.01M19 12h.01"/></symbol>
+  <symbol id="i-image" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.1-3.1a2 2 0 0 0-2.8 0L6 21"/></symbol>
+  <symbol id="i-images" viewBox="0 0 24 24"><rect x="6" y="2" width="16" height="16" rx="2"/><circle cx="11.5" cy="7.5" r="1.5"/><path d="M18 22H4a2 2 0 0 1-2-2V6M22 13l-1.3-1.3a2.4 2.4 0 0 0-3.4 0L11 18"/></symbol>
+  <symbol id="i-tag" viewBox="0 0 24 24"><path d="M12.6 2.6A2 2 0 0 0 11.2 2H4a2 2 0 0 0-2 2v7.2a2 2 0 0 0 .6 1.4l8.7 8.7a2.4 2.4 0 0 0 3.4 0l6.6-6.6a2.4 2.4 0 0 0 0-3.4l-8.7-8.7Z"/><path d="M7.5 7.5h.01"/></symbol>
+  <symbol id="i-export" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M17 8l-5-5-5 5M12 3v12"/></symbol>
+  <symbol id="i-import" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3"/></symbol>
+  <symbol id="i-external" viewBox="0 0 24 24"><path d="M15 3h6v6M10 14 21 3M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/></symbol>
 </svg>
 
 <div class="app">
   <nav data-i18n-aria="nav.label">
     <div class="brand"><div class="logo img"><img src="/logo.png" alt=""></div><div><b>nouwall</b><small data-i18n="brand.sub"></small></div></div>
     <div class="nav-label" data-i18n="nav.menu"></div>
-    <button class="nav-btn" data-tab="library" aria-current="true"><svg class="i"><use href="#i-layers"/></svg><span data-i18n="tab.library"></span></button>
-    <button class="nav-btn" data-tab="monitors"><svg class="i"><use href="#i-monitor"/></svg><span data-i18n="tab.monitors"></span></button>
-    <button class="nav-btn" data-tab="hardware"><svg class="i"><use href="#i-cpu"/></svg><span data-i18n="tab.hardware"></span></button>
-    <button class="nav-btn" data-tab="settings"><svg class="i"><use href="#i-sliders"/></svg><span data-i18n="tab.settings"></span></button>
-    <button class="nav-btn" data-tab="about"><svg class="i"><use href="#i-info"/></svg><span data-i18n="tab.about"></span></button>
+    <button class="nav-btn" data-a="tab" data-tab="library" aria-current="true"><svg class="i"><use href="#i-layers"/></svg><span data-i18n="tab.library"></span></button>
+    <button class="nav-btn" data-a="tab" data-tab="monitors"><svg class="i"><use href="#i-monitor"/></svg><span data-i18n="tab.monitors"></span></button>
+    <button class="nav-btn" data-a="tab" data-tab="hardware"><svg class="i"><use href="#i-cpu"/></svg><span data-i18n="tab.hardware"></span></button>
+    <button class="nav-btn" data-a="tab" data-tab="settings"><svg class="i"><use href="#i-sliders"/></svg><span data-i18n="tab.settings"></span></button>
+    <button class="nav-btn" data-a="tab" data-tab="about"><svg class="i"><use href="#i-info"/></svg><span data-i18n="tab.about"></span></button>
     <div class="nav-foot" id="navFoot"><div class="gpu" data-i18n="loading"></div></div>
   </nav>
 
@@ -61,7 +69,7 @@
       </div>
       <div class="spacer"></div>
       <span class="chip accent" id="tierChip" data-i18n-title="hw.tierChip">Tier -</span>
-      <button class="btn" id="pauseBtn"><svg class="i"><use href="#i-pause"/></svg><span></span></button>
+      <button class="btn" id="pauseBtn" data-a="pause"><svg class="i"><use href="#i-pause"/></svg><span></span></button>
     </header>
 
     <div class="content" id="content">
@@ -70,73 +78,41 @@
         <div class="lib">
           <div class="stage-col">
             <div class="panel stage">
-              <div class="viewport" id="viewport"></div>
+              <div class="vp-frame"><div class="viewport" id="viewport"></div></div>
               <div class="stage-info" id="stageInfo"></div>
             </div>
-            <div class="panel controls" id="controls">
-              <div class="ctl-grid">
-                <div class="ctl" id="ctlFit">
-                  <div class="ctl-h"><span class="lbl" data-i18n="lib.fit"></span></div>
-                  <div class="seg full" role="group" data-i18n-aria="lib.fit" id="fitSeg">
-                    <button data-fit="cover" aria-pressed="true" data-i18n="fit.cover" data-i18n-title="fit.cover.hint"></button>
-                    <button data-fit="contain" aria-pressed="false" data-i18n="fit.contain" data-i18n-title="fit.contain.hint"></button>
-                    <button data-fit="stretch" aria-pressed="false" data-i18n="fit.stretch" data-i18n-title="fit.stretch.hint"></button>
-                    <button data-fit="center" aria-pressed="false" data-i18n="fit.center" data-i18n-title="fit.center.hint"></button>
-                  </div>
-                  <div class="hint" id="fitHint"></div>
-                </div>
-                <div class="ctl" id="ctlZoom">
-                  <div class="ctl-h"><label for="zoom" id="zoomLabel"></label><span class="val" id="zoomVal">100%</span></div>
-                  <input type="range" id="zoom" min="50" max="200" step="5" value="100">
-                  <div class="hint" id="zoomHint"></div>
-                </div>
-                <div class="ctl" id="ctlPanX">
-                  <div class="ctl-h"><label for="panX" data-i18n="lib.panX"></label><span class="val" id="panXVal"></span></div>
-                  <input type="range" id="panX" min="-100" max="100" step="5" value="0">
-                </div>
-                <div class="ctl" id="ctlPanY">
-                  <div class="ctl-h"><label for="panY" data-i18n="lib.panY"></label><span class="val" id="panYVal"></span></div>
-                  <input type="range" id="panY" min="-100" max="100" step="5" value="0">
-                </div>
-                <div class="ctl" id="ctlRes">
-                  <div class="ctl-h"><label for="resSel" data-i18n="lib.res"></label><span class="val" id="resVal"></span></div>
-                  <select id="resSel"></select>
-                  <div class="hint" id="resHint"></div>
-                </div>
-              </div>
+            <div class="panel controls" id="controls" hidden>
+              <div class="seg page-seg" id="ctlTabs" role="group" data-i18n-aria="ctl.label"></div>
+              <div id="ctlBody"></div>
               <div class="actionbar">
                 <select id="targetSel" data-i18n-aria="lib.target"></select>
                 <span class="dirty-dot" id="dirty" hidden data-i18n="lib.unsaved"></span>
-                <button class="btn ghost sm" id="resetDisp" data-i18n-title="lib.reset.hint"><svg class="i"><use href="#i-rotate"/></svg><span data-i18n="lib.reset"></span></button>
-                <button class="btn" id="saveDisp"><svg class="i"><use href="#i-save"/></svg><span data-i18n="lib.save"></span></button>
-                <button class="btn primary" id="applyBtn"><svg class="i"><use href="#i-check"/></svg><span data-i18n="lib.apply"></span></button>
+                <button type="button" class="btn ghost sm" data-a="reset" data-i18n-title="lib.reset.hint"><svg class="i" aria-hidden="true"><use href="#i-rotate"/></svg><span data-i18n="lib.reset"></span></button>
+                <button type="button" class="btn" id="saveBtn" data-a="save"><svg class="i" aria-hidden="true"><use href="#i-save"/></svg><span data-i18n="lib.save"></span></button>
+                <button type="button" class="btn primary" data-a="apply"><svg class="i" aria-hidden="true"><use href="#i-check"/></svg><span data-i18n="lib.apply"></span></button>
               </div>
             </div>
           </div>
 
           <div class="list-col">
-            <div class="panel" style="padding:14px">
+            <div class="panel" id="impPanel" hidden></div>
+            <div class="panel tools">
               <div class="list-tools">
                 <div class="row1">
                   <input type="search" id="search" data-i18n-placeholder="lib.search" data-i18n-aria="lib.search">
-                  <div class="menu-wrap">
-                    <button class="btn primary" id="importBtn" aria-haspopup="menu" aria-expanded="false"><svg class="i"><use href="#i-plus"/></svg><span data-i18n="imp.button"></span></button>
-                    <div class="menu" id="importMenu" role="menu" hidden>
-                      <button role="menuitem" id="importFile"><svg class="i"><use href="#i-file"/></svg><span><span data-i18n="imp.file"></span><small data-i18n="imp.file.sub"></small></span></button>
-                      <button role="menuitem" id="importFolder"><svg class="i"><use href="#i-folder"/></svg><span><span data-i18n="imp.folder"></span><small data-i18n="imp.folder.sub"></small></span></button>
-                      <button role="menuitem" id="importUrl"><svg class="i"><use href="#i-link"/></svg><span><span data-i18n="imp.url"></span><small data-i18n="imp.url.sub"></small></span></button>
-                    </div>
-                  </div>
+                  <button type="button" class="btn primary" data-a="importMenu" aria-haspopup="menu"><svg class="i" aria-hidden="true"><use href="#i-plus"/></svg><span data-i18n="imp.button"></span></button>
                 </div>
-                <div class="seg full" role="group" data-i18n-aria="lib.filter" id="filterSeg">
-                  <button data-filter="all" aria-pressed="true" data-i18n="filter.all"></button>
-                  <button data-filter="shader" aria-pressed="false" data-i18n="kind.shader"></button>
-                  <button data-filter="video" aria-pressed="false" data-i18n="kind.video"></button>
-                  <button data-filter="web" aria-pressed="false" data-i18n="kind.web"></button>
+                <div class="seg full" role="group" data-i18n-aria="lib.filter" id="filterSeg"></div>
+                <div class="row3">
+                  <select id="sort" data-i18n-aria="sort.label"></select>
+                  <button type="button" class="btn sm" id="tagBtn" data-a="tags" aria-haspopup="menu" hidden><svg class="i" aria-hidden="true"><use href="#i-tag"/></svg><span data-i18n="tags.button"></span></button>
+                  <button type="button" class="btn sm" id="favOnly" data-a="favOnly" aria-pressed="false"><svg class="i" aria-hidden="true"><use href="#i-star"/></svg><span data-i18n="lib.favOnly"></span></button>
                 </div>
+                <div class="tagline" id="tagline" hidden></div>
+                <div class="hint" id="shown" role="status"></div>
               </div>
             </div>
-            <div class="list" id="library" role="listbox" data-i18n-aria="lib.list"></div>
+            <div class="list" id="library" role="list" data-i18n-aria="lib.list"></div>
           </div>
         </div>
       </section>
@@ -172,7 +148,7 @@
           </div>
           <div class="two">
             <div class="panel">
-              <div class="panel-h"><div class="ico"><svg class="i"><use href="#i-cpu"/></svg></div><div style="flex:1;min-width:0"><h2 data-i18n="hw.device"></h2><p data-i18n="hw.device.sub"></p></div><button class="btn sm" id="rescan"><svg class="i"><use href="#i-refresh"/></svg><span data-i18n="hw.rescan"></span></button></div>
+              <div class="panel-h"><div class="ico"><svg class="i"><use href="#i-cpu"/></svg></div><div style="flex:1;min-width:0"><h2 data-i18n="hw.device"></h2><p data-i18n="hw.device.sub"></p></div><button class="btn sm" data-a="rescan"><svg class="i"><use href="#i-refresh"/></svg><span data-i18n="hw.rescan"></span></button></div>
               <dl class="kv" id="hwKv"></dl>
             </div>
             <div class="panel">
@@ -248,16 +224,16 @@
                 <p id="latest" hidden></p>
               </div>
               <div class="btns">
-                <button class="btn primary" id="openRelease" data-i18n="about.release" hidden></button>
-                <button class="btn" id="openRepo"><svg class="i"><use href="#i-code"/></svg>GitHub</button>
-                <button class="btn danger" id="quit"><svg class="i"><use href="#i-x"/></svg><span data-i18n="about.quit"></span></button>
+                <button class="btn primary" id="openRelease" data-a="openRelease" data-i18n="about.release" hidden></button>
+                <button class="btn" data-a="openRepo"><svg class="i"><use href="#i-code"/></svg>GitHub</button>
+                <button class="btn danger" data-a="quit"><svg class="i"><use href="#i-x"/></svg><span data-i18n="about.quit"></span></button>
               </div>
             </div>
           </div>
           <div class="panel">
             <div class="panel-h"><div class="ico"><svg class="i"><use href="#i-folder"/></svg></div><div style="flex:1;min-width:0"><h2 data-i18n="about.files"></h2></div>
-              <button class="btn sm" id="openLib"><svg class="i"><use href="#i-folder"/></svg><span data-i18n="about.openLib"></span></button>
-              <button class="btn sm" id="openLog"><svg class="i"><use href="#i-file"/></svg>Log</button></div>
+              <button class="btn sm" data-a="openLibrary"><svg class="i"><use href="#i-folder"/></svg><span data-i18n="about.openLib"></span></button>
+              <button class="btn sm" data-a="openLog"><svg class="i"><use href="#i-file"/></svg>Log</button></div>
             <div id="paths"></div>
           </div>
           <div class="panel">
@@ -269,7 +245,7 @@
   vec2 uv = fragCoord / iResolution.xy;
   fragColor = vec4(uv, 0.5 + 0.5 * sin(iTime), 1.0);
 }</pre></div>
-              <div><h3><svg class="i"><use href="#i-sparkles"/></svg>Shader WGSL</h3><p data-i18n-html="about.wgsl"></p>
+              <div><h3><svg class="i"><use href="#i-sparkles"/></svg>Shader WGSL</h3><p data-i18n="about.wgsl"></p>
 <pre class="code">fn main_image(frag_coord: vec2&lt;f32&gt;) -&gt; vec4&lt;f32&gt; {
   let uv = frag_coord / u.resolution.xy;
   return vec4&lt;f32&gt;(uv, 0.5, 1.0);
@@ -286,31 +262,8 @@ addEventListener('nouwall:resume', start);</pre></div>
   </main>
 </div>
 
-<dialog class="overlay" id="confirm" aria-labelledby="confirmTitle" aria-describedby="confirmLead">
-  <div class="modal">
-    <h2 id="confirmTitle"><svg class="i" style="color:var(--warn)"><use href="#i-alert"/></svg><span></span></h2>
-    <p class="lead" id="confirmLead"></p>
-    <div id="confirmList" style="display:grid;gap:8px"></div>
-    <div class="foot"><button class="btn" id="confirmCancel" data-i18n="dlg.cancel"></button><button class="btn primary" id="confirmOk" data-i18n="dlg.useAnyway"></button></div>
-  </div>
-</dialog>
-<dialog class="overlay" id="urlDlg" aria-labelledby="urlTitle">
-  <form class="modal" id="urlForm" novalidate>
-    <h2 id="urlTitle"><svg class="i"><use href="#i-globe"/></svg><span data-i18n="url.title"></span></h2>
-    <p class="lead" data-i18n="url.lead"></p>
-    <div class="field"><label for="urlInput" data-i18n="url.address"></label><input type="url" id="urlInput" placeholder="https://" aria-describedby="urlErr"></div>
-    <div class="field"><label for="urlName" data-i18n="url.name"></label><input type="text" id="urlName" data-i18n-placeholder="url.optional"></div>
-    <p class="err" id="urlErr" role="alert"></p>
-    <div class="foot"><button class="btn" type="button" id="urlCancel" data-i18n="dlg.cancel"></button><button class="btn primary" id="urlOk" data-i18n="url.add"></button></div>
-  </form>
-</dialog>
-<dialog class="overlay" id="delDlg" aria-labelledby="delTitle" aria-describedby="delLead">
-  <div class="modal">
-    <h2 id="delTitle"><svg class="i" style="color:var(--crit)"><use href="#i-trash"/></svg><span data-i18n="del.title"></span></h2>
-    <p class="lead" id="delLead"></p>
-    <div class="foot"><button class="btn" id="delCancel" data-i18n="dlg.cancel"></button><button class="btn primary" id="delOk" data-i18n="del.ok"></button></div>
-  </div>
-</dialog>
-<div class="toasts" id="toasts" aria-live="polite"></div>
+<div class="drop" id="drop" hidden><div class="empty"><svg class="i" aria-hidden="true"><use href="#i-import"/></svg><b data-i18n="drop.title"></b><div data-i18n="drop.text"></div></div></div>
+<div id="menuLayer"></div>
+<div class="toasts" id="toasts" role="status" aria-live="polite"></div>
 </body>
 </html>

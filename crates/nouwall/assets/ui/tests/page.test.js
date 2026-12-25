@@ -25,10 +25,17 @@ test('both languages have the same texts', () => {
 test('every text key in use exists', () => {
   const used = [
     ...all(/data-i18n(?:-html|-title|-placeholder|-aria)?="([^"$]+)"/g, html + code),
-    ...all(/\bt\('([^']+)'[,)]/g, code),
+    ...all(/\btx?\('([^']+)'[,)]/g, code),
   ];
   assert.ok(used.length > 100);
   assert.deepEqual([...new Set(used)].filter(k => !(k in STRINGS.en)), []);
+});
+
+test('no text is left over', () => {
+  // Keys put together in the code: t('sort.' + k), t(`fit.${k}.long`)
+  const parts = [...all(/'([\w.]+\.)' \+/g, code), ...all(/`([\w.]+\.)\$\{/g, code)];
+  const unused = Object.keys(STRINGS.en).filter(k => !code.includes(`'${k}'`) && !html.includes(`"${k}"`) && !parts.some(p => k.startsWith(p)));
+  assert.deepEqual(unused, []);
 });
 
 test('every icon in use exists', () => {
@@ -38,9 +45,9 @@ test('every icon in use exists', () => {
 });
 
 test('every element a script looks up by id exists', () => {
-  const have = new Set(all(/\bid="([\w-]+)"/g, html + code));
+  const have = new Set([...all(/\bid="([\w-]+)"/g, html + code), ...all(/\.id = '([\w-]+)'/g, code)]);
   const used = [...all(/\$\('#([\w-]+)/g, code), ...all(/getElementById\('([\w-]+)'/g, code)];
-  assert.deepEqual([...new Set(used)].filter(i => !have.has(i)), []);
+  assert.deepEqual([...new Set(used)].filter(i => !have.has(i) && !i.endsWith('-')), []);
 });
 
 test('no emoji in the page', () => {

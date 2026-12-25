@@ -202,9 +202,15 @@ impl SettingsWindow {
         }
     }
 
+    /// Called when the size changed, also when the window was minimised.
     pub fn fit(&self) {
-        let (w, h) = client_size(self.hwnd);
-        let _ = self.webview.set_bounds(web::bounds(w, h));
+        let hidden = unsafe { IsIconic(self.hwnd).as_bool() };
+        // The page then sees `document.hidden` and stops the preview.
+        let _ = self.webview.set_visible(!hidden);
+        if !hidden {
+            let (w, h) = client_size(self.hwnd);
+            let _ = self.webview.set_bounds(web::bounds(w, h));
+        }
     }
 
     pub fn send(&self, script: &str) {
