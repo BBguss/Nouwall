@@ -13,6 +13,7 @@ pub mod pause;
 pub mod playlist;
 pub mod policy;
 pub mod safe_path;
+pub mod schedule;
 pub mod tier;
 
 pub use display::{Display, Fit, NormRect, Placement};
@@ -25,4 +26,5 @@ pub use library::{Entry, Library, LibraryError};
 pub use pause::{Coverage, PauseInputs, PauseReason};
 pub use playlist::{Order, Playlist, Step};
 pub use policy::{Severity, Warning, WarningCode};
+pub use schedule::{ScheduleRule, Theme};
 pub use tier::{Budget, Profiles, Tier, TierReport};
