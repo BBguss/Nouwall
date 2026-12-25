@@ -50,6 +50,7 @@ pub mod tier;
 pub mod timing;
 pub mod tune;
 pub mod update;
+mod upgrade;
 pub mod watch;
 pub mod window;
 

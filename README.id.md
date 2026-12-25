@@ -64,6 +64,16 @@ Agar nouwall jalan otomatis, aktifkan **Pengaturan › Umum › Mulai bersama Wi
 > peringatan saat pertama kali dijalankan. Pilih **More info › Run anyway**,
 > atau build sendiri dari source.
 
+### Memperbarui dari 0.1.0
+
+Keluar dari nouwall lewat tray, ekstrak zip yang baru, lalu jalankan `nouwall.exe` di dalamnya. Pengaturan dan library ada di `%APPDATA%\nouwall` dan langsung dipakai. Sebelum 0.2.0 pertama kali menulis `config.toml`, berkas milik 0.1.0 disimpan sebagai `config-0.1.0.toml` di folder yang sama.
+
+Anda bisa kembali ke 0.1.0, tetapi versi itu tidak mengenal hal baru di 0.2.0:
+
+- Saat berikutnya menyimpan pengaturan, playlist, jadwal, aturan aplikasi, dan hotkey hilang dari `config.toml`. Bila Anda mengubah penempatan sebuah wallpaper di sana, tag, warna, dan parameter wallpaper itu hilang. Salin dulu folder `%APPDATA%\nouwall` bila ingin menyimpannya.
+- Gambar dan slideshow tidak ditampilkan. Berkasnya tetap ada.
+- **Mulai bersama Windows** menjalankan salinan 0.2.0 yang terakhir dipakai. Di 0.1.0, matikan lalu nyalakan lagi agar versi itu yang dijalankan.
+
 ## Tier hardware
 
 Saat dimulai, nouwall memetakan GPU ke sebuah tier lewat [`profiles.toml`](crates/nouwall-core/profiles.toml):

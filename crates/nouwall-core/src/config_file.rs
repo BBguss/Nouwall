@@ -12,6 +12,7 @@ use thiserror::Error;
 
 use crate::config::Config;
 use crate::file_util::{with_suffix, write_atomic};
+use crate::upgrade::keep_old_config;
 
 #[derive(Debug, Error)]
 pub enum ConfigError {
@@ -59,7 +60,10 @@ impl ConfigFile {
         }
         let kept = match fs::read(&self.path) {
             Ok(old) if matches!(parse(&old), Err(ConfigError::Invalid { .. })) => Some(self.keep_copy(&old)?),
-            Ok(_) => None,
+            Ok(old) => {
+                keep_old_config(&self.path, &old)?;
+                None
+            }
             Err(e) if e.kind() == io::ErrorKind::NotFound => None,
             Err(e) => return Err(e),
         };
