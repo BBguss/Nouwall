@@ -80,6 +80,14 @@ impl Journal {
     }
 }
 
+/// The picture that every monitor shows, when its file is still there. Setting it
+/// once more changes nothing for the user; with anything else it would.
+pub fn shared_picture(shown: &[Picture], exists: impl Fn(&Path) -> bool) -> Option<&str> {
+    let path = shown.first()?.path.as_str();
+    let same = shown.iter().all(|p| p.path.eq_ignore_ascii_case(path));
+    (same && !path.is_empty() && exists(Path::new(path))).then_some(path)
+}
+
 /// File for the saved frame of one monitor. The name changes with every save:
 /// Windows does not reload an image whose path stays the same.
 pub fn frame_file(dir: &Path, monitor: usize, unix: u64) -> PathBuf {
@@ -105,6 +113,21 @@ mod tests {
 
     fn pic(monitor: &str, path: &str) -> Picture {
         Picture { monitor: monitor.into(), path: path.into() }
+    }
+
+    #[test]
+    fn only_a_picture_on_every_monitor_can_be_set_again() {
+        let beach = r"C:\Pictures\beach.jpg";
+        let both = [pic("m1", beach), pic("m2", &beach.to_uppercase())];
+        assert_eq!(shared_picture(&both, |p| p == Path::new(beach)), Some(beach));
+        // The file is gone: Windows would show a plain colour instead.
+        assert_eq!(shared_picture(&both, |_| false), None);
+        // A plain colour, on every monitor or on one.
+        assert_eq!(shared_picture(&[pic("m1", "")], |_| true), None);
+        assert_eq!(shared_picture(&[pic("m1", beach), pic("m2", "")], |_| true), None);
+        // Each monitor has its own: one picture would replace them all.
+        assert_eq!(shared_picture(&[pic("m1", beach), pic("m2", r"C:\b.jpg")], |_| true), None);
+        assert_eq!(shared_picture(&[], |_| true), None);
     }
 
     #[test]

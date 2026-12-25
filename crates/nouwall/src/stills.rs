@@ -3,7 +3,7 @@
 
 use std::path::{Path, PathBuf};
 
-use nouwall_core::still::{frame_file, outdated, Journal, Picture};
+use nouwall_core::still::{frame_file, outdated, shared_picture, Journal, Picture};
 use nouwall_core::{tr, MonitorInfo};
 use windows::core::PWSTR;
 use windows::Win32::Foundation::RECT;
@@ -48,15 +48,17 @@ fn current(d: &IDesktopWallpaper, monitor: &str) -> windows::core::Result<Pictur
     Ok(Picture { monitor: monitor.into(), path })
 }
 
-/// Windows shows one picture that stays: no plain colour, and no slideshow of its
-/// own. When it does not say, a picture is what most people have.
-pub fn fixed_picture() -> bool {
-    let Ok(d) = connect() else { return true };
+/// Set the picture that Windows shows once more, so that it is surely painted
+/// again. Returns false and changes nothing for a plain colour, a slideshow, a
+/// picture whose file is gone, or when Windows does not say. Needs COM, and waits
+/// for Explorer and every other window that is told about it.
+pub fn set_again() -> bool {
+    let Ok(d) = connect() else { return false };
     if slideshow(&d) {
         return false;
     }
-    let Ok(names) = monitor_names(&d) else { return true };
-    names.iter().any(|n| current(&d, n).is_ok_and(|p| !p.path.is_empty()))
+    let shown = monitor_names(&d).and_then(|names| names.iter().map(|n| current(&d, n)).collect::<windows::core::Result<Vec<_>>>());
+    shown.is_ok_and(|s| shared_picture(&s, Path::is_file).is_some_and(desktop::set_again))
 }
 
 fn slideshow(d: &IDesktopWallpaper) -> bool {
