@@ -1,18 +1,27 @@
 //! Command-line handling shared by `nouwall.exe` (GUI) and `nouwallctl.exe` (console).
 
 use std::path::PathBuf;
+use std::time::{Duration, Instant};
 
 use nouwall_core::place::Place;
 use nouwall_core::{tr, MonitorTarget, Recent, Severity};
 use serde_json::json;
+use windows::core::w;
 use windows::Win32::System::Com::{CoInitializeEx, COINIT_APARTMENTTHREADED};
 use windows::Win32::UI::HiDpi::{SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2};
+use windows::Win32::UI::WindowsAndMessaging::{MessageBoxW, MB_ICONWARNING, MB_OK, MB_SETFOREGROUND};
 
 mod manage;
 use manage::Args;
 
+use crate::instance::InstanceLock;
 use crate::render::{compile, hlsl};
+use crate::util::hstring;
 use crate::{app, builtin, commands, instance, logging, paths, probe, quit};
+
+/// How long to wait for a nouwall that is closing. One that hangs ends itself
+/// after `quit::STEP_LIMIT`.
+const CLOSING_LIMIT: Duration = Duration::from_secs(15);
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Frontend {
@@ -127,6 +136,15 @@ impl Out {
             log::info!("{}", s.as_ref());
         }
     }
+
+    /// The user waits for something that will not happen.
+    fn alert(&self, s: impl AsRef<str>) {
+        self.line(s.as_ref());
+        if self.0 == Frontend::Gui {
+            // SAFETY: both texts live until the box is closed.
+            unsafe { MessageBoxW(None, &hstring(s.as_ref()), w!("nouwall"), MB_OK | MB_ICONWARNING | MB_SETFOREGROUND) };
+        }
+    }
 }
 
 fn init_com() {
@@ -152,7 +170,7 @@ pub fn main(frontend: Frontend) -> i32 {
 
     let cmd = args.first().map(String::as_str).unwrap_or(if frontend == Frontend::Gui { "run" } else { "help" });
     match cmd {
-        "run" => run_engine(),
+        "run" => run_engine(&out, "settings"),
         "help" | "--help" | "-h" => {
             out.line(help());
             0
@@ -248,18 +266,35 @@ fn settings_cmd(out: &Out, place: &str) -> i32 {
         out.line(e.to_string());
         return 1;
     }
-    if instance::send(format!("settings {place}").trim_end()) {
-        0
-    } else {
-        run_engine()
+    run_engine(out, format!("settings {place}").trim_end())
+}
+
+/// The right to be the engine. One that runs gets `command` instead; one that is
+/// closing is waited for. Otherwise returns the exit code.
+fn engine_lock(out: &Out, command: &str) -> Result<InstanceLock, i32> {
+    let until = Instant::now() + CLOSING_LIMIT;
+    loop {
+        if let Some(lock) = instance::acquire() {
+            return Ok(lock);
+        }
+        if instance::send(command) {
+            return Err(0);
+        }
+        if Instant::now() >= until {
+            out.alert(tr!(
+                "nouwall is still closing, or it does not answer. Try again in a moment, or end it in the Task Manager.",
+                "nouwall masih menutup atau tidak merespons. Coba lagi sebentar lagi, atau akhiri lewat Task Manager."
+            ));
+            return Err(1);
+        }
+        std::thread::sleep(Duration::from_millis(100));
     }
 }
 
-fn run_engine() -> i32 {
-    let Some(_lock) = instance::acquire() else {
-        // Already running: bring up its settings window instead.
-        instance::send("settings");
-        return 0;
+fn run_engine(out: &Out, command: &str) -> i32 {
+    let _lock = match engine_lock(out, command) {
+        Ok(lock) => lock,
+        Err(code) => return code,
     };
     init_com();
     log::info!("nouwall {} starting", env!("CARGO_PKG_VERSION"));

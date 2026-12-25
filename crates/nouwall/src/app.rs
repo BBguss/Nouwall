@@ -1636,6 +1636,9 @@ impl App {
             self.wakeups.hit(Instant::now());
             self.pump();
             self.drain_events();
+            if self.quit {
+                break;
+            }
             let now = Instant::now();
             if self.display_changed.take(now) {
                 self.sync_hosts();
@@ -1650,6 +1653,11 @@ impl App {
         }
         self.trials.close();
         let mut steps = Steps::begin();
+        // From here on a new nouwall waits for the end of this one instead of
+        // sending it commands.
+        unsafe {
+            let _ = DestroyWindow(self.controller);
+        }
         self.settings = None;
         steps.done("settings window closed");
         self.hosts.iter_mut().for_each(Host::finish_change);
@@ -1670,10 +1678,6 @@ impl App {
                 None => "desktop paints itself again, another program did not answer in time",
             });
         }
-        unsafe {
-            let _ = DestroyWindow(self.controller);
-        }
-        steps.done("controller window closed");
         steps
     }
 }

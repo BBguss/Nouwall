@@ -95,8 +95,9 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The preview of a web wallpaper has the same layout as on the desktop when Windows scales the monitor, and a page that asks for the pixel ratio draws only as many pixels as are shown.
 - Dialogs in the settings window work with the keyboard: focus stays inside and starts on the safe choice, Escape cancels, Enter adds a web page.
 - Closing Nouwall leaves the Windows background as you set it: it no longer replaces a plain colour or a picture whose file is gone, and no longer ends a slideshow.
-- Closing Nouwall no longer waits for other programs that hang. The log says how long each step of closing took.
+- Closing Nouwall no longer waits for other programs that hang, and does not touch the desktop when Windows signs out. The log says how long each step of closing took.
 - Nouwall keeps running when signing out of Windows is cancelled.
+- Starting Nouwall while an earlier one is still closing waits for it and then starts. Before, nothing happened. If the earlier one does not end, Nouwall says so.
 - On Windows 11 24H2 and later, wallpapers are placed right below the desktop icons and above the static wallpaper, which could cover them before, and are put back when Explorer changes that order. This is written from public descriptions and not tested on 24H2 yet.
 - `nouwallctl capture` and the frame kept as Windows wallpaper show what is on each monitor while a wallpaper changes, with one picture per monitor.
 - "Start with Windows" keeps working after the nouwall folder was moved or a new version was unpacked elsewhere: it follows the copy you start.
