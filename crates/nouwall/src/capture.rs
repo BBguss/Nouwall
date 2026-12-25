@@ -63,10 +63,10 @@ fn is_fading(hwnd: HWND) -> bool {
     known && flags.contains(LWA_ALPHA) && opacity < 128
 }
 
-/// What every connected monitor shows of the wallpapers. Monitors without one
-/// are left out. Works from any process.
-pub fn monitors() -> Vec<(MonitorInfo, Result<Picture, String>)> {
-    let connected = probe::monitors();
+/// What the wanted monitors (by index) show of the wallpapers. Monitors without
+/// one are left out. Works from any process.
+pub fn monitors(wanted: impl Fn(usize) -> bool) -> Vec<(MonitorInfo, Result<Picture, String>)> {
+    let connected: Vec<MonitorInfo> = probe::monitors().into_iter().filter(|m| wanted(m.index)).collect();
     let (handles, windows): (Vec<HWND>, Vec<WallpaperWindow>) = wallpaper_windows().into_iter().unzip();
     let mut out = Vec::new();
     for (i, hwnd) in handles.into_iter().enumerate() {
@@ -146,7 +146,7 @@ fn save_bmp(picture: &Picture, path: &Path) -> Result<String, String> {
 /// window (`settings.bmp`) when it is open.
 pub fn capture_all(dir: &Path) -> Vec<Result<String, String>> {
     let _ = fs::create_dir_all(dir);
-    let shown = monitors().into_iter().map(|(m, picture)| (picture, format!("monitor-{}.bmp", m.index)));
+    let shown = monitors(|_| true).into_iter().map(|(m, picture)| (picture, format!("monitor-{}.bmp", m.index)));
     let settings = unsafe { FindWindowW(windows::core::w!("nouwall-settings"), None) }.ok();
     let settings = settings.map(|h| (picture(h), "settings.bmp".to_string()));
     shown.chain(settings).map(|(picture, name)| save_bmp(&picture?, &dir.join(name))).collect()

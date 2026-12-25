@@ -83,7 +83,7 @@ pub fn save_on(wanted: impl Fn(usize) -> bool) -> Result<Vec<usize>, String> {
     let names = monitor_names(&d).map_err(|e| e.to_string())?;
     let mut frames: Vec<(String, PathBuf)> = Vec::new();
     let mut monitors = Vec::new();
-    for (m, frame) in capture::monitors().into_iter().filter(|(m, _)| wanted(m.index)) {
+    for (m, frame) in capture::monitors(wanted) {
         let frame = frame?;
         let Some(name) = names.iter().find(|n| n.eq_ignore_ascii_case(&m.id)) else { continue };
         if frame.is_plain() {
