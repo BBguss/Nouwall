@@ -128,10 +128,16 @@ auto_downgrade = true      # lower render scale, then fps, when frames run late
 mute = true
 volume = 0.5
 suppress_warnings = false
+check_updates = false      # ask GitHub once a day for a newer release
 # tier_override = "mid"
 ```
 
 Everything here can also be changed in the settings window.
+
+nouwall itself connects to the internet only when `check_updates` is on: once a day it
+asks GitHub for the number of the latest release. The request says nothing about you or
+your device, and nothing is downloaded or installed. Web wallpapers load whatever their
+page needs.
 
 ## Making wallpapers
 

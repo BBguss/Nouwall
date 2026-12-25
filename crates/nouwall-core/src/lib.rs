@@ -2,6 +2,7 @@
 //! hardware tier classification, warning policy, pause decisions and the
 //! frame-time governor. Everything here is pure and unit-tested on any OS.
 
+pub mod autostart;
 pub mod cache;
 pub mod config;
 pub mod config_file;
@@ -20,6 +21,7 @@ pub mod shader;
 pub mod shader_source;
 pub mod tier;
 pub mod timing;
+pub mod update;
 pub mod window;
 
 pub use display::{Display, Fit, NormRect, Placement};

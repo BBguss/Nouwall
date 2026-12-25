@@ -98,6 +98,11 @@ WebView2 ada di `%LOCALAPPDATA%\nouwall\`. Bahasa diatur lewat
 `language = "auto" | "en" | "id"` di bagian `[general]` pada `config.toml`, atau
 lewat jendela pengaturan.
 
+nouwall sendiri hanya terhubung ke internet bila `check_updates = true` (default mati):
+sekali sehari menanyakan nomor rilis terbaru ke GitHub, tanpa data tentang Anda atau
+perangkat Anda, dan tidak mengunduh apa pun. Wallpaper web memuat apa yang dibutuhkan
+halamannya.
+
 Format `wallpaper.toml`, panduan membuat shader GLSL/WGSL, dan cara build dari source
 dijelaskan di [README bahasa Inggris](README.md#making-wallpapers).
 

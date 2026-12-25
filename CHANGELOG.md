@@ -11,6 +11,10 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - A `wallpaper.toml` can only name files inside its own folder. Entries that point anywhere else are refused.
 - The settings window stays on its own page and accepts commands only from there.
 
+### Added
+
+- An optional check for new versions (Settings > General, off by default). It asks GitHub once a day and shows a link; nothing is downloaded or installed.
+
 ### Changed
 
 - When quality was lowered because frames ran late, Nouwall now raises it again after a quiet period instead of staying low until a restart.
@@ -33,6 +37,7 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Wallpapers keep moving while the import dialog is open and while files are copied. A failed import leaves nothing behind in the library.
 - The settings window fits small and scaled screens, and keeps its size when it moves to a monitor with another scale.
 - Dialogs in the settings window work with the keyboard: focus stays inside and starts on the safe choice, Escape cancels, Enter adds a web page.
+- "Start with Windows" keeps working after the nouwall folder was moved or a new version was unpacked elsewhere: it follows the copy you start.
 - A repeated error no longer fills the log file: the same message is written at most once a minute, and the log is rotated while Nouwall runs.
 
 ## [0.1.0] - 2026-10-18
