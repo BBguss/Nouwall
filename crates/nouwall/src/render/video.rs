@@ -3,6 +3,7 @@
 //! copies each new frame into the surface of its window, placed according to the
 //! wallpaper's display settings (fit, zoom, pan). The surface may be smaller
 //! than the monitor (`Display::resolution`); DXGI stretches it to the window.
+//! Changed colours take a pass of their own (`super::colours`).
 //!
 //! Monitors on the same graphics card that show the same file share one decoder
 //! (`Stream`).
@@ -18,15 +19,17 @@ use nouwall_core::policy::missing_decoder;
 use nouwall_core::stats::{FrameMeter, FrameStats};
 use nouwall_core::timing::VideoPacer;
 use nouwall_core::playback::{Playback, Trim};
-use nouwall_core::{tr, Codec, Display, Kind, Manifest, VideoMeta};
+use nouwall_core::{tr, Adjust, Codec, Display, Kind, Manifest, VideoMeta};
 use windows::core::{implement, Error, Interface, Result, BSTR, HRESULT};
 use windows::Win32::Foundation::{E_FAIL, HWND, RECT, S_OK};
+use windows::Win32::Graphics::Direct3D11::ID3D11Texture2D;
 use windows::Win32::Media::MediaFoundation::*;
 use windows::Win32::System::Com::StructuredStorage::PROPVARIANT;
 use windows::Win32::System::Com::{CoCreateInstance, CLSCTX_INPROC_SERVER};
 use windows::Win32::System::Variant::VT_CLSID;
 
-use super::gpu::{Gpu, Surface, FORMAT};
+use super::colours::Colours;
+use super::gpu::{Gpu, Surface, Target, FORMAT};
 use super::{Health, RenderOptions, Renderer};
 use crate::media_info;
 
@@ -405,17 +408,17 @@ impl Stream {
         Some(s.next)
     }
 
-    /// Copy the current frame into a surface.
-    fn draw(&self, surface: &Surface, display: &Display, monitor: (u32, u32)) -> Result<()> {
+    /// Copy the current frame into a texture.
+    fn copy(&self, texture: &ID3D11Texture2D, target: &Target, display: &Display, monitor: (u32, u32)) -> Result<()> {
         let s = self.state.borrow();
         let Some(e) = &s.engine else { return Err(E_FAIL.into()) };
         let place = display.place(s.size, monitor);
         // Bars (contain, zoom out, centre) must be black, not last frame's pixels.
         if place.is_none_or(|p| !p.dst.is_full()) {
-            surface.clear()?;
+            self.gpu.clear(target);
         }
         if let Some(p) = place {
-            let (w, h) = (surface.size().0 as f32, surface.size().1 as f32);
+            let (w, h) = (target.size.0 as f32, target.size.1 as f32);
             let src = MFVideoNormalizedRect { left: p.src.left, top: p.src.top, right: p.src.right, bottom: p.src.bottom };
             let dst = RECT {
                 left: (p.dst.left * w).round() as i32,
@@ -424,9 +427,9 @@ impl Stream {
                 bottom: (p.dst.bottom * h).round() as i32,
             };
             let border = MFARGB { rgbBlue: 0, rgbGreen: 0, rgbRed: 0, rgbAlpha: 255 };
-            self.gpu.check(unsafe { e.engine.TransferVideoFrame(surface.texture()?, Some(&src), &dst, Some(&border)) })?;
+            self.gpu.check(unsafe { e.engine.TransferVideoFrame(texture, Some(&src), &dst, Some(&border)) })?;
         }
-        surface.present()
+        Ok(())
     }
 
     /// Text for the user about an error of the engine.
@@ -482,6 +485,11 @@ pub struct VideoRenderer {
     /// Window (monitor) size; placement is computed against it.
     size: (u32, u32),
     display: Display,
+    adjust: Adjust,
+    /// Only for a video whose colours were changed.
+    colours: Option<Colours>,
+    /// This graphics card cannot change them.
+    no_colours: bool,
     /// Frame of the stream that is on the screen.
     shown: u64,
     /// The picture on the screen does not fit the settings any more, or there is none.
@@ -498,7 +506,21 @@ impl VideoRenderer {
         let surface = Surface::new(&stream.gpu, hwnd, display.render_size(size))?;
         let view = stream.join();
         stream.set_sound(opts.mute, opts.volume);
-        let v = Self { surface, stream, view, size, display, shown: 0, stale: true, paused: false, resting: false, meter: FrameMeter::default() };
+        let v = Self {
+            surface,
+            stream,
+            view,
+            size,
+            display,
+            adjust: opts.adjust,
+            colours: None,
+            no_colours: false,
+            shown: 0,
+            stale: true,
+            paused: false,
+            resting: false,
+            meter: FrameMeter::default(),
+        };
         v.settle();
         Ok(v)
     }
@@ -511,6 +533,27 @@ impl VideoRenderer {
             (true, false, true) => Wish::Rest,
         };
         self.stream.want(self.view, Some(wish));
+    }
+
+    /// Show the current frame of the stream.
+    fn draw(&mut self) -> Result<()> {
+        let gpu = &self.stream.gpu;
+        if !self.no_colours {
+            Colours::fit(&mut self.colours, gpu, self.surface.size(), self.adjust);
+        }
+        if let Some(c) = &self.colours {
+            let (texture, target) = c.scene();
+            self.stream.copy(texture.pixels(), target, &self.display, self.size)?;
+            match c.finish(gpu, &self.surface, self.adjust) {
+                Ok(()) => return self.surface.present(),
+                Err(e) => {
+                    log::warn!("the video keeps its own colours: {e}");
+                    (self.colours, self.no_colours) = (None, true);
+                }
+            }
+        }
+        self.stream.copy(self.surface.texture()?, &self.surface.target()?, &self.display, self.size)?;
+        self.surface.present()
     }
 
     /// The surface or the placement changed: show the picture again.
@@ -542,6 +585,9 @@ impl Renderer for VideoRenderer {
 
     fn rest(&mut self) {
         self.resting = self.paused;
+        if !self.stale {
+            self.colours = None;
+        }
         self.settle();
     }
 
@@ -557,7 +603,7 @@ impl Renderer for VideoRenderer {
         if frame != 0 && (self.stale || frame != self.shown) {
             self.shown = frame;
             let started = Instant::now();
-            match self.stream.draw(&self.surface, &self.display, self.size) {
+            match self.draw() {
                 Ok(()) => {
                     self.meter.work(started.elapsed());
                     self.meter.frame(now, period);
@@ -566,6 +612,9 @@ impl Renderer for VideoRenderer {
                 Err(e) => log::warn!("video frame: {e}"),
             }
             if self.paused && !self.stale {
+                if self.resting {
+                    self.colours = None;
+                }
                 self.settle();
                 return None;
             }
@@ -601,6 +650,11 @@ impl Renderer for VideoRenderer {
 
     fn update(&mut self, opts: &RenderOptions) {
         self.stream.set_sound(opts.mute, opts.volume);
+        if self.adjust != opts.adjust {
+            self.adjust = opts.adjust;
+            self.stale = true;
+            self.settle();
+        }
     }
 
     fn health(&self) -> Health {
@@ -613,6 +667,10 @@ impl Renderer for VideoRenderer {
 
     fn released(&self) -> bool {
         self.resting
+    }
+
+    fn colour_pass(&self) -> bool {
+        self.colours.is_some()
     }
 
     fn ready(&self) -> bool {

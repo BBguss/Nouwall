@@ -228,12 +228,12 @@ pan_x = 0.0              # -1 .. 1 (video and image)
 pan_y = 0.0
 resolution = 1080        # render height; omit for native
 
-[adjust]                 # optional; not for videos
+[adjust]                 # optional
 brightness = 1.0         # 0 .. 2, like contrast and saturation
 contrast = 1.0
 saturation = 0.8
 dim = 0.2                # 0 .. 0.9
-blur = 0.0               # 0 .. 5, percent of the monitor height
+blur = 0.0               # 0 .. 5, percent of the monitor height; not for videos
 ```
 
 A video can be slower or faster, and play only a part of the file in a loop:

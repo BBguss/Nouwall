@@ -641,7 +641,7 @@ impl App {
             monitor_x: m.x,
             monitor_y: m.y,
             save_memory: self.memory_low,
-            adjust: wallpaper.map(|w| w.adjust.sanitized()).unwrap_or_default(),
+            adjust: wallpaper.map(|w| w.adjust.sanitized().for_kind(w.kind)).unwrap_or_default(),
             fade: fade_time(FADE_SECONDS, g.crossfade, self.report.tier, self.power),
         }
     }

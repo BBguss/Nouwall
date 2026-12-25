@@ -28,7 +28,7 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - An optional check for new versions (Settings > General, off by default). It asks GitHub once a day and shows a link; nothing is downloaded or installed.
 - Picture wallpapers (PNG, JPEG, WebP) with the same fit options as videos and an optional slow pan or zoom. A picture is decoded only as large as the monitor needs, and one that does not move costs nothing once it is drawn.
 - Slideshows from a folder of pictures, in order or shuffled, with a fade between pictures. `nouwallctl next` and `previous` step through them when no playlist runs.
-- Brightness, contrast, saturation, dimming and blur per wallpaper, for shaders, pictures and web pages, changed while it runs. Videos keep their own colours.
+- Brightness, contrast, saturation and dimming per wallpaper, changed while it runs, and blur for everything but videos. A video with changed colours takes one more pass on the graphics card per frame; others do not pay for it.
 - Pictures for shaders: files named `iChannel0` to `iChannel3` in the wallpaper folder, or any file named in `wallpaper.toml`, with a choice of filter and wrap mode. The preview shows them too.
 - Speed (0.25x to 4x) and start and end of a video, changed while it plays. The cut part loops.
 - A new wallpaper fades in over one second, or over the time set for the playlist. It can be switched off, and does not happen on battery or on low-tier devices. In every case the old wallpaper stays until the new one has a picture, so the desktop no longer turns black in between.

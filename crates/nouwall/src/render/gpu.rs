@@ -403,6 +403,11 @@ impl Gpu {
         self.draw(&target.view, target.area(), &pass)
     }
 
+    /// Make all of it black.
+    pub fn clear(&self, target: &Target) {
+        unsafe { self.context.ClearRenderTargetView(&target.view, &[0.0, 0.0, 0.0, 1.0]) };
+    }
+
     /// A texture to draw into and read afterwards.
     pub fn canvas(&self, size: (u32, u32)) -> Result<(Texture, Target)> {
         let texture = self.new_texture(size, PixelFormat::Bgra8, false, D3D11_BIND_RENDER_TARGET.0)?;
@@ -430,6 +435,10 @@ impl Target {
 impl Texture {
     pub fn view(&self) -> &ID3D11ShaderResourceView {
         &self.view
+    }
+
+    pub fn pixels(&self) -> &ID3D11Texture2D {
+        &self.texture
     }
 }
 
@@ -598,10 +607,6 @@ impl Surface {
         Ok(Target { view: self.view()?.clone(), size: self.size })
     }
 
-    pub fn clear(&self) -> Result<()> {
-        unsafe { self.gpu.context.ClearRenderTargetView(self.view()?, &[0.0, 0.0, 0.0, 1.0]) };
-        Ok(())
-    }
 
     /// Hand the picture to DWM. Does not wait: DWM composes these windows at its
     /// own pace anyway.

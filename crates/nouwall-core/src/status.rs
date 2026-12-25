@@ -50,6 +50,10 @@ pub struct MonitorStatus {
     pub renderer: String,
     /// What decodes the video, when it is one.
     pub decoder: Option<Decoder>,
+    /// Every frame of the video goes through one more pass on the graphics card,
+    /// because its colours were changed.
+    #[serde(default)]
+    pub colour_pass: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -112,7 +116,8 @@ impl std::fmt::Display for Status {
             };
             let muted = m.muted.then(|| tr!("muted by an app rule", "dibisukan oleh aturan aplikasi"));
             let renderer = Some(m.renderer.clone()).filter(|r| !r.is_empty());
-            for extra in [m.reason(), state, muted, renderer, m.decoder.map(Decoder::text)].into_iter().flatten() {
+            let colours = m.colour_pass.then(|| tr!("extra pass for its colours", "proses tambahan untuk warnanya"));
+            for extra in [m.reason(), state, muted, renderer, m.decoder.map(Decoder::text), colours].into_iter().flatten() {
                 write!(f, ", {extra}")?;
             }
             writeln!(f)?;
@@ -189,6 +194,7 @@ mod tests {
                     muted: true,
                     renderer: String::new(),
                     decoder: None,
+                    colour_pass: false,
                 },
                 MonitorStatus {
                     index: 1,
@@ -206,6 +212,7 @@ mod tests {
                     muted: false,
                     renderer: String::new(),
                     decoder: Some(Decoder { codec: Codec::Hevc, hardware: true }),
+                    colour_pass: true,
                 },
             ],
             problems: vec!["config.toml line 3".into()],
@@ -236,7 +243,7 @@ mod tests {
             format!(
                 "nouwall 0.2.0, tier {}\n\
                  Monitor 0 (2560x1440 @ 144 Hz): Silk, playlist evening, paused while game.exe runs, muted by an app rule\n\
-                 Monitor 1 (1920x1080 @ 60 Hz): no wallpaper, HEVC on the graphics card\n  \
+                 Monitor 1 (1920x1080 @ 60 Hz): no wallpaper, HEVC on the graphics card, extra pass for its colours\n  \
                  30 fps, 33.3 ms between frames (95% within 34.0 ms), 1.5 ms work per frame, 2 of 900 late\n\
                  Engine: 1.2% processor, 80 MB memory, 40 MB graphics memory, 30 wake-ups per second\n\
                  ! config.toml line 3\n",
