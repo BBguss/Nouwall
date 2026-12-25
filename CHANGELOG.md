@@ -6,6 +6,10 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Security
+
+- A `wallpaper.toml` can only name files inside its own folder. Entries that point anywhere else are refused.
+
 ## [0.1.0] - 2026-10-18
 
 First public release.

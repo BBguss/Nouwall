@@ -165,7 +165,8 @@ pub fn refresh_video_meta(lib: &Library, entry: &mut Entry) {
     if entry.manifest.kind != Kind::Video || entry.manifest.video.is_some() {
         return;
     }
-    if let Ok(v) = media_info::read(&entry.entry_path()) {
+    let Ok(path) = entry.entry_path() else { return };
+    if let Ok(v) = media_info::read(&path) {
         entry.manifest.video = Some(v);
         let _ = lib.update_manifest(&entry.id, &entry.manifest);
     }

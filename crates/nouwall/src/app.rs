@@ -2,7 +2,7 @@
 //! message loop that wakes for window messages or the next frame deadline.
 
 use std::cell::RefCell;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::{Duration, Instant, SystemTime};
 
@@ -352,7 +352,14 @@ impl App {
             Ok(e) => e,
             Err(e) => return Box::new(Solid::new(hwnd, tr!("error: {e}", "galat: {e}"))),
         };
-        let path = entry.entry_path();
+        let path = match entry.entry_path() {
+            Ok(p) => p,
+            Err(_) if entry.manifest.is_remote() => PathBuf::new(),
+            Err(e) => {
+                log::error!("monitor {idx}: {e}");
+                return Box::new(Solid::new(hwnd, tr!("error: {e}", "galat: {e}")));
+            }
+        };
         let display = entry.manifest.display.sanitized();
         let mut opts = opts;
         if let Some(res) = display.resolution {

@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use serde::Serialize;
 
 use crate::manifest::{slugify, Manifest};
+use crate::safe_path;
 
 pub const MANIFEST_FILE: &str = "wallpaper.toml";
 
@@ -19,9 +20,10 @@ pub struct Entry {
 }
 
 impl Entry {
-    /// Absolute path of the entry file (meaningless for remote web wallpapers).
-    pub fn entry_path(&self) -> PathBuf {
-        self.dir.join(&self.manifest.entry)
+    /// Absolute path of the entry file. Fails for remote web wallpapers and for
+    /// anything that would leave the wallpaper folder.
+    pub fn entry_path(&self) -> Result<PathBuf, LibraryError> {
+        safe_path::inside(&self.dir, &self.manifest.entry).ok_or_else(|| LibraryError::EntryOutside(self.id.clone()))
     }
 }
 
@@ -35,6 +37,8 @@ pub enum LibraryError {
     NotFound(String),
     #[error("invalid id \"{0}\"")]
     InvalidId(String),
+    #[error("wallpaper \"{0}\": the entry must be a file inside the wallpaper folder")]
+    EntryOutside(String),
 }
 
 #[derive(Debug, Clone)]
@@ -85,6 +89,9 @@ impl Library {
             Err(e) => return Err(e.into()),
         };
         let manifest = Manifest::parse(&text).map_err(|source| LibraryError::Manifest { path, source })?;
+        if !manifest.is_remote() && safe_path::relative(&manifest.entry).is_none() {
+            return Err(LibraryError::EntryOutside(id.into()));
+        }
         Ok(Entry { id: id.into(), dir, manifest })
     }
 
@@ -232,6 +239,61 @@ mod tests {
     }
 
     #[test]
+    fn rejects_entries_outside_the_wallpaper_folder() {
+        let root = tmp("outside");
+        let lib = Library::new(&root);
+        for (i, entry) in [
+            "../other/clip.mp4",
+            "sub/../../other/clip.mp4",
+            r"..\..\secret.mp4",
+            "/etc/passwd",
+            r"C:\Windows\win.ini",
+            "C:relative.mp4",
+            r"\\server\share\clip.mp4",
+            "//server/share/clip.mp4",
+            r"\\?\C:\clip.mp4",
+            "clip.mp4:stream",
+            "http://example.com/clip.mp4",
+            "",
+        ]
+        .iter()
+        .enumerate()
+        {
+            for kind in [Kind::Video, Kind::Shader, Kind::Web] {
+                // Only web wallpapers may name a URL.
+                if kind == Kind::Web && entry.starts_with("http") {
+                    continue;
+                }
+                let id = format!("w{i}-{}", kind.label().to_lowercase());
+                let m = Manifest { kind, entry: entry.to_string(), ..shader("Evil") };
+                fs::create_dir_all(root.join(&id)).unwrap();
+                fs::write(root.join(&id).join(MANIFEST_FILE), m.to_toml()).unwrap();
+                assert!(lib.get(&id).is_err(), "{kind:?} entry {entry:?} was accepted");
+            }
+        }
+        assert!(lib.scan().0.is_empty());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn accepts_nested_and_remote_entries() {
+        let root = tmp("nested");
+        let lib = Library::new(&root);
+        for (id, kind, entry) in [
+            ("plain", Kind::Shader, "main.glsl"),
+            ("nested", Kind::Web, "site/index.html"),
+            ("backslash", Kind::Web, r"site\index.html"),
+            ("dotted", Kind::Web, "./index.html"),
+            ("odd-name", Kind::Video, "my clip (4K) v1..2 #1.mp4"),
+            ("remote", Kind::Web, "https://example.com/"),
+        ] {
+            let m = Manifest { kind, entry: entry.into(), ..shader("Fine") };
+            assert!(lib.create(id, &m, &[]).is_ok(), "{entry:?} was rejected");
+        }
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn import_file_copies_and_dedupes_id() {
         let root = tmp("imp");
         let src = tmp("src");
@@ -244,7 +306,7 @@ mod tests {
         let a = lib.import_file(&file, m.clone()).unwrap();
         let b = lib.import_file(&file, m).unwrap();
         assert_eq!((a.id.as_str(), b.id.as_str()), ("clip", "clip-2"));
-        assert_eq!(fs::read(b.entry_path()).unwrap(), b"data");
+        assert_eq!(fs::read(b.entry_path().unwrap()).unwrap(), b"data");
         fs::remove_dir_all(root).unwrap();
         fs::remove_dir_all(src).unwrap();
     }

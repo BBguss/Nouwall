@@ -72,8 +72,9 @@ impl Manifest {
         toml::to_string_pretty(self).expect("manifest serializes")
     }
 
+    /// Only web wallpapers may name a URL; for other kinds it is not a valid entry.
     pub fn is_remote(&self) -> bool {
-        self.entry.starts_with("https://") || self.entry.starts_with("http://")
+        self.kind == Kind::Web && (self.entry.starts_with("https://") || self.entry.starts_with("http://"))
     }
 }
 

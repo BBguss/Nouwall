@@ -11,6 +11,7 @@ pub mod library;
 pub mod manifest;
 pub mod pause;
 pub mod policy;
+pub mod safe_path;
 pub mod tier;
 
 pub use display::{Display, Fit, NormRect, Placement};
