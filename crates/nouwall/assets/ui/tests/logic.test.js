@@ -44,6 +44,22 @@ test('only what changed is sent, and defaults are sent as nothing', () => {
   assert.equal(change.display.zoom, 1.5);
 });
 
+test('unsaved edits follow a shader that was edited', () => {
+  const draft = L.draftOf(shader), edited = { ...draft, values: { ...draft.values, speed: 3, mode: 0 }, display: { ...draft.display, zoom: 1.5 } };
+  assert.equal(L.fitted(shader, edited), edited, 'the same object, so nothing is drawn again');
+  const [speed, tint] = shader.params, width = { name: 'width', kind: 'float', default: 0.5, min: 0, max: 1 };
+  const now = L.fitted({ ...shader, params: [{ ...speed, max: 2 }, tint, width] }, edited);
+  assert.deepEqual(now.values, { speed: 2, tint: '#112233', width: 0.5 });
+  assert.equal(now.display.zoom, 1.5);
+  assert.equal(L.fitted({ ...shader, params: null }, edited), edited, 'a file that cannot be read right now takes nothing away');
+});
+
+test('a wallpaper that was removed is told apart from a new one with its id', () => {
+  const before = [{ id: 'a', added: 1 }, { id: 'b', added: 1 }, { id: 'c', added: 1 }];
+  assert.deepEqual(L.replaced(before, [{ id: 'a', added: 1 }, { id: 'c', added: 7 }, { id: 'd', added: 7 }]), ['b', 'c']);
+  assert.deepEqual(L.replaced([], before), []);
+});
+
 test('reset leads to the defaults and counts as a change', () => {
   const clean = L.cleared(shader);
   assert.equal(clean.values.speed, 1);
@@ -138,6 +154,17 @@ test('a new slot gets a time of its own', () => {
   assert.equal(L.freeTime([{ from: '08:00' }, { from: '21:15' }]), '14:30');
 });
 
+test('a wallpaper is put into a plan or taken out', () => {
+  assert.deepEqual(L.withItem(plan, 'd', true).items, ['a', 'b', 'c', 'd']);
+  assert.deepEqual(L.withItem(plan, 'b', true).items, ['a', 'b', 'c'], 'once is enough');
+  assert.deepEqual(L.withItem(plan, 'b', false).items, ['a', 'c']);
+  assert.equal(L.withItem({ ...plan, mode: 'interval', items: ['a'] }, 'a', false).mode, 'off', 'nothing left to show');
+  const draft = { ...L.editable({ ...plan, mode: 'interval', items: ['a'] }), interval_minutes: 60 };
+  assert.deepEqual([L.withItem(draft, 'd', true).items, L.withItem(draft, 'd', true).interval_minutes], [['a', 'd'], 60]);
+  assert.equal(L.withItem(draft, 'a', false).on, false);
+  assert.equal(L.withItem({ ...draft, kind: 'time' }, 'a', false).on, true, 'the times do not need the list');
+});
+
 test('moving an item', () => {
   assert.deepEqual(L.moveItem(['a', 'b', 'c'], 0, 2), ['b', 'c', 'a']);
   assert.deepEqual(L.moveItem(['a', 'b', 'c'], 2, 0), ['c', 'a', 'b']);
@@ -194,6 +221,19 @@ test('the same on all monitors', () => {
   assert.equal(L.sameEverywhere(state('x', 'y')), false);
   assert.equal(L.sameEverywhere(state(null, null)), false);
   assert.equal(L.sameEverywhere(state('x', 'x', 'time')), false, 'it changes later');
+});
+
+test('a new state waits while something is held or typed', () => {
+  let busy = false, asked = 0;
+  const used = [], g = L.gate(() => busy, s => used.push(s), () => asked++);
+  g.offer('a'); g.check();
+  assert.deepEqual([used, asked], [['a'], 0]);
+  busy = true; g.offer('b'); g.offer('c'); g.check();
+  assert.deepEqual([used, asked], [['a'], 0], 'nothing is drawn now');
+  busy = false; g.check(); g.check();
+  assert.deepEqual([used, asked], [['a'], 1], 'asked for once, because what was held is old by now');
+  busy = true; g.offer('d'); busy = false; g.offer('e'); g.check();
+  assert.deepEqual([used, asked], [['a', 'e'], 1], 'a newer one came anyway');
 });
 
 test('two readings give frames and frame time', () => {

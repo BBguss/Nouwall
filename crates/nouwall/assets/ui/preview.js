@@ -207,14 +207,14 @@ function stop() {
   vp().innerHTML = '';
 }
 
-const filesOf = e => JSON.stringify([e.channels, e.reloaded]);
+const filesOf = e => JSON.stringify([e.channels, e.reloaded, e.added]);
 /** Show a wallpaper with these settings; the picture only starts again when it is another one. */
 export function showPreview(e, draft, monitor) {
   const same = live && live.id === e.id && live.entry === e.entry && live.kind === kindOf(e), again = same && live.files === filesOf(e);
   // The shader was edited.
   if (same && !again) forgetThumb(e.id);
   wanted = { e, draft, monitor };
-  if (again) { live.e = e; update(); } else restart();
+  if (again && live.subfolders === draft.slideshow?.subfolders) { live.e = e; update(); } else restart();
 }
 export function clearPreview() { wanted = null; stop(); vp().innerHTML = message('layers', t('lib.pick')); }
 /** Start or stop after the window, the screen or the wallpaper file changed. */
@@ -234,7 +234,7 @@ function fail(l, ic, text) {
 }
 
 function start(e) {
-  const l = live = { e, id: e.id, entry: e.entry, kind: kindOf(e), files: filesOf(e), raf: 0, t0: performance.now(), over: false, picture: 0, values: '' };
+  const l = live = { e, id: e.id, entry: e.entry, kind: kindOf(e), files: filesOf(e), raf: 0, t0: performance.now(), over: false, picture: 0, values: '', subfolders: wanted.draft.slideshow?.subfolders };
   const box = vp();
   box.innerHTML = badges();
   if (e.kind === 'video') {
@@ -257,7 +257,7 @@ function start(e) {
     i.alt = ''; i.draggable = false; i.onload = update;
     i.onerror = () => fail(l, 'image', t('lib.noImage'));
     box.prepend(i);
-    if (e.slideshow) pictures(e).then(p => { l.pictures = p; if (!l.over) { p.files.length ? showPicture(l.picture) : fail(l, 'images', t('slides.none')); } }).catch(err => fail(l, 'images', err.message));
+    if (e.slideshow) pictures(e, l.subfolders).then(p => { l.pictures = p; if (!l.over) { p.files.length ? showPicture(l.picture) : fail(l, 'images', t('slides.none')); } }).catch(err => fail(l, 'images', err.message));
     else i.src = libUrl(e);
   } else {
     const f = l.el = document.createElement('iframe');
@@ -362,11 +362,14 @@ function playPart(l) {
 export function seek(s) { if (live && live.kind === 'video' && live.el.readyState) live.el.currentTime = s; }
 
 // ---------- slideshows ----------
-const folders = new Map();     // id -> { files, count, url }
-/** Pictures of a slideshow. The app hands out an address for the folder. */
-export function pictures(e) {
-  if (!folders.has(e.id)) folders.set(e.id, call('pictures', { id: e.id }).catch(err => { folders.delete(e.id); throw err; }));
-  return folders.get(e.id);
+const folders = new Map();     // id -> { subfolders, list }
+/** Pictures of a slideshow: { files, folder, url }. The app hands out an address for the folder. */
+export function pictures(e, subfolders) {
+  const old = folders.get(e.id);
+  if (old && old.subfolders === subfolders) return old.list;
+  const list = call('pictures', { id: e.id, subfolders }).catch(err => { if (folders.get(e.id)?.list === list) folders.delete(e.id); throw err; });
+  folders.set(e.id, { subfolders, list });
+  return list;
 }
 export const pictureUrl = (p, file) => p.url + file.split('/').map(encodeURIComponent).join('/');
 export const shownPicture = () => live?.picture || 0;

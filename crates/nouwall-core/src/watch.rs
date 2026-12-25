@@ -8,9 +8,9 @@ use std::time::{Duration, Instant, SystemTime};
 /// How long the files must be quiet.
 pub const QUIET: Duration = Duration::from_millis(250);
 
-type Stamp = Option<(SystemTime, u64)>;
+pub(crate) type Stamp = Option<(SystemTime, u64)>;
 
-fn stamp(path: &Path) -> Stamp {
+pub(crate) fn stamp(path: &Path) -> Stamp {
     let m = std::fs::metadata(path).ok()?;
     Some((m.modified().ok()?, m.len()))
 }

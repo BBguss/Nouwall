@@ -7,6 +7,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
 use nouwall_core::package::title_from;
+use nouwall_core::shader_job::Answer;
 use nouwall_core::shader_source::reads_audio_levels;
 use nouwall_core::watch::Watch;
 use nouwall_core::{
@@ -17,6 +18,7 @@ use serde::de::DeserializeOwned;
 
 use super::*;
 use crate::commands::Shader;
+use crate::render::compile;
 use crate::{environment, hotkeys, stills};
 
 mod page;
@@ -39,6 +41,9 @@ pub(super) struct Features {
     /// When a shader was reloaded because its files changed, in Unix seconds.
     reloaded: BTreeMap<String, u64>,
     shaders: BTreeMap<String, ShaderFacts>,
+    /// Edited shaders that are being compiled, with the number of the edit.
+    checks: BTreeMap<String, (u64, compile::Job)>,
+    edits: u64,
     /// Set to stop the import or export that is running.
     job: Option<Arc<AtomicBool>>,
 }
@@ -88,7 +93,7 @@ impl Features {
 
     /// Remember why the new version of a wallpaper is not used.
     pub(super) fn keep_error(&mut self, id: String, message: String) {
-        self.shader_errors.insert(id, vec![ShaderError { line: 0, column: 0, message }]);
+        self.shader_errors.insert(id, vec![ShaderError::whole(message)]);
     }
 
     /// An import or export is running.
@@ -241,6 +246,8 @@ impl App {
             "picked" => {
                 self.picked(&target());
                 self.load_wallpapers(false);
+                let chosen: Vec<String> = self.hosts.iter().filter(|h| target().matches(h.monitor.index)).filter_map(|h| h.wallpaper.clone()).collect();
+                chosen.iter().for_each(|id| self.try_again(id));
                 self.push_state();
             }
             "status" => {
@@ -297,17 +304,14 @@ impl App {
     pub(super) fn watch_shaders(&mut self) {
         let shown: Vec<&Entry> = self.entries.iter().filter(|e| self.hosts.iter().any(|h| h.wallpaper.as_ref() == Some(&e.id))).collect();
         let mut old = std::mem::take(&mut self.features.watches);
-        for e in shown.into_iter().filter(|e| e.manifest.kind == Kind::Shader) {
-            let Ok(path) = e.entry_path() else { continue };
-            let mut files = vec![path, e.dir.join(nouwall_core::library::MANIFEST_FILE)];
-            for bound in channels::resolve(&e.dir, &e.manifest.channels).0.into_iter().flatten() {
-                if let channels::Input::Image { path, .. } = bound.input {
-                    files.push(path);
-                }
-            }
+        for e in shown.into_iter().filter(|e| e.manifest.kind == Kind::Shader && e.entry_path().is_ok()) {
+            let mut files = e.files();
+            files.push(e.dir.join(nouwall_core::library::MANIFEST_FILE));
             let watch = old.remove(&e.id).filter(|w| w.files() == files).unwrap_or_else(|| Watch::new(files));
             self.features.watches.insert(e.id.clone(), watch);
         }
+        let watches = &self.features.watches;
+        self.features.checks.retain(|id, _| watches.contains_key(id));
     }
 
     fn live_reload(&mut self) {
@@ -323,10 +327,35 @@ impl App {
         }
     }
 
-    /// Show the edited shader, or keep the running one when it does not compile.
+    /// Compile the edited shader while the running one goes on. A newer edit takes
+    /// the place of one that is still being compiled.
     fn reload_shader(&mut self, id: &str) {
-        let checked = self.library.get(id).map_err(|e| e.to_string()).and_then(|e| Shader::read(&e)).map(|s| s.errors());
-        let errors = checked.unwrap_or_else(|message| vec![ShaderError { line: 0, column: 0, message }]);
+        self.features.checks.remove(id);
+        self.features.edits += 1;
+        let (edit, report) = (self.features.edits, self.reporter());
+        let read = self.library.get(id).map_err(|e| e.to_string()).and_then(|e| Shader::read(&e));
+        let started = read.and_then(|shader| {
+            let (name, mistakes) = (id.to_string(), shader.mistakes.clone());
+            compile::start(shader.full(), move |answer: Answer| {
+                let errors: Vec<ShaderError> = mistakes.into_iter().chain(answer.err().unwrap_or_default()).collect();
+                let finish = move |app: &mut App, errors| {
+                    // What an older edit left behind means nothing any more.
+                    if app.features.checks.get(&name).is_some_and(|(latest, _)| *latest == edit) {
+                        app.shader_checked(&name, errors);
+                    }
+                };
+                report(Done::then(finish, errors));
+            })
+        });
+        match started {
+            Ok(job) => drop(self.features.checks.insert(id.into(), (edit, job))),
+            Err(e) => self.shader_checked(id, vec![ShaderError::whole(e)]),
+        }
+    }
+
+    /// Show the edited shader, or keep the running one when it does not compile.
+    fn shader_checked(&mut self, id: &str, errors: Vec<ShaderError>) {
+        self.features.checks.remove(id);
         if errors.is_empty() {
             log::info!("{id} changed on disk, reloading");
             self.features.shader_errors.remove(id);
@@ -340,6 +369,13 @@ impl App {
             self.features.shader_errors.insert(id.into(), errors);
         }
         self.push_state();
+    }
+
+    /// The user wants to see a wallpaper, also when it is held back.
+    pub(super) fn try_again(&mut self, id: &str) {
+        if self.trials.try_again(id) {
+            self.restart(id);
+        }
     }
 
     /// Start a wallpaper again wherever it is showing.

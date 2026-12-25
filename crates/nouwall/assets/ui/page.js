@@ -36,6 +36,21 @@ export async function run(cmd, args, done) {
   try { await call(cmd, args); if (done) toast(done); return true; } catch (err) { toast(err.message, true); return false; }
 }
 
+// ---------- while something is held or typed ----------
+let pressed = false, whenFree = () => {};
+/** A slider or a row is held, or a time is being typed. Drawing the screen again would cancel that. */
+export const busy = () => pressed || (document.activeElement?.type === 'time' && document.hasFocus());
+/** `f` runs whenever that may be over. */
+export const onFree = f => { whenFree = f; };
+addEventListener('pointerdown', () => { pressed = true; }, true);
+// The answer to letting go, such as `change`, comes first.
+const free = () => { pressed = false; setTimeout(() => whenFree(), 0); };
+for (const type of ['pointerup', 'pointercancel', 'change']) addEventListener(type, free, true);
+addEventListener('blur', free);
+// Letting go outside the page, or in the list of a select, is not reported.
+addEventListener('pointermove', ev => { if (pressed && !ev.buttons) free(); }, true);
+addEventListener('focusout', () => setTimeout(() => whenFree(), 0));
+
 // ---------- small helpers ----------
 export const $ = (s, el = document) => el.querySelector(s);
 export const $$ = (s, el = document) => [...el.querySelectorAll(s)];

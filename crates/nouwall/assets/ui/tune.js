@@ -1,5 +1,5 @@
 // The stage on the Library screen and the settings of the wallpaper on it.
-import { changesOf, clamp, cleared, draftOf, excerpt, kindOf, mmss, place, renderSize, stepOf, tabsOf, totalArea, trimmed } from './logic.js';
+import { changesOf, clamp, cleared, draftOf, excerpt, fitted, kindOf, mmss, place, renderSize, stepOf, tabsOf, totalArea, trimmed } from './logic.js';
 import { $, $$, actions, call, emptyHtml, entry, esc, icon, libUrl, monitorName, primary, redraw, screens, segHtml, setRangeFill, settingRow, spanned, store, switchHtml, t, toast, tx, ui, warnLine } from './page.js';
 import { clearPreview, forgetThumb, pictures, pictureUrl, seek, shaderScale, showPicture, showPreview, shownPicture, smallPicture, videoLength, whenPlaying } from './preview.js';
 
@@ -28,9 +28,10 @@ export function renderStage() {
   if (!e) { draft = draftId = null; drawn = ''; return clearPreview(); }
   if (draftId !== e.id) {
     if (draftId && dirty) kept.set(draftId, draft); else kept.delete(draftId);
-    draft = kept.get(e.id) || draftOf(e);
+    draft = kept.has(e.id) ? fitted(e, kept.get(e.id)) : draftOf(e);
     draftId = e.id;
-  } else if (!dirty) {
+  } else if (dirty) draft = fitted(e, draft);
+  else {
     const saved = draftOf(e);
     if (JSON.stringify(saved) !== JSON.stringify(draft)) draft = saved;
   }
@@ -65,6 +66,11 @@ export async function saveDraft() {
   return true;
 }
 export const hasEdits = () => dirty;
+/** The wallpaper is gone; a new one may get its id. */
+export function forgetEdits(id) {
+  kept.delete(id);
+  if (draftId === id) { draft = draftId = null; dirty = false; }
+}
 export function openTab(name) { tab = name; store.set('nouwall.ctl', name); drawControls(true); }
 
 // ---------- controls ----------
@@ -127,7 +133,8 @@ function soundNote(e) {
 const DRAW = {
   params: e => (e.sound ? `<div class="wide">${soundNote(e)}</div>` : '') + e.params.map(paramHtml).join(''),
   colour: e => slider('adjust.brightness', t('adj.brightness'), 0, 2, 0.05) + slider('adjust.contrast', t('adj.contrast'), 0, 2, 0.05) + slider('adjust.saturation', t('adj.saturation'), 0, 2, 0.05)
-    + slider('adjust.dim', t('adj.dim'), 0, 0.9, 0.05, t('adj.dim.hint')) + (e.can_blur ? slider('adjust.blur', t('adj.blur'), 0, 5, 0.1) : ''),
+    + slider('adjust.dim', t('adj.dim'), 0, 0.9, 0.05, t('adj.dim.hint')) + (e.can_blur ? slider('adjust.blur', t('adj.blur'), 0, 5, 0.1) : '')
+    + (e.kind === 'video' ? `<div class="wide hint">${tx('adj.video')}</div>` : ''),
   display(e) {
     if (e.kind === 'shader') return resolutionHtml(e);
     if (e.kind === 'web') return slider('display.zoom', t('lib.zoom'), 0.5, 2, 0.05, t('lib.zoom.hint'));
@@ -189,7 +196,7 @@ $('#controls').addEventListener('change', ev => {
   const el = ev.target, key = el.dataset.d;
   if (el.id === 'targetSel') { changed(); redrawControls(); }
   else if (el.id === 'resSel') { edit('display.resolution', el.value ? Number(el.value) : null); redrawControls(); }
-  else if (el.type === 'checkbox') edit(key, el.checked);
+  else if (el.type === 'checkbox') { edit(key, el.checked); if (key === 'slideshow.subfolders') drawSlides(current()); }
   else if (el.tagName === 'SELECT') edit(key, Number(el.value));
 });
 
@@ -247,18 +254,20 @@ $('#controls').addEventListener('pointerdown', ev => {
 
 // ---------- slideshow pictures ----------
 const MANY = 12;
+const count = n => n.toLocaleString(ui.lang);
 async function drawSlides(e) {
-  const box = $('#slideBox');
+  const box = $('#slideBox'), { subfolders } = draft.slideshow;
+  const old = () => !box.isConnected || draft?.slideshow?.subfolders !== subfolders;
   let p;
-  try { p = await pictures(e); } catch (err) { box.innerHTML = warnLine('warn', t('slides.missing'), err.message); return; }
-  if (!box.isConnected) return;
+  try { p = await pictures(e, subfolders); } catch (err) { if (!old()) box.innerHTML = warnLine('warn', t('slides.missing'), err.message); return; }
+  if (old()) return;
   const shown = p.files.slice(0, MANY);
-  box.innerHTML = `<div class="src-file">${icon('folder')}<div class="t"><b>${tx('slides.count', { n: p.files.length })}</b><span class="mono" title="${esc(p.folder)}">${esc(p.folder)}</span></div></div>
+  box.innerHTML = `<div class="src-file">${icon('folder')}<div class="t"><b>${tx('slides.count', { n: count(p.total) })}</b><span class="mono" title="${esc(p.folder)}">${esc(p.folder)}</span></div></div>
     <div class="slides">${shown.map((f, n) => `<div class="slide"><button type="button" class="pic" data-a="picture" data-v="${n}" aria-pressed="${n === shownPicture()}" title="${esc(f)}"><div class="thumb image">${icon('image')}</div>${esc(f.split('/').pop())}</button></div>`).join('')}</div>
-    ${p.files.length > MANY ? `<div class="hint">${tx('slides.more', { n: p.files.length - MANY })}</div>` : ''}<div class="hint">${tx('slides.hint')}</div>`;
+    ${p.files.length > MANY ? `<div class="hint">${tx('slides.more', { n: count(p.total - MANY) })}</div>` : ''}${p.total > p.files.length ? `<div class="hint">${tx('slides.part', { n: count(p.files.length) })}</div>` : ''}<div class="hint">${tx('slides.hint')}</div>`;
   const boxes = $$('.slide .thumb', box);
   // One after the other: photos are large.
-  for (let n = 0; n < shown.length && box.isConnected; n++) {
+  for (let n = 0; n < shown.length && !old(); n++) {
     const url = await smallPicture(pictureUrl(p, shown[n]));
     if (url) boxes[n].innerHTML = `<img alt="" src="${url}">`;
   }
