@@ -12,7 +12,7 @@ use windows::Win32::Graphics::Gdi::{CreateSolidBrush, HBRUSH};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows::Win32::UI::WindowsAndMessaging::*;
-use wry::{WebContext, WebView};
+use wry::{NewWindowResponse, WebContext, WebView};
 
 use crate::render::web;
 use crate::ui_server;
@@ -140,7 +140,14 @@ impl SettingsWindow {
                 .with_custom_protocol(ui_server::SCHEME.into(), |_id, req| ui_server::handle(req))
                 .with_url(ui_server::ORIGIN)
                 .with_bounds(web::bounds(cw, ch))
-                .with_ipc_handler(move |req| queue.borrow_mut().push(req.body().clone()))
+                // The page can control the engine, so nothing else may take its place.
+                .with_navigation_handler(|url| url.starts_with(ui_server::ORIGIN))
+                .with_new_window_req_handler(|_, _| NewWindowResponse::Deny)
+                .with_ipc_handler(move |req| {
+                    if req.uri().to_string().starts_with(ui_server::ORIGIN) {
+                        queue.borrow_mut().push(req.body().clone());
+                    }
+                })
                 .build_as_child(&Hwnd(hwnd))
                 .map_err(|e| e.to_string())?
         };
