@@ -8,6 +8,7 @@ use raw_window_handle::{
 use windows::core::{HSTRING, PCWSTR};
 use windows::Win32::Foundation::{HWND, RECT};
 use windows::Win32::System::Threading::{GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_BELOW_NORMAL};
+use windows::Win32::UI::WindowsAndMessaging::DestroyWindow;
 
 /// NUL-terminated UTF-16 for Win32 calls.
 pub fn wide(s: &str) -> Vec<u16> {
@@ -44,6 +45,17 @@ pub fn spawn_worker(name: &str, work: impl FnOnce() + Send + 'static) -> std::io
         work();
     };
     std::thread::Builder::new().name(name.into()).spawn(run).map(drop)
+}
+
+/// A window of ours that goes with its owner.
+pub struct Window(pub HWND);
+
+impl Drop for Window {
+    fn drop(&mut self) {
+        unsafe {
+            let _ = DestroyWindow(self.0);
+        }
+    }
 }
 
 /// HWND wrapper so wry can target our own Win32 windows.

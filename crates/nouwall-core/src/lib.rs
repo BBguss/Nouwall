@@ -38,6 +38,7 @@ pub mod search;
 pub mod session;
 pub mod shader;
 pub mod shader_source;
+pub mod shown;
 pub mod slideshow;
 pub mod sound;
 pub mod span;

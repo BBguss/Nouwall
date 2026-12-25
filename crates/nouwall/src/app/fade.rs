@@ -4,20 +4,11 @@
 use nouwall_core::fade::Change;
 
 use super::*;
+use crate::util::Window;
 
 /// How often to look whether the new wallpaper has a picture.
 const WAIT: Duration = Duration::from_millis(30);
 const FADE_STEP: Duration = Duration::from_micros(16_667);
-
-struct Window(HWND);
-
-impl Drop for Window {
-    fn drop(&mut self) {
-        unsafe {
-            let _ = DestroyWindow(self.0);
-        }
-    }
-}
 
 /// A wallpaper on its way out, above the new one.
 pub(super) struct Leaving {

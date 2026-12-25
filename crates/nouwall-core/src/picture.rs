@@ -136,6 +136,12 @@ impl Picture {
         Self { width, height, rgba }
     }
 
+    /// The other way round, see [`Self::from_bitmap`].
+    pub fn to_bitmap(&self) -> Vec<u8> {
+        let rows = self.rgba.chunks_exact((self.width.max(1) * 4) as usize).rev();
+        rows.flat_map(|r| r.as_chunks::<4>().0).flat_map(|p| [p[2], p[1], p[0], p[3]]).collect()
+    }
+
     /// Whether every pixel is the same, as in a window that has not drawn.
     pub fn is_plain(&self) -> bool {
         let pixels = self.rgba.as_chunks::<4>().0;
@@ -241,6 +247,7 @@ mod tests {
         let p = Picture::from_bitmap(2, 2, &bgra);
         assert_eq!(p.rgba, [255, 0, 0, 255, 255, 255, 255, 255, 0, 0, 255, 255, 0, 255, 0, 255]);
         assert!(!p.is_plain());
+        assert_eq!(Picture::from_bitmap(2, 2, &p.to_bitmap()), p);
         assert!(Picture::from_bitmap(2, 1, &[7; 8]).is_plain());
     }
 
