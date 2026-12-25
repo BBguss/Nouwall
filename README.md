@@ -113,7 +113,9 @@ It takes two minutes and helps everyone with the same laptop.
 ```text
 nouwallctl status [--json]           what every monitor shows, and why it is paused
 nouwallctl probe [--json]            hardware, tier and decode capabilities
-nouwallctl settings | pause | resume | toggle | reload | quit
+nouwallctl settings [library|playlists|monitors|hardware|settings|about]
+nouwallctl settings library <id>     open the settings window with this wallpaper selected
+nouwallctl pause | resume | toggle | reload | quit
 
 nouwallctl list [--search TEXT] [--tag TAG] [--kind KIND] [--favourites] [--sort ORDER] [--reverse] [--json]
 nouwallctl apply <id> [--monitor N] [--force]

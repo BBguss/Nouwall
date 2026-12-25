@@ -18,8 +18,15 @@ for that.
 
 A case that cannot be measured does not end the others; the result says why.
 
+The settings window has three cases: with the web wallpaper selected in the
+library, with the shader selected (settings-shader), and on the screen Settings,
+which has no preview (settings-idle, from 0.2.0 on). The last two only run when
+-Case names them.
+
 Leave the computer alone while it measures, with the desktop visible: nouwall
-stops behind a maximized window, and other programs change the numbers.
+stops behind a maximized window, and other programs change the numbers. The
+settings window has to stay in front, because from 0.2.0 on it rests behind other
+windows; the result says when it did not (settings_in_front).
 
 .EXAMPLE
 scripts\bench.ps1
@@ -45,7 +52,7 @@ Show two results side by side.
 param(
     # States to measure, in this order.
     [Parameter(ParameterSetName = 'Measure')]
-    [ValidateSet('shader', 'video', 'web', 'paused', 'locked', 'settings-open', 'settings-closed')]
+    [ValidateSet('shader', 'video', 'web', 'paused', 'locked', 'settings-open', 'settings-closed', 'settings-shader', 'settings-idle')]
     [string[]] $Case = @('shader', 'video', 'web', 'paused', 'locked', 'settings-open', 'settings-closed'),
     # Library ids for the cases shader, video and web.
     [Parameter(ParameterSetName = 'Measure')]
@@ -99,6 +106,8 @@ namespace NouwallBench
     public static class Processes
     {
         [DllImport("user32.dll")] public static extern uint GetGuiResources(IntPtr process, uint kind);
+        [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
+        [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr window, out int process);
         [DllImport("ntdll.dll")] static extern int NtQuerySystemInformation(int kind, IntPtr buffer, int size, out int needed);
 
         delegate void Visitor(IntPtr row);
@@ -146,6 +155,14 @@ namespace NouwallBench
                 list.Add(p);
             });
             return list.ToArray();
+        }
+
+        // The process of the window that is in front.
+        public static int Front()
+        {
+            int id;
+            GetWindowThreadProcessId(GetForegroundWindow(), out id);
+            return id;
         }
 
         // How often each thread of these processes got the processor so far.
@@ -283,7 +300,7 @@ function Get-EngineStats {
 function Measure-State([string] $Name) {
     Write-Host "  ${Name}: measuring for $Seconds s ..."
     $first = @{}; $last = @{}; $dwmFirst = 0.0; $dwmLast = 0.0
-    $memory = @(); $begin = 0.0; $end = 0.0; $ids = @(); $switchesFirst = $null
+    $memory = @(); $begin = 0.0; $end = 0.0; $ids = @(); $switchesFirst = $null; $front = $true
     $gpuFirst = Get-GpuTime
     $clockFirst = Get-Clock
     $watch = [Diagnostics.Stopwatch]::StartNew()
@@ -305,6 +322,7 @@ function Measure-State([string] $Name) {
             $watch.Restart()
         }
         $memory += Get-Memory $now.Tree
+        if ([NouwallBench.Processes]::Front() -ne $script:Engine.Id) { $front = $false }
         $left = $Seconds - $watch.Elapsed.TotalSeconds
         if ($left -le 0) { break }
         Start-Sleep -Milliseconds ([int] (1000 * [math]::Min(5.0, $left)))
@@ -363,6 +381,10 @@ function Measure-State([string] $Name) {
     }
     $result.private_max_mb = ($memory | Measure-Object -Property private_mb -Maximum).Maximum
     $result.locked = [bool] (Get-Process -Name LogonUI -ErrorAction SilentlyContinue)
+    if ($Name -in 'settings-open', 'settings-shader', 'settings-idle') {
+        $result.settings_in_front = $front
+        if (-not $front) { Add-Problem "${Name}: the settings window was not in front all the time. From 0.2.0 on it rests then, so this cannot be compared." }
+    }
     # Last: asking wakes the engine up.
     $result.engine = Get-EngineStats
     [pscustomobject] $result
@@ -410,6 +432,23 @@ function Invoke-Ctl([string[]] $Arguments) {
     $text
 }
 
+# False when it was not open.
+function Close-Settings {
+    if ($DryRun) { Write-Step 'close the settings window of nouwall'; return $true }
+    $script:Engine.Refresh()
+    $script:Engine.CloseMainWindow()
+}
+
+function Open-Settings([string] $Screen, [string] $Id) {
+    $where = @('settings', $Screen) + @($Id | Where-Object { $_ })
+    if ($DryRun -or (& $script:Ctl help) -match 'nouwallctl settings \[') { Invoke-Ctl $where | Out-Null; return }
+    # 0.1.0 cannot be told what to show. A window that opens anew selects the
+    # wallpaper of the main monitor, unless somebody picked one there before.
+    if ($Screen -ne 'library') { throw "this version cannot open the screen $Screen by itself." }
+    if (Close-Settings) { Start-Sleep -Seconds 3 }
+    Invoke-Ctl 'settings' | Out-Null
+}
+
 # Run something that switches wallpapers, then put the settings back.
 function Use-Wallpapers([scriptblock] $Work) {
     $file = Join-Path $env:APPDATA 'nouwall\config.toml'
@@ -439,8 +478,10 @@ $Ask = @{
     'web'             = 'Show a web wallpaper and close the settings window.'
     'paused'          = 'Pause nouwall from its tray menu.'
     'locked'          = "Resume nouwall if it is paused. After Enter, lock the screen (Win+L) within $Settle s and wait $Seconds s more."
-    'settings-open'   = 'Open the settings window of nouwall.'
+    'settings-open'   = "Show a web wallpaper and select it in the settings window. After Enter, click into that window within $Settle s."
     'settings-closed' = 'Close the settings window of nouwall.'
+    'settings-shader' = "Show a shader wallpaper and select it in the settings window. After Enter, click into that window within $Settle s."
+    'settings-idle'   = "Open the screen Settings in the settings window. After Enter, click into that window within $Settle s."
 }
 
 function Enter-State([string] $Name) {
@@ -453,12 +494,16 @@ function Enter-State([string] $Name) {
     if ($Name -ne 'paused') { Invoke-Ctl 'resume' | Out-Null }
     switch ($Name) {
         'paused' { Invoke-Ctl 'pause' | Out-Null }
-        'settings-open' { Invoke-Ctl 'settings' | Out-Null }
-        'settings-closed' {
-            if ($DryRun) { Write-Step 'close the settings window of nouwall'; return }
-            $script:Engine.Refresh()
-            if (-not $script:Engine.CloseMainWindow()) { Write-Warning 'The settings window was not open.' }
+        'settings-open' {
+            if ($Apply['web']) { Invoke-Ctl 'apply', $Apply['web'], '--force' | Out-Null }
+            Open-Settings 'library' $Apply['web']
         }
+        'settings-shader' {
+            Invoke-Ctl 'apply', $Apply['shader'], '--force' | Out-Null
+            Open-Settings 'library' $Apply['shader']
+        }
+        'settings-idle' { Open-Settings 'settings' }
+        'settings-closed' { if (-not (Close-Settings)) { Write-Warning 'The settings window was not open.' } }
         default { Invoke-Ctl 'apply', $Apply[$Name], '--force' | Out-Null }
     }
 }
@@ -527,7 +572,7 @@ if ($DryRun) {
 }
 
 if (-not $Soak) {
-    foreach ($name in $Case | Where-Object { $Apply -and $_ -in 'shader', 'video', 'web' -and -not $Apply[$_] }) {
+    foreach ($name in $Case | Where-Object { $Apply -and $_ -in 'shader', 'video', 'web', 'settings-shader' -and -not $Apply[($_ -replace '^settings-')] }) {
         throw "-Apply has no wallpaper for the case $name."
     }
     $work = {

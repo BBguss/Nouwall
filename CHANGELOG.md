@@ -27,6 +27,7 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Import from a `.zip` file, and export of any wallpaper as a `.zip` that others can import. Files can also be dropped on the settings window.
 - Tags, favourites, search and sorting for the library in `nouwallctl list`, also by last use.
 - The current frame can be kept as the normal Windows wallpaper, by hand (`nouwallctl still save`) or each time Nouwall is closed. The earlier wallpaper is remembered with a copy of the picture and can be put back, also when it was a plain colour or when its file is gone; a wallpaper you choose in Windows after that stays. While Windows shows a slideshow or Spotlight, or when the picture cannot be copied, Nouwall says so and leaves the wallpaper alone. The menu of a wallpaper does it for that one only.
+- `nouwallctl settings` can name the screen to open, and a wallpaper to select in the library.
 - `nouwallctl status [--json]`: what every monitor shows, where that comes from and why it is paused, with frame rate and frame times, what decodes a video, and the processor time and memory of the engine.
 - Six new built-in wallpapers: Silk, Dunes, Contours, Bokeh, Day Sky and Strings. All are light enough for low-tier devices and have parameters. A wallpaper of yours with the same name keeps its folder; the new one is left out then.
 - An optional check for new versions (Settings > General, off by default). It asks GitHub once a day and shows a link; nothing is downloaded or installed.
