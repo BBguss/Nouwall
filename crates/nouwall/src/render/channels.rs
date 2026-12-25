@@ -69,7 +69,7 @@ pub fn sounds(inputs: &Inputs, reads: [bool; CHANNELS]) -> impl Iterator<Item = 
     inputs.iter().enumerate().filter(move |(i, _)| reads[*i]).filter_map(move |(i, b)| Some((i, b.as_ref().filter(is_sound)?)))
 }
 
-/// A channel with the spectrum and the waveform. It begins silent.
+/// A channel with the spectrum of the sound. It begins silent.
 pub fn connect_sound(gpu: &Gpu, input: &Bound) -> windows::core::Result<Channel> {
     let texture = gpu.texture((sound::WIDTH as u32, 2), PixelFormat::R8, false)?;
     let c = Channel { texture, sampler: Sampler { edge: Edge::Clamp, ..sampler(input) } };

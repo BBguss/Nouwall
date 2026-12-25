@@ -303,7 +303,7 @@ source = "audio"         # the sound the computer plays
 ```
 
 **Sound:** `iAudio` holds bass, mid, treble and the overall level, each from 0 to 1. A channel with
-`source = "audio"` is 512 pixels wide with two rows: the spectrum up to 12 kHz, then the waveform.
+`source = "audio"` is 512 pixels wide with two rows: the spectrum up to 12 kHz, and a flat line where Shadertoy has the waveform.
 Both stay silent until **Settings > General > Let shaders react to sound** is on (`sound_reaction`).
 nouwall listens only while such a shader is visible, and neither stores nor sends what it hears.
 

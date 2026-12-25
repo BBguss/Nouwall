@@ -1,6 +1,6 @@
-//! What a shader learns about the sound the computer plays: a spectrum, the
-//! waveform and four levels. Samples come in, numbers go out, nothing is kept
-//! longer than the 43 ms one analysis needs.
+//! What a shader learns about the sound the computer plays: how loud each band of
+//! frequencies is, and four levels. The samples themselves never get out, and are
+//! not kept longer than the 43 ms one analysis needs.
 //!
 //! The spectrum follows the analyser of web browsers (and with it Shadertoy):
 //! 2048 samples, Blackman window, -100 to -30 dB, smoothed over time.
@@ -9,8 +9,11 @@ use std::f32::consts::PI;
 use std::time::Instant;
 
 const SIZE: usize = 2048;
-/// Texture for a channel: a row with the spectrum, then one with the waveform.
+/// Texture for a channel: a row with the spectrum, then one that is always flat.
+/// Shadertoy has the waveform there, which is a recording, so shaders do not get it.
 pub const WIDTH: usize = 512;
+/// A waveform without sound.
+const FLAT: u8 = 128;
 /// Spectrum steps in Hz: 512 of them reach 12 kHz.
 const STEP: f32 = 48_000.0 / SIZE as f32;
 const MIN_DB: f32 = -100.0;
@@ -31,8 +34,7 @@ pub struct Sound {
 impl Default for Sound {
     fn default() -> Self {
         let mut pixels = vec![0; WIDTH * 2];
-        // The middle of a waveform is silence.
-        pixels[WIDTH..].fill(128);
+        pixels[WIDTH..].fill(FLAT);
         Self { levels: [0.0; 4], pixels }
     }
 }
@@ -99,7 +101,7 @@ impl Analyzer {
         for (s, new) in self.strength.iter_mut().zip(spectrum(&wave)) {
             *s = *s * keep + new * (1.0 - keep);
         }
-        let sound = self.describe(&wave);
+        let sound = self.describe();
         let changed = sound != self.sound;
         self.sound = sound;
         changed
@@ -121,7 +123,7 @@ impl Analyzer {
         ((20.0 * v.max(1e-9).log10() - MIN_DB) / (MAX_DB - MIN_DB)).clamp(0.0, 1.0)
     }
 
-    fn describe(&self, wave: &[f32]) -> Sound {
+    fn describe(&self) -> Sound {
         let spectrum: Vec<f32> = (0..WIDTH).map(|i| self.at(i as f32 * STEP)).collect();
         let level = |from: f32, to: f32| {
             let band = &spectrum[(from / STEP).ceil() as usize..((to / STEP) as usize).min(WIDTH)];
@@ -131,7 +133,7 @@ impl Analyzer {
         let (bass, mid, treble) = (level(a, b), level(b, c), level(c, d));
         let loudness = (bass + mid + treble) / 3.0;
         let mut pixels: Vec<u8> = spectrum.iter().map(|v| (v * 255.0) as u8).collect();
-        pixels.extend(wave[SIZE - WIDTH..].iter().map(|v| (128.0 * (1.0 + v)).clamp(0.0, 255.0) as u8));
+        pixels.resize(WIDTH * 2, FLAT);
         Sound { levels: [bass, mid, treble, loudness], pixels }
     }
 }
@@ -225,6 +227,8 @@ mod tests {
         let [bass, mid, treble, all] = heard(100.0, 48_000).0.sound().levels;
         assert!(bass > 0.4 && bass > 3.0 * mid && bass > 3.0 * treble, "{bass} {mid} {treble}");
         assert!(all > 0.1 && all < bass);
+        // Never the sound itself.
+        assert!(heard(100.0, 48_000).0.sound().pixels[WIDTH..].iter().all(|p| *p == FLAT));
         let [bass, _, treble, _] = heard(8_000.0, 48_000).0.sound().levels;
         assert!(treble > bass);
     }
@@ -241,7 +245,6 @@ mod tests {
             }
         }
         assert!(a.is_silent() && last_change < 120, "{last_change}");
-        assert_eq!(a.sound().pixels[WIDTH], 128);
     }
 
     #[test]

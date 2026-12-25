@@ -41,7 +41,7 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Hotkeys can be recorded in Settings. They stay off until you switch them on.
 - A light look for the settings window, or the same as Windows (Settings > General). Dark stays the default.
 - A Performance tab under Hardware: frame rate, frame time and late frames for every monitor, the load of Nouwall itself, what decodes a video, and why a wallpaper is paused or slow.
-- Shaders can react to the sound the computer plays: `iAudio` has levels for bass, mid, treble and everything, and a channel with `source = "audio"` has the spectrum and waveform. It is off by default (Settings > General), listens only while such a shader is visible, and stores nothing.
+- Shaders can react to the sound the computer plays: `iAudio` has levels for bass, mid, treble and everything, and a channel with `source = "audio"` has the loudness of 512 frequency bands. The sound itself is never handed to a shader. It is off by default (Settings > General), listens only while such a shader is visible, and stores nothing.
 
 ### Changed
 
@@ -60,6 +60,8 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The Monitors screen has a choice of one wallpaper per monitor, the same on all of them, or one picture across all of them.
 - Small text, focus marks and the keyboard order of the settings window are easier to follow, and messages are announced to screen readers.
 - Importing a folder uses its own `wallpaper.toml` when it has one. A folder with a single video or shader can be imported too.
+- A shader or picture that stays paused gives back its pictures and blur textures, and the colour step costs nothing while all colours are neutral.
+- A muted video leaves out its sound track instead of playing it silently.
 
 ### Fixed
 

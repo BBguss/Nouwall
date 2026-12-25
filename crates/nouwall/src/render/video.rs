@@ -7,7 +7,7 @@
 //! Monitors on the same graphics card that show the same file share one decoder
 //! (`Stream`).
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::path::{Path, PathBuf};
 use std::rc::{Rc, Weak};
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, Ordering};
@@ -22,7 +22,9 @@ use nouwall_core::{tr, Codec, Display, Kind, Manifest, VideoMeta};
 use windows::core::{implement, Error, Interface, Result, BSTR, HRESULT};
 use windows::Win32::Foundation::{E_FAIL, HWND, RECT, S_OK};
 use windows::Win32::Media::MediaFoundation::*;
+use windows::Win32::System::Com::StructuredStorage::PROPVARIANT;
 use windows::Win32::System::Com::{CoCreateInstance, CLSCTX_INPROC_SERVER};
+use windows::Win32::System::Variant::VT_CLSID;
 
 use super::gpu::{Gpu, Surface, FORMAT};
 use super::{Health, RenderOptions, Renderer};
@@ -66,6 +68,8 @@ impl IMFMediaEngineNotify_Impl for Notify_Impl {
 /// An open video file with its decoder.
 struct Engine {
     engine: IMFMediaEngine,
+    /// The sound track that is switched off.
+    silenced: Cell<Option<u32>>,
     _manager: IMFDXGIDeviceManager,
     signals: Arc<Signals>,
 }
@@ -91,13 +95,37 @@ impl Engine {
 
             let factory: IMFMediaEngineClassFactory = CoCreateInstance(&CLSID_MFMediaEngineClassFactory, None, CLSCTX_INPROC_SERVER)?;
             // From here on Drop shuts the engine down when something fails.
-            let e = Self { engine: factory.CreateInstance(0, &attrs)?, _manager: manager, signals };
+            let e = Self { engine: factory.CreateInstance(0, &attrs)?, silenced: Cell::new(None), _manager: manager, signals };
             e.engine.SetLoop(true)?;
             e.engine.SetAutoPlay(false)?;
             e.engine.SetMuted(true)?;
             e.engine.SetSource(&BSTR::from(path.to_string_lossy().as_ref()))?;
             Ok(e)
         }
+    }
+
+    /// Play the sound track of the file or leave it out. Muting alone keeps an
+    /// audio stream open and decodes what nobody hears.
+    fn select_sound(&self, on: bool) -> Result<()> {
+        if on == self.silenced.get().is_none() {
+            return Ok(());
+        }
+        let engine: IMFMediaEngineEx = self.engine.cast()?;
+        // SAFETY: plain calls on a live engine whose file is open.
+        unsafe {
+            if let Some(track) = self.silenced.take() {
+                engine.SetStreamSelection(track, true)?;
+                return engine.ApplyStreamSelections();
+            }
+            for i in 0..engine.GetNumberOfStreams()? {
+                if is_audio(&engine.GetStreamAttribute(i, &MF_MT_MAJOR_TYPE)?) && engine.GetStreamSelection(i)?.as_bool() {
+                    engine.SetStreamSelection(i, false)?;
+                    self.silenced.set(Some(i));
+                    return engine.ApplyStreamSelections();
+                }
+            }
+        }
+        Ok(())
     }
 
     /// Time stamp of a frame that has not been shown yet.
@@ -143,6 +171,15 @@ impl Drop for Engine {
         unsafe {
             let _ = self.engine.Shutdown();
         }
+    }
+}
+
+/// Whether the major type of a stream is audio.
+fn is_audio(major: &PROPVARIANT) -> bool {
+    // SAFETY: the type says which member of the union is set.
+    unsafe {
+        let v = &major.Anonymous.Anonymous;
+        v.vt == VT_CLSID && v.Anonymous.puuid.as_ref().is_some_and(|id| *id == MFMediaType_Audio)
     }
 }
 
@@ -288,6 +325,9 @@ impl Stream {
             return;
         }
         let play = wish >= Wish::Picture;
+        if let Err(e) = e.select_sound(!s.sound.0 && s.sound.1 > 0.0) {
+            log::warn!("video sound: {e}");
+        }
         // SAFETY: plain calls on a live engine.
         unsafe {
             let _ = e.engine.SetMuted(s.sound.0 || wish != Wish::Play);
