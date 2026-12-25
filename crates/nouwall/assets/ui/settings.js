@@ -2,61 +2,12 @@
 import { resLabel } from './logic.js';
 import { $, $$, actions, applyStrings, call, entry, esc, icon, on, run, store, t, titleOf, toast, ui, wallpaperOptions } from './page.js';
 import { backAttr, refreshPreview, thumbHtml } from './preview.js';
-import { apply, renderLibrary } from './library.js';
+import { renderLibrary } from './library.js';
+import { renderMonitors } from './monitors.js';
 import { renderPlaylists } from './playlists.js';
 import { renderSettings, saveGeneral } from './prefs.js';
 
 const TABS = ['library', 'playlists', 'monitors', 'hardware', 'settings', 'about'];
-let selMonitor = null;
-
-// ---------- monitors ----------
-function renderMonitors() {
-  const ms = ui.state.monitors;
-  const map = $('#layoutMap');
-  if (!ms.length) { map.innerHTML = ''; $('#monitors').innerHTML = `<div class="empty">${icon('monitor')}${esc(t('mon.none'))}</div>`; return; }
-  // Diagram drawn to scale inside the map box.
-  const minX = Math.min(...ms.map(m => m.x)), minY = Math.min(...ms.map(m => m.y));
-  const maxX = Math.max(...ms.map(m => m.x + m.width)), maxY = Math.max(...ms.map(m => m.y + m.height));
-  const W = map.clientWidth || 600, H = map.clientHeight || 220, pad = 24;
-  const k = Math.min((W - pad * 2) / (maxX - minX), (H - pad * 2) / (maxY - minY));
-  const ox = (W - (maxX - minX) * k) / 2, oy = (H - (maxY - minY) * k) / 2;
-  map.innerHTML = ms.map(m => {
-    const e = entry(m.wallpaper);
-    return `<div class="mon-box${selMonitor === m.index ? ' sel' : ''}" data-mon="${m.index}" title="${esc(t('lib.monitorN', { n: m.index + 1 }))}" ${backAttr(e, `left:${ox + (m.x - minX) * k + 2}px;top:${oy + (m.y - minY) * k + 2}px;width:${m.width * k - 4}px;height:${m.height * k - 4}px`)}>
-      <span class="num">${m.index + 1}</span><span class="cap">${m.width}×${m.height}${e ? ' · ' + esc(titleOf(e)) : ''}</span></div>`;
-  }).join('');
-  $('#monitors').innerHTML = ms.map(m => {
-    const e = entry(m.wallpaper);
-    const status = m.paused ? `<span class="chip warn">${icon('pause')}${esc(t('pause.' + m.paused))}</span>` : `<span class="chip ok">${icon('play')}${esc(t('mon.running'))}</span>`;
-    const name = t('lib.monitorN', { n: m.index + 1 }) + (m.primary ? ' · ' + t('mon.primary') : '');
-    return `<div class="panel mon-card${selMonitor === m.index ? ' sel' : ''}" data-mon="${m.index}">
-      <div class="mon-head"><div class="num">${m.index + 1}</div><div class="t"><h3>${esc(name)}</h3><span title="${esc(m.status || '')}">${esc(m.status || t('mon.noRenderer'))}</span></div>${status}</div>
-      <div class="specs">
-        <div class="spec"><div class="k">${esc(t('mon.res'))}</div><div class="v">${m.width}×${m.height}</div></div>
-        <div class="spec"><div class="k">${esc(t('mon.refresh'))}</div><div class="v">${m.refresh_hz} Hz</div></div>
-        <div class="spec wide"><div class="k">${esc(t('mon.device'))}</div><div class="v mono" title="${esc(m.device)}">${esc(m.device || '-')}</div></div>
-      </div>
-      <div class="mon-wp">
-        ${e ? thumbHtml(e, false) : `<div class="thumb">${icon('monitor')}</div>`}
-        <div class="t"><b title="${esc(titleOf(e))}">${e ? esc(titleOf(e)) : `<span class="muted">${esc(t('mon.noWallpaper'))}</span>`}</b>
-          <select data-assign="${m.index}" aria-label="${esc(name)}">${wallpaperOptions(m.wallpaper, t('mon.pick'))}</select></div>
-      </div>
-    </div>`;
-  }).join('');
-}
-$('#monitors').addEventListener('change', ev => {
-  const s = ev.target.closest('select[data-assign]');
-  if (s && s.value) apply(s.value, s.dataset.assign);
-});
-const pickMonitor = ev => {
-  const b = ev.target.closest('[data-mon]');
-  if (!b || ev.target.closest('select')) return;
-  selMonitor = Number(b.dataset.mon);
-  renderMonitors();
-};
-$('#layoutMap').addEventListener('click', pickMonitor);
-$('#monitors').addEventListener('click', pickMonitor);
-new ResizeObserver(() => { if (ui.state && ui.tab === 'monitors') renderMonitors(); }).observe($('#layoutMap'));
 
 // ---------- hardware ----------
 function renderHardware() {

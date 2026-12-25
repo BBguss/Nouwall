@@ -10,6 +10,9 @@ const plan = () => drafts.get(shown) || editable(saved(shown));
 const changed = i => drafts.has(i) && JSON.stringify(planOf(drafts.get(i))) !== JSON.stringify(planOf(editable(saved(i))));
 const now = () => { const d = new Date(); return d.getHours() * 60 + d.getMinutes(); };
 
+/** Open the screen with one monitor. */
+export function openPlaylist(i) { shown = i; actions.tab({ dataset: { tab: 'playlists' } }); }
+
 export function renderPlaylists() {
   const ms = ui.state.monitors, box = $('#tab-playlists');
   if (!ms.length) { box.innerHTML = emptyHtml('monitor', '', t('mon.none')); return; }

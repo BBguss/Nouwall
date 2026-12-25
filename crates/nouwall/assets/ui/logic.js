@@ -233,3 +233,18 @@ export function hotkeyText(keys) {
   const order = ['Ctrl', 'Alt', 'Shift', 'Win'], rank = p => order.indexOf(p) + 1 || 9;
   return parts.sort((a, b) => rank(a) - rank(b)).join(' + ');
 }
+
+// ---------- monitors ----------
+/** The rectangle around all monitors. */
+export function totalArea(ms) {
+  const x = Math.min(...ms.map(m => m.x)), y = Math.min(...ms.map(m => m.y));
+  return { x, y, width: Math.max(...ms.map(m => m.x + m.width)) - x, height: Math.max(...ms.map(m => m.y + m.height)) - y };
+}
+export function hzRange(ms) {
+  const all = ms.map(m => m.refresh_hz), low = Math.min(...all), high = Math.max(...all);
+  return low === high ? `${low} Hz` : `${low} - ${high} Hz`;
+}
+/** Every monitor shows the same wallpaper and none has a plan that changes it. */
+export function sameEverywhere({ monitors, page }) {
+  return monitors.length > 1 && !!monitors[0].wallpaper && monitors.every((m, i) => m.wallpaper === monitors[0].wallpaper && page.monitors[i].plan.mode === 'off');
+}

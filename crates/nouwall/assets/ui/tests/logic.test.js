@@ -171,3 +171,18 @@ test('hotkeys are shown in one way', () => {
   assert.equal(L.hotkeyText('win+p'), 'Win + P');
   assert.equal(L.hotkeyText(''), '');
 });
+
+test('the monitors as one area', () => {
+  const ms = [{ x: 0, y: 0, width: 2560, height: 1440, refresh_hz: 144 }, { x: -1080, y: -240, width: 1080, height: 1920, refresh_hz: 60 }];
+  assert.deepEqual(L.totalArea(ms), { x: -1080, y: -240, width: 3640, height: 1920 });
+  assert.equal(L.hzRange(ms), '60 - 144 Hz');
+  assert.equal(L.hzRange([ms[0]]), '144 Hz');
+});
+
+test('the same on all monitors', () => {
+  const state = (a, b, mode = 'off') => ({ monitors: [{ wallpaper: a }, { wallpaper: b }], page: { monitors: [{ plan: { mode: 'off' } }, { plan: { mode } }] } });
+  assert.equal(L.sameEverywhere(state('x', 'x')), true);
+  assert.equal(L.sameEverywhere(state('x', 'y')), false);
+  assert.equal(L.sameEverywhere(state(null, null)), false);
+  assert.equal(L.sameEverywhere(state('x', 'x', 'time')), false, 'it changes later');
+});

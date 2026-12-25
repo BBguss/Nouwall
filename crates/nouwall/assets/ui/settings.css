@@ -470,7 +470,10 @@ pre.code.src span.ln.note { color: var(--crit); }
 .now .t { flex: 1; min-width: 0; } .now b { display: block; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .now span { color: var(--text-3); font-size: 12.5px; }
 
 /* monitors: one picture over all screens */
-.mon-box img { position: absolute; max-width: none; pointer-events: none; }
+.mon-box { padding: 0; font: inherit; }
+.mon-box .mon-part { position: absolute; background: center / cover no-repeat; pointer-events: none; }
+.mon-wp .t small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+div.mon-box { cursor: default; } div.mon-box:hover { border-color: var(--line-3); box-shadow: none; }
 .mon-box .num, .mon-box .cap { z-index: 1; }
 .panel-h .seg { margin-left: auto; }
 .panel-h.wrap { flex-wrap: wrap; }
