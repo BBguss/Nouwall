@@ -1661,7 +1661,8 @@ impl App {
         steps.done("wallpapers closed");
         self.tray = None;
         steps.done("tray icon removed");
-        if !saved {
+        // The desktop goes away with the session.
+        if !saved && !self.ending {
             desktop::redraw(self.desktop);
             steps.done(match quit::within(REPAINT_LIMIT, stills::set_again) {
                 Some(true) => "desktop shows its picture again",
