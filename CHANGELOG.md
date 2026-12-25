@@ -33,7 +33,7 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Speed (0.25x to 4x) and start and end of a video, changed while it plays. The cut part loops.
 - A new wallpaper fades in over one second, or over the time set for the playlist. It can be switched off, and does not happen on battery or on low-tier devices. In every case the old wallpaper stays until the new one has a picture, so the desktop no longer turns black in between.
 - One wallpaper over all monitors together (`span` in the settings). It is the wallpaper of the primary monitor, and it pauses when every monitor is covered.
-- Shaders can react to the sound the computer plays: `iAudio` has levels for bass, mid, treble and everything, and a channel with `source = "audio"` has the spectrum and waveform. It is off by default, listens only while such a shader is visible, and stores nothing.
+- Shaders can react to the sound the computer plays: `iAudio` has levels for bass, mid, treble and everything, and a channel with `source = "audio"` has the loudness of 512 frequency bands. The sound itself is never handed to a shader. It is off by default, listens only while such a shader is visible, and stores nothing.
 - The library screen has search, tags, favourites, sorting and kinds, a menu for each wallpaper, small previews of every wallpaper, and shows how far an import is.
 - A Playlists screen with one plan per monitor: change by interval, by time of day or with the Windows theme. Drag or use the arrow keys to change the order; Save applies it.
 - Tabs next to the preview for the parameters, colours, speed, cut and position of a wallpaper. Changes show in the preview first and on the desktop after Save.

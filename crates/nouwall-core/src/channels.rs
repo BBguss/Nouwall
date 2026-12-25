@@ -20,7 +20,7 @@ use crate::safe_path;
 use crate::tr;
 
 pub const COUNT: usize = 4;
-/// `source` value for the sound spectrum (512x2: spectrum, then waveform).
+/// `source` value for the sound spectrum (512x2, see `sound`).
 pub const AUDIO: &str = "audio";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
