@@ -24,7 +24,7 @@ pub struct Moment {
     pub programs: Programs,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase", tag = "kind")]
 pub enum Source {
     /// Nothing is configured for this monitor.
