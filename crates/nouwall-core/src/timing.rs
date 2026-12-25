@@ -250,6 +250,66 @@ impl PlayClock {
     }
 }
 
+/// `iTime` and `iFrame` of a shader. Shaders get the time in single precision, whose
+/// steps grow until movement is no longer smooth. So the time starts over: after
+/// a pause when it is late enough, where a jump is hard to see, and at last
+/// without one.
+#[derive(Debug)]
+pub struct ShaderClock {
+    clock: PlayClock,
+    frame: i32,
+}
+
+impl ShaderClock {
+    /// From here on a pause starts over. Steps are 1 ms at this time.
+    const LATE: Duration = Duration::from_secs(4 * 3600);
+
+    pub fn new(now: Instant) -> Self {
+        Self { clock: PlayClock::new(now), frame: 0 }
+    }
+
+    /// Start over without a pause at about nine hours, where steps reach 2 ms.
+    /// `sin(iTime * x)` has no jump there when `x` has at most two decimals.
+    fn lap() -> Duration {
+        Duration::from_secs_f64(5200.0 * std::f64::consts::TAU)
+    }
+
+    /// Count from `now`. A pause stays a pause.
+    pub fn begin(&mut self, now: Instant) {
+        let paused = self.is_paused();
+        *self = Self::new(now);
+        self.clock.set_paused(now, paused);
+    }
+
+    pub fn set_paused(&mut self, now: Instant, paused: bool) {
+        self.clock.set_paused(now, paused);
+        if !paused && self.clock.elapsed(now) >= Self::LATE {
+            self.begin(now);
+        }
+    }
+
+    pub fn is_paused(&self) -> bool {
+        self.clock.is_paused()
+    }
+
+    /// Frames since the start.
+    pub fn frames(&self) -> i32 {
+        self.frame
+    }
+
+    /// Time and number of the frame drawn now.
+    pub fn next_frame(&mut self, now: Instant) -> (f32, i32) {
+        let lap = Self::lap();
+        while self.clock.elapsed(now) >= lap {
+            self.clock.lost += lap;
+            self.frame = 0;
+        }
+        let frame = self.frame;
+        self.frame = frame.wrapping_add(1);
+        (self.clock.elapsed(now).as_secs_f32(), frame)
+    }
+}
+
 /// Shadertoy's `iDate`: year, month counted from 0, day of the month counted
 /// from 1, and seconds since local midnight. `month` is 1 to 12.
 pub fn shader_date(year: u16, month: u16, day: u16, since_midnight: Duration) -> [f32; 4] {
@@ -261,6 +321,53 @@ mod tests {
     use super::*;
 
     const SEC: Duration = Duration::from_secs(1);
+
+    #[test]
+    fn shader_time_stays_fine_for_days() {
+        let t = Instant::now();
+        let mut c = ShaderClock::new(t);
+        let frame = Duration::from_micros(6944);
+        for hour in 0..100 {
+            let now = t + hour * 3600 * SEC;
+            let ((a, _), (b, _)) = (c.next_frame(now), c.next_frame(now + frame));
+            assert!((0.0..32768.0).contains(&a), "{a} after {hour} h");
+            assert!((b - a - 0.006944).abs() < 0.002, "a step of {} after {hour} h", b - a);
+        }
+    }
+
+    #[test]
+    fn shader_time_goes_over_the_wrap_without_a_jump_in_sines() {
+        let t = Instant::now();
+        let end = t + ShaderClock::lap();
+        for speed in [0.01, 0.35, 1.0, 2.0, 7.25] {
+            let mut c = ShaderClock::new(t);
+            let (before, one) = c.next_frame(end - Duration::from_millis(1));
+            let (after, two) = c.next_frame(end + Duration::from_millis(1));
+            assert!(before > 32_000.0 && after < 0.01, "{before} {after}");
+            assert_eq!((one, two, c.next_frame(end + SEC).1), (0, 0, 1), "frames are counted from the start again");
+            let wave = |time: f32| (f64::from(time) * speed).sin();
+            assert!((wave(before) - wave(after)).abs() < 0.04, "a jump at speed {speed}");
+        }
+    }
+
+    #[test]
+    fn a_late_pause_starts_the_shader_over() {
+        let t = Instant::now();
+        let mut c = ShaderClock::new(t);
+        c.next_frame(t);
+        c.set_paused(t + 100 * SEC, true);
+        c.set_paused(t + 200 * SEC, false);
+        assert_eq!(c.next_frame(t + 201 * SEC), (101.0, 1), "an early one goes on");
+        let late = t + 5 * 3600 * SEC;
+        c.set_paused(late, true);
+        assert_eq!(c.frames(), 2, "nothing changes during the pause");
+        c.set_paused(late + 9 * SEC, false);
+        assert_eq!(c.next_frame(late + 10 * SEC), (1.0, 0));
+        c.set_paused(late + 20 * SEC, true);
+        c.begin(late + 30 * SEC);
+        assert!(c.is_paused());
+        assert_eq!(c.next_frame(late + 40 * SEC), (0.0, 0));
+    }
 
     #[test]
     fn the_play_clock_stands_still_during_a_pause() {

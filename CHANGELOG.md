@@ -80,6 +80,7 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - A typo in `config.toml` no longer resets all settings: the last working settings stay active, the settings window says which line is wrong, and a broken file is always kept as `config.toml.bak` before it is replaced.
 - Shaders that use `iDate` get the real local date and time.
 - Wallpapers keep moving while the import dialog is open and while files are copied. A failed import leaves nothing behind in the library.
+- Shaders stay smooth when they run for days: `iTime` starts over now and then, see the README.
 - Wallpapers keep moving while the settings window loads pictures and videos from a slow drive.
 - The settings window fits small and scaled screens, and keeps its size when it moves to a monitor with another scale.
 - Dialogs in the settings window work with the keyboard: focus stays inside and starts on the safe choice, Escape cancels, Enter adds a web page.

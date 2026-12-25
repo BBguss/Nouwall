@@ -13,7 +13,7 @@ use nouwall_core::shader::{Reads, CHANNELS};
 use nouwall_core::shader_source::{assemble, Extras, FrameUniforms};
 use nouwall_core::sound::Sound;
 use nouwall_core::stats::{FrameMeter, FrameStats};
-use nouwall_core::timing::shader_date;
+use nouwall_core::timing::{shader_date, ShaderClock};
 use nouwall_core::{tr, Adjust, Display, Governor, Kind, Manifest, Param, ShaderLang, Values};
 use windows::Win32::Foundation::{HWND, POINT};
 use windows::Win32::Graphics::Direct3D11::{ID3D11Buffer, ID3D11PixelShader};
@@ -87,12 +87,9 @@ pub struct ShaderRenderer {
     cursor_moved: Instant,
     /// Time the app thread spent on the frame the GPU is working on.
     cpu_time: Duration,
-    start: Instant,
+    clock: ShaderClock,
     last: Instant,
     next: Instant,
-    paused_at: Option<Instant>,
-    paused_total: Duration,
-    frame: i32,
     meter: FrameMeter,
 }
 
@@ -147,12 +144,9 @@ impl ShaderRenderer {
             cursor: (0, 0),
             cursor_moved: now,
             cpu_time: Duration::ZERO,
-            start: now,
+            clock: ShaderClock::new(now),
             last: now,
             next: now,
-            paused_at: None,
-            paused_total: Duration::ZERO,
-            frame: 0,
             meter: FrameMeter::default(),
         })
     }
@@ -207,8 +201,8 @@ impl ShaderRenderer {
 
     /// Time starts with the first frame.
     fn begin(&mut self, now: Instant) {
-        (self.start, self.last, self.next, self.paused_total) = (now, now, now, Duration::ZERO);
-        self.paused_at = self.paused_at.map(|_| now);
+        self.clock.begin(now);
+        (self.last, self.next) = (now, now);
     }
 
     fn apply_scale(&mut self) {
@@ -231,8 +225,8 @@ impl ShaderRenderer {
         self.blur.as_ref().map_or_else(|| self.surface.target().map_err(|e| e.to_string()), |b| Ok(b.target().clone()))
     }
 
-    fn uniforms(&self, now: Instant, (width, height): (u32, u32)) -> FrameUniforms {
-        let time = (now - self.start).saturating_sub(self.paused_total).as_secs_f32();
+    fn uniforms(&mut self, now: Instant, (width, height): (u32, u32)) -> FrameUniforms {
+        let (time, frame) = self.clock.next_frame(now);
         let scale = width as f32 / self.size.0 as f32;
         let mouse_x = (self.cursor.0 - self.monitor_origin.0) as f32 * scale;
         let mouse_y = height as f32 - (self.cursor.1 - self.monitor_origin.1) as f32 * scale;
@@ -244,7 +238,7 @@ impl ShaderRenderer {
             time,
             mouse: [mouse_x, mouse_y, 0.0, 0.0],
             time_delta: (now - self.last).as_secs_f32(),
-            frame: self.frame,
+            frame,
             frame_rate: self.governor.quality().fps as f32,
             pad: 0.0,
             date: shader_date(t.wYear, t.wMonth, t.wDay, since_midnight),
@@ -295,7 +289,6 @@ impl ShaderRenderer {
         if !r.reads.animated() {
             self.meter.rest();
         }
-        self.frame = self.frame.wrapping_add(1);
         self.last = now;
         self.dirty = false;
         Ok(())
@@ -369,14 +362,13 @@ impl Renderer for ShaderRenderer {
 
     fn set_paused(&mut self, paused: bool) {
         let now = Instant::now();
-        match (paused, self.paused_at) {
-            (true, None) => {
-                self.paused_at = Some(now);
+        match (paused, self.clock.is_paused()) {
+            (true, false) => {
+                self.clock.set_paused(now, true);
                 self.meter.rest();
             }
-            (false, Some(at)) => {
-                self.paused_total += now - at;
-                self.paused_at = None;
+            (false, true) => {
+                self.clock.set_paused(now, false);
                 self.last = now;
                 self.next = now;
                 self.dirty = true;
@@ -393,7 +385,7 @@ impl Renderer for ShaderRenderer {
 
     fn rest(&mut self) {
         let has_textures = self.blur.is_some() || self.channels.iter().any(Option::is_some);
-        if self.paused_at.is_some() && self.ready() && self.loading.is_none() && has_textures {
+        if self.clock.is_paused() && self.ready() && self.loading.is_none() && has_textures {
             (self.blur, self.channels) = (None, Default::default());
             self.released = true;
         }
@@ -426,12 +418,12 @@ impl Renderer for ShaderRenderer {
                 return Some(now + COMPILE_POLL);
             }
             // After a pause it goes on where it was.
-            if self.frame == 0 {
+            if self.clock.frames() == 0 {
                 self.begin(now);
             }
         }
         // A wallpaper that starts paused still shows its first frame.
-        if self.gpu.is_lost() || (self.paused_at.is_some() && self.ready()) {
+        if self.gpu.is_lost() || (self.clock.is_paused() && self.ready()) {
             return None;
         }
         if now < self.next {
@@ -481,7 +473,7 @@ impl Renderer for ShaderRenderer {
     }
 
     fn wants_sound(&self) -> bool {
-        self.paused_at.is_none() && matches!(self.sound_inputs(), (c, levels) if levels || !c.is_empty())
+        !self.clock.is_paused() && matches!(self.sound_inputs(), (c, levels) if levels || !c.is_empty())
     }
 
     fn set_sound(&mut self, sound: &Sound) {
@@ -513,7 +505,7 @@ impl Renderer for ShaderRenderer {
     }
 
     fn ready(&self) -> bool {
-        self.frame != 0
+        self.meter.count() != 0
     }
 
     fn show_again(&self) {
@@ -525,7 +517,7 @@ impl Renderer for ShaderRenderer {
         match &self.stage {
             Stage::Failed(e) => tr!("error: {e}", "galat: {e}"),
             Stage::Ready(_) if !self.problems.is_empty() => self.problems.join("; "),
-            _ if self.paused_at.is_some() => tr!("paused", "dijeda"),
+            _ if self.clock.is_paused() => tr!("paused", "dijeda"),
             Stage::Compiling(_) => tr!("preparing the shader", "menyiapkan shader"),
             Stage::Ready(r) if !r.reads.animated() => tr!("still picture, scale {:.0}%", "gambar diam, skala {:.0}%", q.render_scale * 100.0),
             Stage::Ready(_) => tr!("{} fps, scale {:.0}%", "{} fps, skala {:.0}%", q.fps, q.render_scale * 100.0),
