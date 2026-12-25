@@ -254,6 +254,21 @@ function Get-GpuTime {
     $list
 }
 
+# Running totals of how fast the processor went while it worked, in percent of
+# its normal clock.
+function Get-Clock {
+    Read-Counters 'Win32_PerfRawData_Counters_ProcessorInformation' @('Name', 'PercentProcessorPerformance', 'PercentProcessorPerformance_Base') |
+        Where-Object Name -eq '_Total' | Select-Object -First 1
+}
+
+function Get-ClockPercent($First, $Last) {
+    if (-not $First -or -not $Last) { return $null }
+    $count = [double] $Last.PercentProcessorPerformance_Base - [double] $First.PercentProcessorPerformance_Base
+    if ($count -lt 0) { $count += 4294967296.0 } # a 32-bit counter that started again
+    if ($count -eq 0) { return $null }
+    [math]::Round(([double] $Last.PercentProcessorPerformance - [double] $First.PercentProcessorPerformance) / $count, 1)
+}
+
 # What the engine says about itself; 0.1.0 cannot.
 function Get-EngineStats {
     try {
@@ -270,6 +285,7 @@ function Measure-State([string] $Name) {
     $first = @{}; $last = @{}; $dwmFirst = 0.0; $dwmLast = 0.0
     $memory = @(); $begin = 0.0; $end = 0.0; $ids = @(); $switchesFirst = $null
     $gpuFirst = Get-GpuTime
+    $clockFirst = Get-Clock
     $watch = [Diagnostics.Stopwatch]::StartNew()
     while ($true) {
         $now = Get-Tree $script:Engine.Id
@@ -296,6 +312,7 @@ function Measure-State([string] $Name) {
     $switchesLast = [NouwallBench.Processes]::Switches($ids)
     $switchSeconds = $watch.Elapsed.TotalSeconds
     $gpuLast = Get-GpuTime
+    $clock = Get-ClockPercent $clockFirst (Get-Clock)
 
     $elapsed = $end - $begin
     $cpu = 0.0
@@ -329,6 +346,10 @@ function Measure-State([string] $Name) {
         seconds          = [math]::Round($elapsed / 1e7, 1)
         # 100 % is one processor core working all the time.
         cpu_percent      = [math]::Round(100 * $cpu / $elapsed, 2)
+        # The same work at the normal clock: a processor that runs slower needs
+        # more time for it.
+        cpu_percent_at_100_clock = if ($null -ne $clock) { [math]::Round($cpu / $elapsed * $clock, 2) } else { $null }
+        clock_percent    = $clock
         switches_per_s   = [math]::Round($switches / $switchSeconds, 1)
         gpu_3d_percent   = if ($gpuKnown) { Get-Type $gpu '^3D$' } else { $null }
         gpu_video_percent = if ($gpuKnown) { Get-Type $gpu '^Video' } else { $null }
@@ -444,7 +465,7 @@ function Enter-State([string] $Name) {
 
 # --- results ------------------------------------------------------------------
 
-$Columns = 'cpu_percent', 'switches_per_s', 'gpu_3d_percent', 'gpu_video_percent', 'gpu_other_percent', 'dwm_cpu_percent',
+$Columns = 'cpu_percent', 'cpu_percent_at_100_clock', 'clock_percent', 'switches_per_s', 'gpu_3d_percent', 'gpu_video_percent', 'gpu_other_percent', 'dwm_cpu_percent',
     'dwm_gpu_percent', 'private_mb', 'private_max_mb', 'working_set_mb', 'gpu_dedicated_mb', 'gpu_shared_mb', 'handles', 'gdi_objects',
     'user_objects', 'processes'
 
@@ -480,7 +501,7 @@ if ($Compare) {
         $y = $b.cases | Where-Object case -eq $x.case
         if (-not $y) { continue }
         foreach ($c in $Columns) {
-            if ($null -eq $x.PSObject.Properties[$c]) { continue }
+            if (-not ($x.PSObject.Properties[$c] -and $y.PSObject.Properties[$c])) { continue }
             $change = if ($x.$c -and $null -ne $y.$c) { '{0:+0;-0;0} %' -f (100 * ($y.$c - $x.$c) / $x.$c) } else { '' }
             [pscustomobject][ordered]@{ case = $x.case; value = $c; $a.nouwall = $x.$c; "$($b.nouwall) " = $y.$c; change = $change }
         }
