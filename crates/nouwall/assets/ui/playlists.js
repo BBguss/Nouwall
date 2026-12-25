@@ -1,6 +1,6 @@
 // The Playlists screen: what each monitor shows and when it changes.
 import { EVERY, KINDS, bySlot, clamp, dayParts, editable, freeTime, hhmm, kindOf, minutes, moveItem, planOf, withKind } from './logic.js';
-import { $, $$, KIND_ICON, actions, call, chip, dialog, emptyHtml, entry, esc, icon, kindName, monitorName, openMenu, redraw, run, segHtml, setRangeFill, settingRow, switchHtml, t, titleOf, toast, tx, ui, wallpaperOptions } from './page.js';
+import { $, $$, KIND_ICON, actions, call, chip, dialog, emptyHtml, entry, esc, icon, kindName, monitorName, openMenu, redraw, run, screens, segHtml, setRangeFill, settingRow, switchHtml, t, titleOf, toast, tx, ui, wallpaperOptions } from './page.js';
 import { backAttr, thumbHtml } from './preview.js';
 
 let shown = 0;                // index of the monitor on the screen
@@ -14,10 +14,10 @@ const now = () => { const d = new Date(); return d.getHours() * 60 + d.getMinute
 export function openPlaylist(i) { shown = i; actions.tab({ dataset: { tab: 'playlists' } }); }
 
 export function renderPlaylists() {
-  const ms = ui.state.monitors, box = $('#tab-playlists');
+  const ms = screens(), box = $('#tab-playlists');
   if (!ms.length) { box.innerHTML = emptyHtml('monitor', '', t('mon.none')); return; }
   shown = clamp(shown, 0, ms.length - 1);
-  for (const i of [...drafts.keys()]) if (!ms[i] || !changed(i)) drafts.delete(i);
+  for (const i of [...drafts.keys()]) if (!ui.state.monitors[i] || !changed(i)) drafts.delete(i);
   redraw(box, `${ms.length > 1 ? `<div class="pl-bar">${segHtml('data-a="plMonitor"', t('lib.target'), ms.map(m => [m.index, monitorName(m) + (changed(m.index) ? ' *' : '')]), shown)}</div>` : ''}
     <div class="pl-grid"><div class="panel" id="plMain">${mainHtml()}</div><div class="stack pl-side"><div class="panel">${whenHtml()}</div><div class="panel stage">${nowHtml()}</div></div></div>`);
   const fade = $('[data-pl="fade_seconds"]', box);
@@ -37,7 +37,7 @@ function mainHtml() {
   return `<div class="panel-h wrap"><div class="ico">${icon('playlist')}</div><div class="t"><h2>${esc(monitorName({ index: shown }))}</h2><p>${esc(summary(p))}</p></div>${p.kind !== 'theme' && any ? `<button type="button" class="btn sm" data-a="plAdd">${icon('plus')}${tx('pl.add')}</button>` : ''}${switchHtml('data-pl="on"', t('pl.use'), p.on)}</div>
     <div class="${p.on || !any && p.kind !== 'theme' ? '' : 'off-list'}">${p.kind === 'theme' ? themeHtml(p) : any ? (p.kind === 'time' ? dayHtml(p) + slotsHtml(p) : itemsHtml(p)) : emptyHtml('playlist', '', t('pl.empty'), `<button type="button" class="btn sm" data-a="plAdd">${icon('plus')}${tx('pl.add')}</button>`)}</div>
     ${others ? `<p class="hint">${tx('pl.others', { n: others })}</p>` : ''}
-    <div class="actionbar">${ui.state.monitors.length > 1 ? `<button type="button" class="btn ghost sm" data-a="plCopy" aria-haspopup="menu">${icon('copy')}${tx('pl.copy')}</button>` : ''}<span class="grow"></span>${dirty ? `<span class="dirty-dot">${tx('lib.unsaved')}</span>` : ''}<button type="button" class="btn ghost sm" data-a="plUndo"${dirty ? '' : ' disabled'}>${icon('rotate')}${tx('pl.undo')}</button><button type="button" class="btn primary" data-a="plSave"${dirty ? '' : ' disabled'}>${icon('check')}${tx('lib.save')}</button></div>`;
+    <div class="actionbar">${screens().length > 1 ? `<button type="button" class="btn ghost sm" data-a="plCopy" aria-haspopup="menu">${icon('copy')}${tx('pl.copy')}</button>` : ''}<span class="grow"></span>${dirty ? `<span class="dirty-dot">${tx('lib.unsaved')}</span>` : ''}<button type="button" class="btn ghost sm" data-a="plUndo"${dirty ? '' : ' disabled'}>${icon('rotate')}${tx('pl.undo')}</button><button type="button" class="btn primary" data-a="plSave"${dirty ? '' : ' disabled'}>${icon('check')}${tx('lib.save')}</button></div>`;
 }
 const about = (id, extra = '') => { const e = entry(id); return `${thumbHtml(e, false)}<div class="t"><b title="${esc(e ? titleOf(e) : id)}">${e ? esc(titleOf(e)) : tx('wp.gone', { id })}</b><span>${e ? esc(kindName(kindOf(e))) : ''}${extra}</span></div>`; };
 const removeButton = (k, id) => `<button type="button" class="btn ghost sm icon" data-a="plRemove" data-v="${k}" aria-label="${tx('pl.removeOne', { title: titleOf(entry(id)) || id })}" title="${tx('del.ok')}">${icon('x')}</button>`;
@@ -122,7 +122,7 @@ const sorted = list => [...list].sort((a, b) => KINDS.indexOf(kindOf(a)) - KINDS
 
 /** From the menu of a wallpaper: put it into the playlist of some monitors. */
 export function addToPlaylist(e) {
-  const ms = ui.state.monitors;
+  const ms = screens();
   const row = m => {
     const p = saved(m.index), usesList = p.mode === 'off' || p.mode === 'interval';
     return settingRow(monitorName(m), usesList ? t('pl.count', { n: p.items.length }) + (p.mode === 'off' ? ' · ' + t('pl.isOff') : '') : t('pl.otherKind'), switchHtml(`data-m="${m.index}"`, monitorName(m), usesList && p.items.includes(e.id), !usesList));

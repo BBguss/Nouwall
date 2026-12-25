@@ -1,13 +1,12 @@
 // The Performance tab: what the engine measures about itself, once a second and
 // only while the tab can be seen.
-import { chartScale, kindOf, linePath, measured } from './logic.js';
-import { $, actions, call, chip, entry, esc, icon, kindName, monitorName, redraw, t, titleOf, tx, ui, warnLine } from './page.js';
+import { CODECS, chartScale, kindOf, linePath, measured } from './logic.js';
+import { $, actions, call, chip, entry, esc, icon, kindName, monitorName, redraw, screens, spanned, t, titleOf, tx, ui, warnLine } from './page.js';
 
 const SECONDS = 60;
 let host = null, timer = 0;
 let last = null;              // the reading before, to compare with
-let lowered = [];
-let total = null;             // the whole engine, over the last second
+let wallpapers = [];          // what the engine says about each of them
 let chosen = 0;               // monitor in the chart
 const history = new Map();    // points of the last minute, by monitor
 let hover = null;             // seconds ago the pointer or the arrow keys are at
@@ -24,7 +23,7 @@ export function renderPerformance(el) {
 /** Forgets everything; the next visit starts with a new minute. */
 export function stopPerformance() {
   clearTimeout(timer);
-  timer = 0; host = null; last = null; total = null; history.clear();
+  timer = 0; host = null; last = null; history.clear();
 }
 async function tick() {
   if (!visible()) { clearTimeout(timer); timer = 0; last = null; return; }
@@ -32,14 +31,13 @@ async function tick() {
   const reading = await call('performance').catch(() => null);
   if (!reading || !visible()) return;
   const now = { at: performance.now(), ...reading.stats };
-  const step = last && measured(last, now, ui.state.hardware.logical_cpus);
-  lowered = reading.lowered;
+  const step = last && measured(last, now);
+  wallpapers = reading.wallpapers;
   last = now;
   if (step) {
-    total = step.cpu;
-    for (const m of ui.state.monitors) {
+    for (const m of screens()) {
       const list = history.get(m.index) || [];
-      list.push({ at: now.at, ...(step.monitors[m.index] || { ms: null, fps: 0, late: 0, frames: 0 }) });
+      list.push({ at: now.at, ...(step[m.index] || { ms: null, fps: 0, late: 0, frames: 0 }) });
       history.set(m.index, list.filter(p => now.at - p.at <= SECONDS * 1000 + 500));
     }
   }
@@ -50,10 +48,15 @@ document.addEventListener('visibilitychange', () => { if (visible() && !timer) t
 const num = (n, digits = 1) => n.toLocaleString(ui.lang, { minimumFractionDigits: digits, maximumFractionDigits: digits });
 const mb = bytes => `${num(bytes / 1048576, 0)} MB`;
 const frames = i => last && last.frames.find(f => f.monitor === i);
+const about = i => wallpapers.find(w => w.monitor === i);
+function kindText(m, e) {
+  const { decoder } = about(m.index) || {};
+  return decoder ? `${kindName(kindOf(e))}, ${t(decoder.hardware ? 'perf.onGpu' : 'perf.onCpu', { codec: CODECS[decoder.codec] })}` : kindName(kindOf(e));
+}
 const why = m => (m.paused === 'app' && m.showing && m.showing.paused_by ? t('perf.byApp', { program: m.showing.paused_by }) : t('pause.' + m.paused));
 
 function draw() {
-  if (chosen >= ui.state.monitors.length) chosen = 0;
+  if (chosen >= screens().length) chosen = 0;
   redraw($('#perfNow', host), nowHtml());
   redraw($('#perfWhy', host), whyHtml());
   drawChart();
@@ -62,20 +65,20 @@ function row(m) {
   const e = entry(m.wallpaper), f = frames(m.index), late = (history.get(m.index) || []).reduce((n, p) => n + p.late, 0), dash = '<span class="muted">-</span>';
   const moves = f && f.target_fps > 0;
   const cells = m.paused || !f ? [dash, dash, dash] : moves ? [`${num(f.fps)} <small>${tx('perf.of', { n: num(f.target_fps, 0) })}</small>`, `${num(f.average_ms)} ms`, `${num(f.work_ms)} ms`] : [tx('perf.still'), dash, dash];
-  return `<tr data-row class="${m.index === chosen ? 'sel' : ''}" data-a="perfRow" data-v="${m.index}"><td>${m.index + 1}</td><td><button type="button" class="rowbtn" data-a="perfRow" data-v="${m.index}" aria-pressed="${m.index === chosen}" title="${tx('perf.show')}">${e ? esc(titleOf(e)) : tx('mon.noWallpaper')}</button><small>${e ? esc(kindName(kindOf(e))) : ''}</small></td>
+  return `<tr data-row class="${m.index === chosen ? 'sel' : ''}" data-a="perfRow" data-v="${m.index}"><td>${spanned() ? tx('perf.all') : m.index + 1}</td><td><button type="button" class="rowbtn" data-a="perfRow" data-v="${m.index}" aria-pressed="${m.index === chosen}" title="${tx('perf.show')}">${e ? esc(titleOf(e)) : tx('mon.noWallpaper')}</button><small>${e ? esc(kindText(m, e)) : ''}</small></td>
     <td>${m.paused ? chip(t('pause.' + m.paused), 'pause', 'warn') : e ? chip(t('mon.running'), 'play', 'ok') : dash}</td>${cells.map(c => `<td>${c}</td>`).join('')}<td>${f && f.width ? `${f.width}×${f.height}` : dash}</td><td>${f && moves ? num(late, 0) : dash}</td></tr>`;
 }
 function nowHtml() {
-  const web = ui.state.monitors.some(m => entry(m.wallpaper)?.kind === 'web');
-  const sum = !last ? t('perf.wait') : t('perf.total', { cpu: total === null ? '...' : num(total), memory: mb(last.private_bytes), video: mb(last.video_memory) });
+  const web = screens().some(m => entry(m.wallpaper)?.kind === 'web');
+  const sum = !last ? t('perf.wait') : t('perf.total', { cpu: num(last.cpu_percent), memory: mb(last.private_bytes), video: mb(last.video_memory) });
   const th = ['mon', 'wallpaper', 'state', 'fps', 'time', 'work', 'size', 'late'].map(k => `<th scope="col"${k === 'work' || k === 'late' ? ` title="${tx(`perf.col.${k}.hint`)}"` : ''}>${tx('perf.col.' + k)}</th>`).join('');
   return `<div class="panel-h"><div class="ico">${icon('activity')}</div><div class="t"><h2>${tx('perf.now')}</h2><p>${esc(sum)}</p></div></div>
-    <div class="tbl-wrap" data-keep-scroll><table class="matrix perf"><thead><tr>${th}</tr></thead><tbody>${ui.state.monitors.map(row).join('')}</tbody></table></div>${web ? `<p class="hint">${tx('perf.web')}</p>` : ''}`;
+    <div class="tbl-wrap" data-keep-scroll><table class="matrix perf"><thead><tr>${th}</tr></thead><tbody>${screens().map(row).join('')}</tbody></table></div>${web ? `<p class="hint">${tx('perf.web')}</p>` : ''}`;
 }
 
 // ---------- why it is paused or slow ----------
 function whyHtml() {
-  const out = [], ms = ui.state.monitors, names = list => list.map(monitorName).join(', ');
+  const out = [], ms = screens(), names = list => list.map(monitorName).join(', ');
   const button = (a, text, v = '') => `<button type="button" class="btn sm" data-a="${a}" data-v="${esc(v)}">${esc(text)}</button>`;
   if (ui.state.paused) out.push(warnLine('warn', t('perf.allPaused'), t('perf.allPaused.text'), button('pause', t('resume'))));
   else {
@@ -92,7 +95,7 @@ function whyHtml() {
       const known = e.warnings.find(w => w.severity !== 'info');
       out.push(warnLine('critical', t('perf.slow', { monitor: monitorName(m) }), known ? `${heavy} ${known.message}` : heavy, button('openWallpaper', t('perf.open'), e.id)));
     }
-    if (lowered.includes(m.index)) out.push(warnLine('info', t('perf.lowered', { monitor: monitorName(m) }), t('perf.lowered.text', { size: `${f.width}×${f.height}`, fps: num(f.target_fps, 0) })));
+    if ((about(m.index) || {}).lowered) out.push(warnLine('info', t('perf.lowered', { monitor: monitorName(m) }), t('perf.lowered.text', { size: `${f.width}×${f.height}`, fps: num(f.target_fps, 0) })));
   }
   for (const p of ui.state.problems || []) out.push(warnLine('critical', t('perf.problem'), p));
   if (!out.length) out.push(warnLine('ok', t('perf.fine'), t(ui.state.config.general.auto_downgrade ? 'perf.fine.auto' : 'perf.fine.manual')));
@@ -101,7 +104,7 @@ function whyHtml() {
 
 // ---------- the chart ----------
 function drawChart() {
-  const m = ui.state.monitors[chosen], el = $('#perfChart', host);
+  const m = screens()[chosen], el = $('#perfChart', host);
   if (!m) { el.innerHTML = ''; return; }
   const e = entry(m.wallpaper), f = frames(chosen), all = history.get(chosen) || [], points = all.filter(p => p.ms !== null);
   $('#perfHead', host).innerHTML = `<div class="panel-h"><div class="ico">${icon('clock')}</div><div class="t"><h2>${tx('perf.chart', { monitor: monitorName(m) })}</h2><p>${e ? esc(titleOf(e)) + ', ' : ''}${tx('perf.minute')}</p></div></div>`;

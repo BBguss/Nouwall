@@ -1,6 +1,6 @@
 // The Library screen: the list, what can be done with a wallpaper, and import.
 import { KINDS, cleanTag, find, kindOf, resLabel, tagCounts } from './logic.js';
-import { $, $$, KIND_ICON, SEV_ICON, actions, activeOn, call, chip, descOf, dialog, emptyHtml, entry, esc, icon, kindName, monitorName, on, openMenu, redraw, run, store, t, titleOf, toast, tx, ui, warnLine } from './page.js';
+import { $, $$, KIND_ICON, SEV_ICON, actions, activeOn, call, chip, descOf, dialog, emptyHtml, entry, esc, icon, kindName, monitorName, on, openMenu, primary, redraw, run, screens, spanned, store, t, titleOf, toast, tx, ui, warnLine } from './page.js';
 import { forgetThumb, thumbHtml } from './preview.js';
 import { addToPlaylist } from './playlists.js';
 import { hasEdits, openTab, renderStage, saveDraft } from './tune.js';
@@ -74,7 +74,7 @@ export function select(id) {
 export async function apply(id, monitor, force = false) {
   if (id === ui.selected && hasEdits() && !(await saveDraft())) return;
   try {
-    const r = await call('apply', { id, monitor: monitor === 'all' || monitor === '' || monitor == null ? 'all' : Number(monitor), force });
+    const r = await call('apply', { id, monitor: spanned() ? primary().index : monitor === 'all' || monitor === '' || monitor == null ? 'all' : Number(monitor), force });
     if (!r.applied) return askApply(id, monitor, r.warnings);
     toast(t('toast.applied', { title: titleOf(entry(id)) || id }));
   } catch (err) { toast(err.message, true); }
@@ -93,7 +93,7 @@ on('confirm', p => askApply(p.id, p.monitor, p.warnings));
 
 // ---------- one wallpaper ----------
 function wallpaperMenu(at, id) {
-  const e = entry(id), ms = ui.state.monitors;
+  const e = entry(id), ms = screens();
   if (!e) return;
   openMenu(at, [
     ['check', t('lib.apply'), () => apply(id, 'all'), ms.length > 1 ? { small: t('menu.onAll') } : {}],

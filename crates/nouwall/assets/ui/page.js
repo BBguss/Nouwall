@@ -56,9 +56,13 @@ export const titleOf = e => (e ? builtinText(e, 'title') : '');
 export const descOf = e => builtinText(e, 'description');
 
 export const entry = id => (id && ui.state ? ui.state.library.find(e => e.id === id) : undefined);
-export const monitorName = m => t('lib.monitorN', { n: m.index + 1 });
+/** One wallpaper covers all monitors. The engine then follows the primary one. */
+export const spanned = () => ui.state.config.general.span && ui.state.monitors.length > 1;
+/** The monitors that can have a wallpaper of their own. */
+export const screens = () => (spanned() ? [primary()] : ui.state.monitors);
+export const monitorName = m => (spanned() ? t('lib.allMonitors') : t('lib.monitorN', { n: m.index + 1 }));
 export const primary = () => ui.state.monitors.find(m => m.primary) || ui.state.monitors[0] || { index: 0, width: 1920, height: 1080, x: 0, y: 0 };
-export const activeOn = id => ui.state.monitors.filter(m => m.wallpaper === id);
+export const activeOn = id => screens().filter(m => m.wallpaper === id);
 /** Options of a select with wallpapers; a wallpaper that is gone stays visible as such. */
 export function wallpaperOptions(value, empty) {
   const opts = [...ui.state.library].sort((a, b) => titleOf(a).localeCompare(titleOf(b))).map(e => `<option value="${esc(e.id)}"${e.id === value ? ' selected' : ''}>${esc(titleOf(e))}</option>`);

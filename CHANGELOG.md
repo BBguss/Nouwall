@@ -56,7 +56,7 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Nouwall wakes up less often. Windows reports when other windows and the power source change, so there is one check per second instead of two, one in five seconds while you paused the wallpapers, and one per minute while the session is locked or the display is off. While every wallpaper is paused and the settings window is closed, it runs in the efficiency mode of Windows.
 - When video memory or main memory runs short, Nouwall draws shaders with fewer pixels, releases the decoders of paused videos at once and lets web pages use less.
 - Nouwall starts with less work: the wallpaper comes before the tray icon, the hardware check opens the graphics card once instead of three times, and Media Foundation is only loaded when the library has a video, away from the wallpaper.
-- The Monitors screen shows one wallpaper per monitor or the same on all of them.
+- The Monitors screen has a choice of one wallpaper per monitor, the same on all of them, or one picture across all of them.
 - Small text, focus marks and the keyboard order of the settings window are easier to follow, and messages are announced to screen readers.
 - Importing a folder uses its own `wallpaper.toml` when it has one. A folder with a single video or shader can be imported too.
 

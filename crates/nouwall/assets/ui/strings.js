@@ -146,6 +146,7 @@ export const STRINGS = {
     'src.reloaded': 'Reloaded without errors at {time}',
     'pl.fade': 'Cross-fade', 'pl.fade.sub': 'Blend the old wallpaper into the new one', 'pl.fade.off': 'Switched off in Settings', 'pl.fadeTime': 'Fade time',
     'set.crossfade': 'Cross-fade between wallpapers', 'set.crossfade.sub': 'Never on battery or on low-tier devices',
+    'perf.onGpu': '{codec} on the graphics card', 'perf.onCpu': '{codec} on the processor', 'perf.all': 'All',
   },
   id: {
     'brand.sub': 'Live wallpaper', 'nav.label': 'Navigasi', 'nav.menu': 'Menu', loading: 'Memuat...',
@@ -291,6 +292,7 @@ export const STRINGS = {
     'src.reloaded': 'Dimuat ulang tanpa kesalahan pukul {time}',
     'pl.fade': 'Transisi halus', 'pl.fade.sub': 'Wallpaper lama berbaur ke yang baru', 'pl.fade.off': 'Dimatikan di Pengaturan', 'pl.fadeTime': 'Lama transisi',
     'set.crossfade': 'Transisi halus antar wallpaper', 'set.crossfade.sub': 'Tidak dipakai saat memakai baterai atau di perangkat tier low',
+    'perf.onGpu': '{codec} di kartu grafis', 'perf.onCpu': '{codec} di prosesor', 'perf.all': 'Semua',
   },
 };
 // Built-in samples ship with English text; show them in the active language.

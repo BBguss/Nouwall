@@ -1,6 +1,6 @@
 // The stage on the Library screen and the settings of the wallpaper on it.
-import { changesOf, clamp, cleared, draftOf, excerpt, kindOf, mmss, place, renderSize, stepOf, tabsOf, trimmed } from './logic.js';
-import { $, $$, actions, call, emptyHtml, entry, esc, icon, libUrl, monitorName, primary, redraw, segHtml, setRangeFill, settingRow, store, switchHtml, t, toast, tx, ui, warnLine } from './page.js';
+import { changesOf, clamp, cleared, draftOf, excerpt, kindOf, mmss, place, renderSize, stepOf, tabsOf, totalArea, trimmed } from './logic.js';
+import { $, $$, actions, call, emptyHtml, entry, esc, icon, libUrl, monitorName, primary, redraw, screens, segHtml, setRangeFill, settingRow, spanned, store, switchHtml, t, toast, tx, ui, warnLine } from './page.js';
 import { clearPreview, forgetThumb, pictures, pictureUrl, seek, shaderScale, showPicture, showPreview, shownPicture, smallPicture, videoLength, whenPlaying } from './preview.js';
 
 let draft = null;             // settings being edited for the selected wallpaper
@@ -14,6 +14,7 @@ let drawnDraft = null;
 const current = () => entry(ui.selected);
 export function targetMonitor() {
   const v = $('#targetSel').value;
+  if (spanned()) return { ...primary(), ...totalArea(ui.state.monitors) };
   return v === 'all' || v === '' ? primary() : ui.state.monitors.find(m => m.index === Number(v)) || primary();
 }
 const isPicture = e => e.kind === 'video' || e.kind === 'image';
@@ -21,7 +22,7 @@ const isPicture = e => e.kind === 'video' || e.kind === 'image';
 /** Draw the stage for the selected wallpaper. Unsaved edits stay, also when something else changed it. */
 export function renderStage() {
   const e = current(), before = $('#targetSel').value;
-  $('#targetSel').innerHTML = `<option value="all">${tx('lib.allMonitors')}</option>` + (ui.state.monitors.length > 1 ? ui.state.monitors.map(m => `<option value="${m.index}">${esc(monitorName(m))} · ${m.width}×${m.height}</option>`).join('') : '');
+  $('#targetSel').innerHTML = `<option value="all">${tx('lib.allMonitors')}</option>` + (screens().length > 1 ? ui.state.monitors.map(m => `<option value="${m.index}">${esc(monitorName(m))} · ${m.width}×${m.height}</option>`).join('') : '');
   if ([...$('#targetSel').options].some(o => o.value === before)) $('#targetSel').value = before;
   $('#controls').hidden = !e;
   if (!e) { draft = draftId = null; drawn = ''; return clearPreview(); }

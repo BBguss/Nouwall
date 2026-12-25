@@ -250,9 +250,10 @@ export function sameEverywhere({ monitors, page }) {
 }
 
 // ---------- performance ----------
-/** What happened between two readings: load in percent of all cores, and per
- *  monitor the frames, how many were late and the average time between them. */
-export function measured(before, after, cores) {
+export const CODECS = { h264: 'H.264', hevc: 'HEVC', vp9: 'VP9', av1: 'AV1' };
+/** What happened between two readings, per monitor: the frames, how many were
+ *  late and the average time between them. */
+export function measured(before, after) {
   const ms = after.at - before.at, monitors = {};
   if (ms <= 0) return null;
   for (const f of after.frames) {
@@ -262,7 +263,7 @@ export function measured(before, after, cores) {
     const frames = f.frames - old.frames, late = Math.max(0, f.late - old.late);
     monitors[f.monitor] = { frames, late, fps: frames * 1000 / ms, ms: frames ? ms / frames : null };
   }
-  return { cpu: Math.max(0, (after.cpu_ms - before.cpu_ms) / ms / Math.max(1, cores) * 100), monitors };
+  return monitors;
 }
 /** Height of the chart and its lines: 0, the time one frame may take, and twice that. */
 export function chartScale(values, fps) {

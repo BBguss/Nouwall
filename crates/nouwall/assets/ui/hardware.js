@@ -1,12 +1,11 @@
 // The Hardware screen: a tab for what this device can do, one for how wallpapers run.
-import { resLabel } from './logic.js';
+import { CODECS, resLabel } from './logic.js';
 import { $, actions, esc, icon, redraw, segHtml, store, t, toast, tx, ui } from './page.js';
 import { renderPerformance, stopPerformance } from './performance.js';
 import { saveGeneral } from './prefs.js';
 
 let tab = store.get('nouwall.hwTab') === 'perf' ? 'perf' : 'device';
 const box = $('#tab-hardware');
-const CODECS = { h264: 'H.264', hevc: 'HEVC', vp9: 'VP9', av1: 'AV1' };
 const SIZES = [['1080p', 1920, 1080], ['1440p', 2560, 1440], ['4K', 3840, 2160], ['8K', 7680, 4320]];
 
 export function renderHardware() {

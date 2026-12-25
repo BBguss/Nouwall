@@ -1,6 +1,6 @@
 // The Settings screen: a tab for the general settings, one for power and app rules.
 import { hotkeyOf, hotkeyText, moveItem, programName, ruleActive } from './logic.js';
-import { $, actions, call, chip, dialog, emptyHtml, entry, icon, monitorName, on, openMenu, redraw, run, segHtml, setRangeFill, settingRow, store, switchHtml, t, titleOf, toast, tx, ui, wallpaperOptions, esc } from './page.js';
+import { $, actions, call, chip, dialog, emptyHtml, entry, icon, on, openMenu, redraw, run, segHtml, setRangeFill, settingRow, store, switchHtml, t, titleOf, toast, tx, ui, wallpaperOptions, esc } from './page.js';
 
 let tab = store.get('nouwall.setTab') === 'rules' ? 'rules' : 'general';
 const FPS = [15, 24, 30, 60, 120, 144];
@@ -84,7 +84,7 @@ const WHEN = ['running', 'focused'], ACTIONS = ['pause', 'mute', 'switch'];
 const options = (list, current) => list.map(([v, text]) => `<option value="${esc(v)}"${String(v) === String(current) ? ' selected' : ''}>${esc(text)}</option>`).join('');
 const whenOptions = v => options(WHEN.map(k => [k, t('rule.when.' + k)]), v);
 const actionOptions = v => options(ACTIONS.map(k => [k, t('rule.do.' + k)]), v);
-const whereOptions = v => options([['all', t('rule.everywhere')], ...ui.state.monitors.map(m => [m.index, monitorName(m)])], v);
+const whereOptions = v => options([['all', t('rule.everywhere')], ...ui.state.monitors.map(m => [m.index, t('lib.monitorN', { n: m.index + 1 })])], v);
 
 function ruleHtml(r, n) {
   const name = r.program || t('rule.noProgram'), field = (key, label, html) => `<select data-rule="${key}" data-n="${n}" aria-label="${esc(label + ', ' + name)}">${html}</select>`;

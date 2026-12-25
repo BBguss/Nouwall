@@ -187,13 +187,11 @@ test('the same on all monitors', () => {
   assert.equal(L.sameEverywhere(state('x', 'x', 'time')), false, 'it changes later');
 });
 
-test('two readings give load, frames and frame time', () => {
+test('two readings give frames and frame time', () => {
   const f = (monitor, frames, late) => ({ monitor, frames, late });
-  const a = { at: 1000, cpu_ms: 500, frames: [f(0, 100, 2), f(1, 900, 9), f(2, 40, 0)] }, b = { at: 2000, cpu_ms: 580, frames: [f(0, 150, 3), f(1, 5, 0), f(2, 40, 0), f(3, 7, 0)] };
-  const { cpu, monitors } = L.measured(a, b, 8);
-  assert.equal(cpu, 1);
-  assert.deepEqual(monitors, { 0: { frames: 50, late: 1, fps: 50, ms: 20 }, 2: { frames: 0, late: 0, fps: 0, ms: null } }, 'a new wallpaper has nothing to compare with');
-  assert.equal(L.measured(a, a, 8), null);
+  const a = { at: 1000, frames: [f(0, 100, 2), f(1, 900, 9), f(2, 40, 0)] }, b = { at: 2000, frames: [f(0, 150, 3), f(1, 5, 0), f(2, 40, 0), f(3, 7, 0)] };
+  assert.deepEqual(L.measured(a, b), { 0: { frames: 50, late: 1, fps: 50, ms: 20 }, 2: { frames: 0, late: 0, fps: 0, ms: null } }, 'a new wallpaper has nothing to compare with');
+  assert.equal(L.measured(a, a), null);
 });
 
 test('the chart fits the frame limit and the values', () => {

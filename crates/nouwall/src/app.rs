@@ -1063,6 +1063,7 @@ impl App {
             .iter()
             .map(|m| {
                 let host = self.host_of(m.index);
+                let shown = host.map_or(m.index, |h| h.monitor.index);
                 json!({
                     "index": m.index,
                     "device": m.device,
@@ -1072,8 +1073,8 @@ impl App {
                     "height": m.height,
                     "refresh_hz": m.refresh_hz,
                     "primary": m.primary,
-                    "wallpaper": self.features.wallpaper(m.index).or_else(|| self.config.wallpaper_for(m, &self.hw.monitors)),
-                    "showing": self.features.showing(host.map_or(m.index, |h| h.monitor.index)),
+                    "wallpaper": self.features.wallpaper(shown).or_else(|| self.config.wallpaper_for(m, &self.hw.monitors)),
+                    "showing": self.features.showing(shown),
                     "status": host.and_then(|h| h.renderer.as_ref()).map(|r| r.status()).unwrap_or_default(),
                     "paused": host.and_then(|h| h.paused.as_ref()).map(|p| p.reason),
                 })
