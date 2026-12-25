@@ -7,7 +7,7 @@ use nouwall_core::site::{content_type, Site};
 use windows::Win32::Foundation::{LPARAM, WPARAM};
 use windows::Win32::UI::WindowsAndMessaging::{PostMessageW, WM_APP};
 use wry::http::{header, HeaderValue, Request, StatusCode};
-use wry::{PermissionKind, PermissionResponse, WebViewBuilder};
+use wry::WebViewBuilder;
 
 use crate::ui_server::{self, Files};
 use crate::util::Hwnd;
@@ -51,8 +51,8 @@ pub fn answer() {
     open.iter().for_each(|files| ui_server::answer(files));
 }
 
-/// Keep `page`, which goes into `window`, on `site`: its files, its pages, and
-/// nothing that asks the user. The page must close before what is returned with it.
+/// Keep `page`, which goes into `window`, on `site`: its files and its pages. The
+/// page must close before what is returned with it.
 pub fn stay_on(site: Site, page: WebViewBuilder<'_>, window: Hwnd) -> (WebViewBuilder<'_>, Reading) {
     let home = site.clone();
     let reading = Reading::new(window);
@@ -69,11 +69,6 @@ pub fn stay_on(site: Site, page: WebViewBuilder<'_>, window: Hwnd) -> (WebViewBu
                 log::warn!("a web wallpaper wanted to leave its page; that is not possible");
             }
             ok
-        })
-        // Nobody could answer a question that opens behind the desktop.
-        .with_permission_handler(|kind| match kind {
-            PermissionKind::Autoplay => PermissionResponse::Default,
-            _ => PermissionResponse::Deny,
         });
     (page, reading)
 }

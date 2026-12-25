@@ -17,7 +17,9 @@ use windows::Win32::Foundation::{E_OUTOFMEMORY, HWND};
 use windows::Win32::System::Com::IStream;
 use windows::Win32::UI::Shell::SHCreateMemStream;
 use wry::dpi::{PhysicalPosition, PhysicalSize};
-use wry::{MemoryUsageLevel, PageLoadEvent, Rect, WebContext, WebView, WebViewBuilder, WebViewExtWindows};
+use wry::{
+    MemoryUsageLevel, PageLoadEvent, PermissionKind, PermissionResponse, Rect, WebContext, WebView, WebViewBuilder, WebViewExtWindows,
+};
 
 use super::still::Still;
 use super::{site, Health, RenderOptions, Renderer};
@@ -83,10 +85,16 @@ impl WebRenderer {
         let done = loaded.clone();
         let mut ctx = ctx.borrow_mut();
         // New windows are refused when there is no handler for them.
-        let mut page = builder(&mut ctx).with_download_started_handler(|_, _| {
-            log::info!("web wallpaper: download refused");
-            false
-        });
+        let mut page = builder(&mut ctx)
+            .with_download_started_handler(|_, _| {
+                log::info!("web wallpaper: download refused");
+                false
+            })
+            // Nobody could answer a question that opens behind the desktop.
+            .with_permission_handler(|kind| match kind {
+                PermissionKind::Autoplay => PermissionResponse::Default,
+                _ => PermissionResponse::Deny,
+            });
         let mut reading = None;
         if let Some(site) = site {
             let (on_site, files) = site::stay_on(site, page, hwnd);
