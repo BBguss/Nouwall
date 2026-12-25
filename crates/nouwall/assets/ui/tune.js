@@ -117,8 +117,15 @@ function motionHtml() {
     + (moving ? slider('motion.amount', t('motion.amount'), 0.02, 0.3, 0.01) + slider('motion.seconds', t('motion.seconds'), 10, 600, 10) : '');
 }
 
+/** A shader that moves with the sound, and whether it may. */
+function soundNote(e) {
+  if (!e.sound) return '';
+  const on = ui.state.config.general.sound_reaction;
+  return warnLine(on ? 'ok' : 'info', t('sound.reacts'), t(on ? 'sound.on' : 'sound.off'), on ? '' : `<button type="button" class="btn sm" data-a="toGeneral">${tx('sound.open')}</button>`);
+}
+
 const DRAW = {
-  params: e => e.params.map(paramHtml).join(''),
+  params: e => (e.sound ? `<div class="wide">${soundNote(e)}</div>` : '') + e.params.map(paramHtml).join(''),
   colour: () => slider('adjust.brightness', t('adj.brightness'), 0, 2, 0.05) + slider('adjust.contrast', t('adj.contrast'), 0, 2, 0.05) + slider('adjust.saturation', t('adj.saturation'), 0, 2, 0.05)
     + slider('adjust.dim', t('adj.dim'), 0, 0.9, 0.05, t('adj.dim.hint')) + slider('adjust.blur', t('adj.blur'), 0, 5, 0.1),
   display(e) {
@@ -149,7 +156,7 @@ function drawControls(again) {
   const e = current(), tabs = tabsOf(e), m = targetMonitor();
   tab ||= store.get('nouwall.ctl') || '';
   const open = tabs.includes(tab) ? tab : tabs[0];
-  const key = JSON.stringify([ui.lang, open, e.id, tabs, e.params, e.errors, m, ui.state.tier.budget]);
+  const key = JSON.stringify([ui.lang, open, e.id, tabs, e.params, e.errors, e.sound && ui.state.config.general.sound_reaction, m, ui.state.tier.budget]);
   if (!again && key === drawn && draft === drawnDraft) return;
   drawn = key; drawnDraft = draft;
   redraw($('#ctlTabs'), tabs.map(k => `<button type="button" data-a="ctl" data-v="${k}" aria-pressed="${k === open}">${tx('ctl.' + k)}</button>`).join(''));
@@ -264,7 +271,7 @@ async function drawSource(e) {
     : shown ? warnLine('ok', e.reloaded ? t('src.reloaded', { time: new Date(e.reloaded * 1000).toLocaleTimeString(ui.lang, { hour: '2-digit', minute: '2-digit', second: '2-digit' }) }) : t('src.ok'), t('src.ok.sub')) : warnLine('info', t('src.idle'), t('src.idle.sub'));
   const list = errors.slice(0, 5).map(x => `<li>${x.line ? `<b>${tx('src.line', { n: x.line })}</b> ` : ''}${esc(x.message)}</li>`).join('');
   redraw($('#ctlBody'), `<div class="stack"><div class="src-file">${icon('code')}<div class="t"><b>${esc(e.entry)}</b><span class="mono" title="${esc(e.id)}/${esc(e.entry)}">${esc(e.id)}/${esc(e.entry)}</span></div><button type="button" class="btn sm" data-a="editShader">${icon('external')}${tx('src.open')}</button></div>
-    ${status}${list ? `<ul class="reasons">${list}</ul>` : ''}<div id="srcCode"></div></div>`);
+    ${status}${list ? `<ul class="reasons">${list}</ul>` : ''}${soundNote(e)}<div id="srcCode"></div></div>`);
   if (!first || !first.line) return;
   let source;
   try { const r = await fetch(libUrl(e), { cache: 'no-store' }); if (!r.ok) return; source = await r.text(); } catch (_) { return; }

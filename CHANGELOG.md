@@ -29,7 +29,7 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Picture wallpapers (PNG, JPEG, WebP) with the same fit options as videos and an optional slow pan or zoom. A picture is decoded only as large as the monitor needs, and one that does not move costs nothing once it is drawn.
 - Slideshows from a folder of pictures, in order or shuffled, with a fade between pictures. `nouwallctl next` and `previous` step through them when no playlist runs.
 - Brightness, contrast, saturation, dimming and blur per wallpaper, for shaders, pictures and web pages, changed while it runs. Videos keep their own colours.
-- Pictures for shaders: files named `iChannel0` to `iChannel3` in the wallpaper folder, or any file named in `wallpaper.toml`, with a choice of filter and wrap mode.
+- Pictures for shaders: files named `iChannel0` to `iChannel3` in the wallpaper folder, or any file named in `wallpaper.toml`, with a choice of filter and wrap mode. The preview shows them too.
 - Speed (0.25x to 4x) and start and end of a video, changed while it plays. The cut part loops.
 - A new wallpaper fades in over one second, or over the time set for the playlist. It can be switched off, and does not happen on battery or on low-tier devices. In every case the old wallpaper stays until the new one has a picture, so the desktop no longer turns black in between.
 - One wallpaper over all monitors together (`span` in the settings). It is the wallpaper of the primary monitor, and it pauses when every monitor is covered.
@@ -40,8 +40,8 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - App rules and power saving have their own tab in Settings, with the programs that are open to choose from.
 - Hotkeys can be recorded in Settings. They stay off until you switch them on.
 - A light look for the settings window, or the same as Windows (Settings > General). Dark stays the default.
-- A Performance tab under Hardware: frame rate, frame time and late frames for every monitor, the load of Nouwall itself, and why a wallpaper is paused or slow.
-- Shaders can react to the sound the computer plays: `iAudio` has levels for bass, mid, treble and everything, and a channel with `source = "audio"` has the spectrum and waveform. It is off by default, listens only while such a shader is visible, and stores nothing.
+- A Performance tab under Hardware: frame rate, frame time and late frames for every monitor, the load of Nouwall itself, what decodes a video, and why a wallpaper is paused or slow.
+- Shaders can react to the sound the computer plays: `iAudio` has levels for bass, mid, treble and everything, and a channel with `source = "audio"` has the spectrum and waveform. It is off by default (Settings > General), listens only while such a shader is visible, and stores nothing.
 
 ### Changed
 

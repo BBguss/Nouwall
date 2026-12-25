@@ -147,6 +147,8 @@ export const STRINGS = {
     'pl.fade': 'Cross-fade', 'pl.fade.sub': 'Blend the old wallpaper into the new one', 'pl.fade.off': 'Switched off in Settings', 'pl.fadeTime': 'Fade time',
     'set.crossfade': 'Cross-fade between wallpapers', 'set.crossfade.sub': 'Never on battery or on low-tier devices',
     'perf.onGpu': '{codec} on the graphics card', 'perf.onCpu': '{codec} on the processor', 'perf.all': 'All',
+    'set.sound': 'Let shaders react to sound', 'set.sound.sub': 'Listens to what this PC plays while such a shader is visible. Nothing is stored or sent.',
+    'sound.reacts': 'Reacts to sound', 'sound.on': 'It moves with the sound this PC plays. The preview stays silent.', 'sound.off': 'This is switched off in Settings.', 'sound.open': 'Open Settings',
   },
   id: {
     'brand.sub': 'Live wallpaper', 'nav.label': 'Navigasi', 'nav.menu': 'Menu', loading: 'Memuat...',
@@ -293,6 +295,8 @@ export const STRINGS = {
     'pl.fade': 'Transisi halus', 'pl.fade.sub': 'Wallpaper lama berbaur ke yang baru', 'pl.fade.off': 'Dimatikan di Pengaturan', 'pl.fadeTime': 'Lama transisi',
     'set.crossfade': 'Transisi halus antar wallpaper', 'set.crossfade.sub': 'Tidak dipakai saat memakai baterai atau di perangkat tier low',
     'perf.onGpu': '{codec} di kartu grafis', 'perf.onCpu': '{codec} di prosesor', 'perf.all': 'Semua',
+    'set.sound': 'Biarkan shader bereaksi pada suara', 'set.sound.sub': 'Mendengarkan suara yang diputar PC ini selama shader seperti itu terlihat. Tidak ada yang disimpan atau dikirim.',
+    'sound.reacts': 'Bereaksi pada suara', 'sound.on': 'Bergerak mengikuti suara yang diputar PC ini. Pratinjau tetap hening.', 'sound.off': 'Fitur ini dimatikan di Pengaturan.', 'sound.open': 'Buka Pengaturan',
   },
 };
 // Built-in samples ship with English text; show them in the active language.
