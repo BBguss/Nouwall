@@ -108,6 +108,7 @@ namespace NouwallBench
         [DllImport("user32.dll")] public static extern uint GetGuiResources(IntPtr process, uint kind);
         [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
         [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr window, out int process);
+        [DllImport("user32.dll")] static extern bool ShowWindowAsync(IntPtr window, int how);
         [DllImport("ntdll.dll")] static extern int NtQuerySystemInformation(int kind, IntPtr buffer, int size, out int needed);
 
         delegate void Visitor(IntPtr row);
@@ -163,6 +164,14 @@ namespace NouwallBench
             int id;
             GetWindowThreadProcessId(GetForegroundWindow(), out id);
             return id;
+        }
+
+        // Minimise and restore a window, which gives it the front.
+        public static void BringUp(IntPtr window)
+        {
+            ShowWindowAsync(window, 6);
+            System.Threading.Thread.Sleep(500);
+            ShowWindowAsync(window, 9);
         }
 
         // How often each thread of these processes got the processor so far.
@@ -441,12 +450,22 @@ function Close-Settings {
 
 function Open-Settings([string] $Screen, [string] $Id) {
     $where = @('settings', $Screen) + @($Id | Where-Object { $_ })
-    if ($DryRun -or (& $script:Ctl help) -match 'nouwallctl settings \[') { Invoke-Ctl $where | Out-Null; return }
-    # 0.1.0 cannot be told what to show. A window that opens anew selects the
-    # wallpaper of the main monitor, unless somebody picked one there before.
-    if ($Screen -ne 'library') { throw "this version cannot open the screen $Screen by itself." }
-    if (Close-Settings) { Start-Sleep -Seconds 3 }
-    Invoke-Ctl 'settings' | Out-Null
+    if ($DryRun -or (& $script:Ctl help) -match 'nouwallctl settings \[') {
+        Invoke-Ctl $where | Out-Null
+    } else {
+        # 0.1.0 cannot be told what to show. A window that opens anew selects the
+        # wallpaper of the main monitor, unless somebody picked one there before.
+        if ($Screen -ne 'library') { throw "this version cannot open the screen $Screen by itself." }
+        if (Close-Settings) { Start-Sleep -Seconds 3 }
+        Invoke-Ctl 'settings' | Out-Null
+    }
+    if ($DryRun) { Write-Step 'bring the settings window to the front'; return }
+    Start-Sleep -Seconds 3
+    # Windows may keep a window behind the others when a script opened it.
+    if ([NouwallBench.Processes]::Front() -ne $script:Engine.Id) {
+        $script:Engine.Refresh()
+        [NouwallBench.Processes]::BringUp($script:Engine.MainWindowHandle)
+    }
 }
 
 # Run something that switches wallpapers, then put the settings back.
