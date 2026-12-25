@@ -793,8 +793,8 @@ impl App {
             let hosts: Vec<&Host> = self.hosts.iter().filter(|h| h.wallpaper.as_ref() == Some(&id)).collect();
             if hosts.iter().any(|h| h.failure.is_none() && h.renderer.as_ref().is_some_and(|r| r.ready())) {
                 self.trials.works(&id);
-            } else if hosts.iter().all(|h| h.failure.is_some()) {
-                // Another wallpaper took its place, or it cannot be shown.
+            } else if hosts.iter().all(|h| h.failure.is_some() || h.trouble.is_some()) {
+                // Another wallpaper took its place, or it cannot be shown, or not yet.
                 self.trials.gave_up(&id);
             }
         }
