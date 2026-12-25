@@ -38,7 +38,7 @@ English · [Bahasa Indonesia](README.id.md)
   - Pauses for full-screen apps, a locked session or a display that is off.
   - Pausing for maximized windows or on battery is optional.
   - A frame-time governor lowers quality when frames run late.
-- **Live preview.** See a wallpaper in the settings window before applying it. You can adjust fit, size, position, colours and render resolution per wallpaper.
+- **Live preview.** See a wallpaper in the settings window before applying it. You can adjust fit, size, position, colours, speed and render resolution per wallpaper.
 - **Playlists and rules.** Change wallpapers on a timer, at a time of day or with the Windows light and dark mode, and pause, mute or switch them while a chosen program runs.
 - **Easy to share.** Export a wallpaper as a `.zip`, and import one by dropping it on the settings window.
 - **Made for tinkering.** Shaders can declare parameters, read pictures and react to sound, and a shader you are editing reloads on the desktop each time you save it.
@@ -139,6 +139,7 @@ The CLI uses the same language as the app.
 ```toml
 [general]
 language = "auto"          # auto | en | id
+appearance = "dark"        # look of the settings window: dark | light | auto (as Windows)
 fps_cap = 60
 pause_on_fullscreen = true
 pause_on_maximized = false

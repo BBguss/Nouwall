@@ -1030,7 +1030,7 @@ impl App {
             s.focus();
             return;
         }
-        match SettingsWindow::open(&self.web_ctx, self.ipc.clone()) {
+        match SettingsWindow::open(&self.web_ctx, self.ipc.clone(), self.light_page()) {
             Ok(s) => self.settings = Some(s),
             Err(e) => log::error!("settings window: {e}"),
         }
@@ -1076,6 +1076,7 @@ impl App {
             .iter()
             .map(|m| {
                 let host = self.host_of(m.index);
+                let shown = host.map_or(m.index, |h| h.monitor.index);
                 json!({
                     "index": m.index,
                     "device": m.device,
@@ -1085,8 +1086,8 @@ impl App {
                     "height": m.height,
                     "refresh_hz": m.refresh_hz,
                     "primary": m.primary,
-                    "wallpaper": self.features.wallpaper(m.index).or_else(|| self.config.wallpaper_for(m, &self.hw.monitors)),
-                    "showing": self.features.showing(host.map_or(m.index, |h| h.monitor.index)),
+                    "wallpaper": self.features.wallpaper(shown).or_else(|| self.config.wallpaper_for(m, &self.hw.monitors)),
+                    "showing": self.features.showing(shown),
                     "status": host.and_then(|h| h.renderer.as_ref()).map(|r| r.status()).unwrap_or_default(),
                     "paused": host.and_then(|h| h.paused.as_ref()).map(|p| p.reason),
                 })
@@ -1110,6 +1111,7 @@ impl App {
             "attached": self.desktop.is_some(),
             "problems": self.problems(),
             "still": stills::can_restore(),
+            "page": self.page_state(),
             "paths": { "library": paths::library_dir(), "log": paths::log_file(), "config": paths::config_file() },
         })
     }

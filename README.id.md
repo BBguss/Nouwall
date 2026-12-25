@@ -37,7 +37,7 @@ ketika wallpaper melebihi kemampuan perangkat Anda.
   - Berhenti saat ada aplikasi layar penuh, sesi terkunci, atau layar mati.
   - Jeda saat jendela dimaksimalkan atau saat memakai baterai bisa diaktifkan.
   - Governor frame time menurunkan kualitas saat frame terlambat.
-- **Pratinjau langsung.** Lihat wallpaper sebelum dipasang. Atur tampilan, ukuran, posisi, warna, dan resolusi render per wallpaper.
+- **Pratinjau langsung.** Lihat wallpaper sebelum dipasang. Atur tampilan, ukuran, posisi, warna, kecepatan, dan resolusi render per wallpaper.
 - **Playlist dan aturan.** Ganti wallpaper berkala, pada jam tertentu, atau mengikuti mode terang dan gelap Windows. Jeda, bisukan, atau ganti wallpaper selama program pilihan Anda berjalan.
 - **Mudah dibagikan.** Ekspor wallpaper sebagai `.zip`, dan impor dengan menjatuhkannya ke jendela pengaturan.
 - **Enak untuk bereksperimen.** Shader bisa punya parameter, membaca gambar, dan bereaksi pada suara. Shader yang sedang Anda edit dimuat ulang di desktop tiap kali disimpan.
@@ -115,8 +115,9 @@ nouwallctl capture [folder]          simpan jendela wallpaper sebagai BMP (diagn
 
 Config, profil GPU pengguna, dan library ada di `%APPDATA%\nouwall\`. Log dan data
 WebView2 ada di `%LOCALAPPDATA%\nouwall\`. Bahasa diatur lewat
-`language = "auto" | "en" | "id"` di bagian `[general]` pada `config.toml`, atau
-lewat jendela pengaturan.
+`language = "auto" | "en" | "id"` dan tampilan jendela pengaturan lewat
+`appearance = "dark" | "light" | "auto"`, keduanya di bagian `[general]` pada
+`config.toml`, atau lewat jendela pengaturan.
 
 nouwall sendiri hanya terhubung ke internet bila `check_updates = true` (default mati):
 sekali sehari menanyakan nomor rilis terbaru ke GitHub, tanpa data tentang Anda atau
