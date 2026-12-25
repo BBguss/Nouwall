@@ -22,6 +22,8 @@ pub struct PauseInputs {
     pub display_off: bool,
     /// User paused from the tray.
     pub user_paused: bool,
+    /// A per-app rule pauses this monitor.
+    pub app: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -33,6 +35,8 @@ pub enum PauseReason {
     Fullscreen,
     Maximized,
     Battery,
+    /// A program with a per-app rule is running.
+    App,
 }
 
 pub fn decide(inputs: &PauseInputs, settings: &GeneralSettings) -> Option<PauseReason> {
@@ -49,6 +53,9 @@ pub fn decide(inputs: &PauseInputs, settings: &GeneralSettings) -> Option<PauseR
         Coverage::Fullscreen if settings.pause_on_fullscreen => return Some(PauseReason::Fullscreen),
         Coverage::Maximized if settings.pause_on_maximized => return Some(PauseReason::Maximized),
         _ => {}
+    }
+    if inputs.app {
+        return Some(PauseReason::App);
     }
     if settings.pause_on_battery && inputs.power == Some(PowerSource::Battery) {
         return Some(PauseReason::Battery);
@@ -82,6 +89,14 @@ mod tests {
         assert_eq!(decide(&i, &GeneralSettings::default()), None);
         let s = GeneralSettings { pause_on_battery: true, ..Default::default() };
         assert_eq!(decide(&i, &s), Some(PauseReason::Battery));
+    }
+
+    #[test]
+    fn app_rules_pause() {
+        let i = PauseInputs { app: true, ..Default::default() };
+        assert_eq!(decide(&i, &GeneralSettings::default()), Some(PauseReason::App));
+        let i = PauseInputs { user_paused: true, ..i };
+        assert_eq!(decide(&i, &GeneralSettings::default()), Some(PauseReason::User));
     }
 
     #[test]
