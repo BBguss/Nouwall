@@ -147,10 +147,11 @@ fn slideshow(out: &Out, args: &Args) -> Done {
         subfolders: args.flag("--subfolders"),
         ..default
     };
-    let mut config = commands::config_file().load().map_err(|e| e.to_string())?;
+    let base = commands::config_file().load().map_err(|e| e.to_string())?;
     let entry = commands::add_slideshow(&commands::library(), &folder, show)?;
+    let mut config = base.clone();
     config.slideshow_folders.insert(entry.id.clone(), folder.to_string_lossy().into_owned());
-    commands::save_config(&config).map_err(|e| e.to_string())?;
+    commands::save_changes(&base, &config).map_err(|e| e.to_string())?;
     instance::send("reload");
     out.line(tr!("added as \"{}\"", "ditambahkan sebagai \"{}\"", entry.id));
     Ok(0)
