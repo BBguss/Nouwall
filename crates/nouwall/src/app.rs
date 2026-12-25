@@ -6,8 +6,10 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::{Duration, Instant, SystemTime};
 
+use nouwall_core::hardware::unchanged_monitors;
 use nouwall_core::pause::{self, PauseInputs};
 use nouwall_core::tier::effective_shader_fps;
+use nouwall_core::timing::Debounce;
 use nouwall_core::{
     Config, ConfigError, Display, Entry, GeneralSettings, HardwareInfo, Kind, Library, MonitorInfo, MonitorTarget, PauseReason,
     PowerSource, Profiles, Severity, TierReport,
@@ -151,6 +153,16 @@ struct Host {
 }
 
 impl Host {
+    fn new(desk: &desktop::Desktop, monitor: MonitorInfo) -> Option<Host> {
+        match desktop::create_host(desk, &monitor) {
+            Ok(hwnd) => Some(Host { hwnd, monitor, wallpaper: None, renderer: None, paused: None, next: None }),
+            Err(e) => {
+                log::error!("host monitor {}: {e}", monitor.index);
+                None
+            }
+        }
+    }
+
     fn size(&self) -> (u32, u32) {
         (self.monitor.width, self.monitor.height)
     }
@@ -196,6 +208,7 @@ pub struct App {
     user_paused: bool,
     locked: bool,
     display_off: bool,
+    display_changed: Debounce,
     power: PowerSource,
     quit: bool,
     next_tick: Instant,
@@ -287,6 +300,7 @@ impl App {
             user_paused: false,
             locked: false,
             display_off: false,
+            display_changed: Debounce::new(Duration::from_millis(400)),
             power,
             quit: false,
             next_tick: Instant::now(),
@@ -335,26 +349,64 @@ impl App {
         };
         log::info!("desktop layout {:?}", desk.layout);
         for m in self.hw.monitors.clone() {
-            match desktop::create_host(&desk, &m) {
-                Ok(hwnd) => self.hosts.push(Host {
-                    hwnd,
-                    monitor: m,
-                    wallpaper: None,
-                    renderer: None,
-                    paused: None,
-                    next: None,
-                }),
-                Err(e) => log::error!("host monitor {}: {e}", m.index),
-            }
+            self.hosts.extend(Host::new(&desk, m));
         }
         self.load_wallpapers(true);
     }
 
-    fn options(&self, m: &MonitorInfo) -> RenderOptions {
+    /// Follow a change of the monitor layout. Wallpapers on monitors that kept
+    /// their size go on without a restart.
+    fn sync_hosts(&mut self) {
+        let before = self.hw.monitors.clone();
+        self.reprobe(false);
+        if self.hw.monitors.is_empty() {
+            // Every display is asleep or being switched: another event follows.
+            self.hw.monitors = before;
+            return;
+        }
+        let Some(desk) = self.desktop.filter(|d| d.is_alive()) else { return self.attach() };
+        if self.hw.monitors != before {
+            log::info!("monitors changed: {} connected", self.hw.monitors.len());
+        }
+        let shown: Vec<MonitorInfo> = self.hosts.iter().map(|h| h.monitor.clone()).collect();
+        let mut old: Vec<Option<Host>> = std::mem::take(&mut self.hosts).into_iter().map(Some).collect();
+        for (m, same) in self.hw.monitors.clone().into_iter().zip(unchanged_monitors(&shown, &self.hw.monitors)) {
+            let host = same.and_then(|i| old[i].take()).filter(|h| desktop::place_host(&desk, h.hwnd, &m).is_ok());
+            match host {
+                Some(mut h) => {
+                    h.monitor = m;
+                    self.hosts.push(h);
+                }
+                None => self.hosts.extend(Host::new(&desk, m)),
+            }
+        }
+        drop(old);
+        self.load_wallpapers(false);
+        self.update_renderers();
+    }
+
+    /// Hand the current settings to the running wallpapers.
+    fn update_renderers(&mut self) {
+        for i in 0..self.hosts.len() {
+            let host = &self.hosts[i];
+            let entry = host.wallpaper.as_ref().and_then(|id| self.entries.iter().find(|e| e.id == *id));
+            let display = entry.map(|e| e.manifest.display.sanitized()).unwrap_or_default();
+            let opts = self.options(&host.monitor, &display);
+            if let Some(r) = self.hosts[i].renderer.as_mut() {
+                r.update(&opts);
+            }
+        }
+    }
+
+    fn options(&self, m: &MonitorInfo, display: &Display) -> RenderOptions {
         let g = &self.config.general;
         RenderOptions {
             fps: effective_shader_fps(&self.report, g.fps_cap.min(m.refresh_hz.max(1)), self.power, g.battery_saver),
-            render_scale: self.report.budget.render_scale,
+            // An explicit resolution replaces the tier's default render scale;
+            // the governor may still lower it when frames run late.
+            render_scale: display
+                .resolution
+                .map_or(self.report.budget.render_scale, |r| (r as f32 / m.height.max(1) as f32).clamp(0.25, 1.0)),
             auto_downgrade: g.auto_downgrade,
             mute: g.mute,
             volume: g.volume,
@@ -366,7 +418,6 @@ impl App {
     fn make_renderer(&mut self, idx: usize, id: &str) -> Box<dyn Renderer> {
         let hwnd = self.hosts[idx].hwnd;
         let size = self.hosts[idx].size();
-        let opts = self.options(&self.hosts[idx].monitor);
         let entry = match self.library.get(id) {
             Ok(e) => e,
             Err(e) => return Box::new(Solid::new(hwnd, tr!("error: {e}", "galat: {e}"))),
@@ -380,12 +431,7 @@ impl App {
             }
         };
         let display = entry.manifest.display.sanitized();
-        let mut opts = opts;
-        if let Some(res) = display.resolution {
-            // An explicit resolution replaces the tier's default render scale;
-            // the governor may still lower it when frames run late.
-            opts.render_scale = (res as f32 / size.1.max(1) as f32).clamp(0.25, 1.0);
-        }
+        let opts = self.options(&self.hosts[idx].monitor, &display);
         let result: Result<Box<dyn Renderer>, String> = match entry.manifest.kind {
             Kind::Shader => {
                 if self.gpu.is_none() {
@@ -506,15 +552,17 @@ impl App {
             log::info!("power: {:?} -> {:?}", self.power, power);
             self.power = power;
             self.hw.power = power;
-            if self.config.general.battery_saver {
-                self.load_wallpapers(true);
-            }
+            self.update_renderers();
+        }
+        if self.display_changed.take(Instant::now()) {
+            self.sync_hosts();
+            self.push_state();
         }
         if self.desktop.is_none() || self.hosts.is_empty() {
             if self.ticks.is_multiple_of(4) {
                 self.attach();
             }
-        } else if self.desktop.is_some_and(|d| unsafe { !IsWindow(Some(d.parent)).as_bool() }) {
+        } else if self.desktop.is_some_and(|d| !d.is_alive()) {
             log::warn!("desktop window gone, attaching again");
             self.attach();
         }
@@ -554,11 +602,7 @@ impl App {
         self.report = commands::tier_report(&self.hw, &self.profiles, &self.config);
         self.rescan_library();
         self.load_wallpapers(false);
-        for h in self.hosts.iter_mut() {
-            if let Some(r) = h.renderer.as_mut() {
-                r.set_audio(self.config.general.mute, self.config.general.volume);
-            }
-        }
+        self.update_renderers();
         self.refresh_tray();
         self.push_state();
     }
@@ -757,9 +801,6 @@ impl App {
             "settings" => {
                 let general: GeneralSettings =
                     serde_json::from_value(args.get("general").cloned().unwrap_or_default()).map_err(|e| e.to_string())?;
-                let audio_changed = general.mute != self.config.general.mute || general.volume != self.config.general.volume;
-                // A language switch alone must not restart the wallpapers.
-                let only_language = GeneralSettings { language: self.config.general.language, ..general.clone() } == self.config.general;
                 if general.autostart != autostart::is_enabled() {
                     autostart::set(general.autostart)?;
                 }
@@ -767,19 +808,8 @@ impl App {
                 commands::apply_language(&self.config);
                 self.report = commands::tier_report(&self.hw, &self.profiles, &self.config);
                 self.save_config();
-                if only_language {
-                    self.refresh_tray();
-                    return Ok(Value::Null);
-                }
-                if audio_changed {
-                    for h in self.hosts.iter_mut() {
-                        if let Some(r) = h.renderer.as_mut() {
-                            r.set_audio(self.config.general.mute, self.config.general.volume);
-                        }
-                    }
-                }
-                // Frame-rate / tier changes need fresh renderers.
-                self.load_wallpapers(true);
+                self.update_renderers();
+                self.update_pause();
                 self.refresh_tray();
                 Ok(Value::Null)
             }
@@ -807,6 +837,7 @@ impl App {
                 self.profiles = commands::load_profiles();
                 self.reprobe(true);
                 self.rescan_library();
+                self.sync_hosts();
                 Ok(self.state())
             }
             "open_library" => {
@@ -896,12 +927,8 @@ impl App {
         for ev in EVENTS.with(|e| std::mem::take(&mut *e.borrow_mut())) {
             match ev {
                 ControllerEvent::Command(c) => self.handle_command(&c),
-                ControllerEvent::DisplayChanged => {
-                    log::info!("display changed, attaching again");
-                    self.reprobe(false);
-                    self.attach();
-                    self.push_state();
-                }
+                // One change sends a burst of these; act when it is over.
+                ControllerEvent::DisplayChanged => self.display_changed.trigger(Instant::now()),
                 ControllerEvent::ExplorerRestarted => {
                     log::info!("Explorer restarted, attaching again");
                     self.attach();

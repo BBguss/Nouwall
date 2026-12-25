@@ -476,6 +476,18 @@ impl Renderer for ShaderRenderer {
         Some(self.next)
     }
 
+    fn update(&mut self, opts: &RenderOptions) {
+        let mut changed = self.governor.set_limits(opts.fps, opts.render_scale);
+        if self.auto_downgrade && !opts.auto_downgrade {
+            changed |= self.governor.reset();
+        }
+        self.auto_downgrade = opts.auto_downgrade;
+        self.monitor_origin = (opts.monitor_x, opts.monitor_y);
+        if changed {
+            self.rebuild_offscreen();
+        }
+    }
+
     fn status(&self) -> String {
         if self.paused_at.is_some() {
             tr!("paused", "dijeda")

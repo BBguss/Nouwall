@@ -109,6 +109,22 @@ impl MonitorInfo {
     }
 }
 
+/// For each monitor in `new`: which one of `old` is the same monitor at the same
+/// size, so that its window and wallpaper can stay as they are.
+pub fn unchanged_monitors(old: &[MonitorInfo], new: &[MonitorInfo]) -> Vec<Option<usize>> {
+    let same = |a: &MonitorInfo, b: &MonitorInfo| {
+        let same_monitor = if a.id.is_empty() && b.id.is_empty() { a.device == b.device } else { a.id == b.id };
+        same_monitor && (a.width, a.height) == (b.width, b.height)
+    };
+    let mut used = vec![false; old.len()];
+    let find = |n: &MonitorInfo| {
+        let i = old.iter().enumerate().position(|(i, o)| !used[i] && same(o, n))?;
+        used[i] = true;
+        Some(i)
+    };
+    new.iter().map(find).collect()
+}
+
 impl HardwareInfo {
     pub fn decode_caps(&self, codec: Codec) -> Option<DecodeCaps> {
         self.decode.iter().copied().find(|c| c.codec == codec)
@@ -187,6 +203,22 @@ mod tests {
         assert_eq!(Codec::from_name("HEVC"), Some(Codec::Hevc));
         assert_eq!(Codec::from_name("vp09"), Some(Codec::Vp9));
         assert_eq!(Codec::from_name("mpeg2"), None);
+    }
+
+    #[test]
+    fn only_changed_monitors_are_rebuilt() {
+        let monitor = |id: &str, x: i32, width: u32| MonitorInfo { id: id.into(), device: format!("dev-{id}"), x, width, ..MonitorInfo::placeholder() };
+        let (a, b) = (monitor("a", 0, 1920), monitor("b", 1920, 2560));
+        let old = [a.clone(), b.clone()];
+        assert_eq!(unchanged_monitors(&old, &old), [Some(0), Some(1)], "nothing changed");
+        assert_eq!(unchanged_monitors(&old, &[MonitorInfo { x: 0, ..b.clone() }, MonitorInfo { x: 2560, ..a.clone() }]), [Some(1), Some(0)], "swapped");
+        assert_eq!(unchanged_monitors(&old, &[a.clone(), MonitorInfo { width: 1920, ..b.clone() }]), [Some(0), None], "new resolution");
+        assert_eq!(unchanged_monitors(&old, std::slice::from_ref(&b)), [Some(1)], "unplugged");
+        assert_eq!(unchanged_monitors(&old, &[a.clone(), b, monitor("c", 0, 1920)]), [Some(0), Some(1), None], "plugged in");
+        assert_eq!(unchanged_monitors(&[], &[a]), [None]);
+        // Without ids the display name decides, and nothing is used twice.
+        let bare = |device: &str| MonitorInfo { device: device.into(), ..MonitorInfo::placeholder() };
+        assert_eq!(unchanged_monitors(&[bare("1"), bare("2")], &[bare("2"), bare("2")]), [Some(1), None]);
     }
 
     #[test]

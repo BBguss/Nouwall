@@ -257,10 +257,10 @@ impl Renderer for VideoRenderer {
         }
     }
 
-    fn set_audio(&mut self, mute: bool, volume: f32) {
+    fn update(&mut self, opts: &RenderOptions) {
         unsafe {
-            let _ = self.engine.SetMuted(mute);
-            let _ = self.engine.SetVolume(f64::from(volume.clamp(0.0, 1.0)));
+            let _ = self.engine.SetMuted(opts.mute);
+            let _ = self.engine.SetVolume(f64::from(opts.volume.clamp(0.0, 1.0)));
         }
     }
 }

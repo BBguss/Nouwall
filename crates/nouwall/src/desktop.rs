@@ -103,6 +103,26 @@ pub fn monitor_rect_in(parent: HWND, m: &MonitorInfo) -> RECT {
     RECT { left: pts[0].x, top: pts[0].y, right: pts[1].x, bottom: pts[1].y }
 }
 
+impl Desktop {
+    /// False once Explorer replaced the windows we attached to.
+    pub fn is_alive(&self) -> bool {
+        unsafe {
+            IsWindow(Some(self.parent)).as_bool()
+                && (self.layout == Layout::Classic || IsWindow(Some(self.insert_after)).as_bool())
+        }
+    }
+}
+
+/// Move an existing host window onto `monitor` after the layout changed.
+pub fn place_host(desktop: &Desktop, hwnd: HWND, monitor: &MonitorInfo) -> windows::core::Result<()> {
+    let r = monitor_rect_in(desktop.parent, monitor);
+    let (after, flags) = match desktop.layout {
+        Layout::Classic => (None, SWP_NOACTIVATE | SWP_NOZORDER),
+        Layout::Raised => (Some(desktop.insert_after), SWP_NOACTIVATE),
+    };
+    unsafe { SetWindowPos(hwnd, after, r.left, r.top, r.right - r.left, r.bottom - r.top, flags) }
+}
+
 /// Create a borderless child window covering `monitor` behind the icons.
 pub fn create_host(desktop: &Desktop, monitor: &MonitorInfo) -> windows::core::Result<HWND> {
     register_host_class();
