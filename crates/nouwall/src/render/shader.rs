@@ -71,6 +71,8 @@ pub struct ShaderRenderer {
     loading: Option<Loading>,
     /// Channels that stay black, and why.
     problems: Vec<String>,
+    /// Textures were given back during a long pause.
+    released: bool,
     adjust: Adjust,
     blur: Option<Blur>,
     audio: [f32; 4],
@@ -133,6 +135,7 @@ impl ShaderRenderer {
             channels: Default::default(),
             loading: None,
             problems: Vec::new(),
+            released: false,
             adjust: opts.adjust,
             blur: None,
             audio: [0.0; 4],
@@ -190,6 +193,16 @@ impl ShaderRenderer {
             }
         }
         true
+    }
+
+    /// Get what the shader reads as channels. Pictures arrive a little later.
+    fn connect_channels(&mut self, reads: [bool; CHANNELS]) {
+        self.problems.clear();
+        let loading = channels::load(&self.source.channels, reads, self.size.0.max(self.size.1));
+        self.loading = loading.inspect_err(|e| log::warn!("shader pictures: {e}")).ok();
+        for (i, input) in channels::sounds(&self.source.channels, reads) {
+            self.channels[i] = channels::connect_sound(&self.gpu, input).inspect_err(|e| log::warn!("iChannel{i}: {e}")).ok();
+        }
     }
 
     /// Time starts with the first frame.
@@ -292,11 +305,7 @@ impl ShaderRenderer {
         });
         self.stage = match made {
             Ok(r) => {
-                let loading = channels::load(&self.source.channels, r.reads.channels, self.size.0.max(self.size.1));
-                self.loading = loading.inspect_err(|e| log::warn!("shader pictures: {e}")).ok();
-                for (i, input) in channels::sounds(&self.source.channels, r.reads.channels) {
-                    self.channels[i] = channels::connect_sound(&self.gpu, input).inspect_err(|e| log::warn!("iChannel{i}: {e}")).ok();
-                }
+                self.connect_channels(r.reads.channels);
                 Stage::Ready(r)
             }
             Err(e) if self.recompiled || self.gpu.is_lost() => Stage::Failed(e),
@@ -368,9 +377,27 @@ impl Renderer for ShaderRenderer {
                 self.last = now;
                 self.next = now;
                 self.dirty = true;
+                if std::mem::take(&mut self.released) {
+                    self.fit_blur();
+                    if let Stage::Ready(r) = &self.stage {
+                        self.connect_channels(r.reads.channels);
+                    }
+                }
             }
             _ => {}
         }
+    }
+
+    fn rest(&mut self) {
+        let has_textures = self.blur.is_some() || self.channels.iter().any(Option::is_some);
+        if self.paused_at.is_some() && self.ready() && self.loading.is_none() && has_textures {
+            (self.blur, self.channels) = (None, Default::default());
+            self.released = true;
+        }
+    }
+
+    fn released(&self) -> bool {
+        self.released
     }
 
     fn frame(&mut self, now: Instant) -> Option<Instant> {
@@ -395,7 +422,10 @@ impl Renderer for ShaderRenderer {
             if !self.load_channels() {
                 return Some(now + COMPILE_POLL);
             }
-            self.begin(now);
+            // After a pause it goes on where it was.
+            if self.frame == 0 {
+                self.begin(now);
+            }
         }
         // A wallpaper that starts paused still shows its first frame.
         if self.gpu.is_lost() || (self.paused_at.is_some() && self.ready()) {

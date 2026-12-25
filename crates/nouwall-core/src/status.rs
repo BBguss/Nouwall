@@ -42,7 +42,7 @@ pub struct MonitorStatus {
     /// Program whose rule pauses it.
     pub paused_by: Option<String>,
     /// While paused: the video decoder is closed, or the web page is asleep. A
-    /// shader has nothing to give back.
+    /// shader and a picture give back their textures, if they have any.
     #[serde(default)]
     pub released: bool,
     pub muted: bool,

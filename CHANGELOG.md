@@ -60,6 +60,7 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The Monitors screen has a choice of one wallpaper per monitor, the same on all of them, or one picture across all of them.
 - Small text, focus marks and the keyboard order of the settings window are easier to follow, and messages are announced to screen readers.
 - Importing a folder uses its own `wallpaper.toml` when it has one. A folder with a single video or shader can be imported too.
+- A shader or picture that stays paused gives back its pictures and blur textures, and the colour step costs nothing while all colours are neutral.
 
 ### Fixed
 

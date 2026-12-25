@@ -216,6 +216,7 @@ float3 look(Texture2D picture, float4 map, float2 uv) {
 }
 float4 draw(Vertex v) : SV_Target {
     float3 c = lerp(look(picture0, map0, v.uv), look(picture1, map1, v.uv), share.x);
+    if (all(adjust == 1.0)) return float4(c, 1.0);
     c = saturate(c * adjust.x);
     c = saturate((c - 0.5) * adjust.y + 0.5);
     float l = dot(c, float3(0.213, 0.715, 0.072));
