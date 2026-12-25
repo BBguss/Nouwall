@@ -136,6 +136,13 @@ impl Manifest {
         }
     }
 
+    /// Whether a running wallpaper has to start again to show `new`. Everything
+    /// else (values, colours, placement, speed) changes while it runs.
+    pub fn restarts_for(&self, new: &Manifest) -> bool {
+        let source = |m: &Manifest| (m.kind, m.entry.clone(), m.params.clone(), m.channels.clone(), m.slideshow.clone());
+        source(self) != source(new)
+    }
+
     /// Only web wallpapers may name a URL; for other kinds it is not a valid entry.
     pub fn is_remote(&self) -> bool {
         self.kind == Kind::Web && (self.entry.starts_with("https://") || self.entry.starts_with("http://"))
@@ -200,6 +207,19 @@ mod tests {
     fn roundtrip() {
         let m = Manifest { author: "nou".into(), shader_cost: Some(2), ..Manifest::new("Waves", Kind::Shader, "waves.glsl") };
         assert_eq!(Manifest::parse(&m.to_toml()).unwrap(), m);
+    }
+
+    #[test]
+    fn only_a_new_source_needs_a_restart() {
+        let old = Manifest::new("Waves", Kind::Shader, "waves.glsl");
+        let mut new = Manifest { favourite: true, tags: vec!["calm".into()], ..old.clone() };
+        new.display.zoom = 1.5;
+        new.adjust.dim = 0.4;
+        new.playback.speed = 0.5;
+        new.values.insert("speed".into(), crate::ParamValue::Text("fast".into()));
+        assert!(!old.restarts_for(&new));
+        assert!(old.restarts_for(&Manifest { entry: "b.glsl".into(), ..old.clone() }));
+        assert!(old.restarts_for(&Manifest { slideshow: Some(Slideshow::default()), ..old.clone() }));
     }
 
     #[test]

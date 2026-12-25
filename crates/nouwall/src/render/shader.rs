@@ -12,7 +12,7 @@ use nouwall_core::params::pack;
 use nouwall_core::shader::{Reads, CHANNELS};
 use nouwall_core::shader_source::{assemble, Extras, FrameUniforms};
 use nouwall_core::timing::shader_date;
-use nouwall_core::{tr, Display, Governor, Kind, Param, ShaderLang, Values};
+use nouwall_core::{tr, Display, Governor, Kind, Manifest, Param, ShaderLang, Values};
 use windows::Win32::Foundation::{HWND, POINT};
 use windows::Win32::Graphics::Direct3D11::{ID3D11Buffer, ID3D11PixelShader};
 use windows::Win32::System::SystemInformation::GetLocalTime;
@@ -390,6 +390,10 @@ impl Renderer for ShaderRenderer {
     fn set_display(&mut self, _display: &Display, opts: &RenderOptions) {
         // Only the resolution matters here, and it is part of the render scale.
         self.update(opts);
+    }
+
+    fn set_manifest(&mut self, manifest: &Manifest) {
+        self.set_params(&manifest.values);
     }
 
     fn health(&self) -> Health {

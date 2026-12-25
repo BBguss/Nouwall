@@ -220,7 +220,6 @@ impl Director {
 mod tests {
     use super::*;
     use crate::app_rules::{AppAction, AppRule};
-    use crate::playlist::Order;
     use crate::schedule::Day;
     use crate::testing::monitor;
 
@@ -241,7 +240,7 @@ mod tests {
     }
 
     fn playlist(id: &str, items: &[&str], minutes: u32) -> Playlist {
-        Playlist { id: id.into(), name: id.into(), items: items.iter().map(|s| s.to_string()).collect(), order: Order::Sequence, interval_minutes: minutes }
+        Playlist { id: id.into(), name: id.into(), items: items.iter().map(|s| s.to_string()).collect(), interval_minutes: minutes, ..Playlist::default() }
     }
 
     fn shown(d: &mut Director, cfg: &Config, i: usize, m: &Moment) -> String {

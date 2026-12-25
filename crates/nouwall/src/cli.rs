@@ -47,7 +47,7 @@ Library:
 
 Playlists:
   nouwallctl playlist [list]
-  nouwallctl playlist set <name> <id> ... [--every MINUTES] [--shuffle]
+  nouwallctl playlist set <name> <id> ... [--every MINUTES] [--fade SECONDS] [--shuffle]
   nouwallctl playlist apply <playlist> [--monitor N]
   nouwallctl playlist remove <playlist>
   nouwallctl next | previous [--monitor N]
@@ -96,7 +96,7 @@ Library:
 
 Playlist:
   nouwallctl playlist [list]
-  nouwallctl playlist set <nama> <id> ... [--every MENIT] [--shuffle]
+  nouwallctl playlist set <nama> <id> ... [--every MENIT] [--fade DETIK] [--shuffle]
   nouwallctl playlist apply <playlist> [--monitor N]
   nouwallctl playlist remove <playlist>
   nouwallctl next | previous [--monitor N]

@@ -13,7 +13,7 @@ use nouwall_core::tier::effective_shader_fps;
 use nouwall_core::timing::{Debounce, DeviceLoss, Recovery};
 use nouwall_core::update::Version;
 use nouwall_core::{
-    Adjust, Config, ConfigError, Display, Entry, GeneralSettings, HardwareInfo, Kind, Library, MonitorInfo, MonitorTarget, PauseReason,
+    Config, ConfigError, Display, Entry, GeneralSettings, HardwareInfo, Kind, Library, Manifest, MonitorInfo, MonitorTarget, PauseReason,
     PowerSource, Profiles, Severity, TierReport,
 };
 use nouwall_core::{i18n, tr};
@@ -489,8 +489,7 @@ impl App {
         for i in 0..self.hosts.len() {
             let host = &self.hosts[i];
             let entry = host.wallpaper.as_ref().and_then(|id| self.entries.iter().find(|e| e.id == *id));
-            let (display, adjust) = entry.map(|e| (e.manifest.display.sanitized(), e.manifest.adjust)).unwrap_or_default();
-            let opts = self.options(&host.monitor, &display, adjust);
+            let opts = self.options(&host.monitor, entry.map(|e| &e.manifest));
             let host = &mut self.hosts[i];
             if let Some(r) = host.renderer.as_mut() {
                 r.update(&opts);
@@ -499,8 +498,9 @@ impl App {
         }
     }
 
-    fn options(&self, m: &MonitorInfo, display: &Display, adjust: Adjust) -> RenderOptions {
+    fn options(&self, m: &MonitorInfo, wallpaper: Option<&Manifest>) -> RenderOptions {
         let g = &self.config.general;
+        let display = wallpaper.map(|w| w.display.sanitized()).unwrap_or_default();
         RenderOptions {
             fps: effective_shader_fps(&self.report, g.fps_cap.min(m.refresh_hz.max(1)), self.power, g.battery_saver),
             // An explicit resolution replaces the tier's default render scale;
@@ -513,7 +513,7 @@ impl App {
             volume: g.volume,
             monitor_x: m.x,
             monitor_y: m.y,
-            adjust: adjust.uniform(),
+            adjust: wallpaper.map(|w| w.adjust).unwrap_or_default().uniform(),
         }
     }
 
@@ -527,7 +527,7 @@ impl App {
             Err(e) => return Err(LoadError::Wallpaper(e.to_string())),
         };
         let display = entry.manifest.display.sanitized();
-        let opts = self.options(&self.hosts[idx].monitor, &display, entry.manifest.adjust);
+        let opts = self.options(&self.hosts[idx].monitor, Some(&entry.manifest));
         let device = &self.hosts[idx].monitor.device;
         let renderer: Box<dyn Renderer> = match entry.manifest.kind {
             Kind::Shader => {

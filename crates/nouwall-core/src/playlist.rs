@@ -5,6 +5,8 @@ use std::collections::{HashSet, VecDeque};
 
 use serde::{Deserialize, Serialize};
 
+use crate::fade;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Order {
@@ -14,7 +16,7 @@ pub enum Order {
     Shuffle,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Playlist {
     /// Folder-safe id that assignments and schedule rules refer to.
@@ -25,11 +27,20 @@ pub struct Playlist {
     pub order: Order,
     /// Minutes between changes; 0 = only change by hand.
     pub interval_minutes: u32,
+    /// Seconds the cross-fade to the next wallpaper takes; 0 = none, at most 10.
+    pub fade_seconds: f32,
 }
 
 impl Default for Playlist {
     fn default() -> Self {
-        Self { id: String::new(), name: String::new(), items: Vec::new(), order: Order::Sequence, interval_minutes: 30 }
+        Self {
+            id: String::new(),
+            name: String::new(),
+            items: Vec::new(),
+            order: Order::Sequence,
+            interval_minutes: 30,
+            fade_seconds: fade::SECONDS,
+        }
     }
 }
 

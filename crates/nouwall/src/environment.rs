@@ -1,10 +1,12 @@
 //! What schedule and per-app rules look at: the clock, the light/dark setting of
 //! Windows and the programs that run.
 
+use std::collections::BTreeSet;
+
 use nouwall_core::schedule::{Day, LocalTime};
 use nouwall_core::{app_rules, Config, Moment, Programs, Theme};
-use windows::core::{w, PWSTR};
-use windows::Win32::Foundation::{CloseHandle, ERROR_SUCCESS, HANDLE};
+use windows::core::{w, BOOL, PWSTR};
+use windows::Win32::Foundation::{CloseHandle, ERROR_SUCCESS, HANDLE, HWND, LPARAM, TRUE};
 use windows::Win32::System::Diagnostics::ToolHelp::{
     CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W, TH32CS_SNAPPROCESS,
 };
@@ -13,9 +15,12 @@ use windows::Win32::System::SystemInformation::GetLocalTime;
 use windows::Win32::System::Threading::{
     OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
 };
-use windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId};
+use windows::Win32::UI::WindowsAndMessaging::{
+    EnumWindows, GetForegroundWindow, GetWindowTextLengthW, GetWindowThreadProcessId, IsWindowVisible,
+};
 
 use crate::commands::unix_now;
+use crate::desktop;
 use crate::util::from_wide;
 
 fn local_time() -> LocalTime {
@@ -64,11 +69,11 @@ fn running() -> Vec<String> {
     out
 }
 
-/// Program that owns the window in front.
-fn focused() -> Option<String> {
+/// File of the program that owns a window.
+fn program_of(window: HWND) -> Option<String> {
     unsafe {
         let mut id = 0u32;
-        GetWindowThreadProcessId(GetForegroundWindow(), Some(&mut id));
+        GetWindowThreadProcessId(window, Some(&mut id));
         let process = Handle(OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, id).ok()?);
         let mut buf = [0u16; 1024];
         let mut len = buf.len() as u32;
@@ -77,10 +82,28 @@ fn focused() -> Option<String> {
     }
 }
 
+/// File names of the programs with a window on the screen or the taskbar, for
+/// choosing one in an app rule.
+pub fn open_programs() -> Vec<String> {
+    unsafe extern "system" fn collect(window: HWND, out: LPARAM) -> BOOL {
+        // SAFETY: `out` is the set below, which outlives the enumeration.
+        let out = &mut *(out.0 as *mut BTreeSet<String>);
+        if IsWindowVisible(window).as_bool() && GetWindowTextLengthW(window) > 0 && !desktop::is_shell_or_own(window) && !desktop::is_cloaked(window) {
+            out.extend(program_of(window).map(|p| app_rules::program_name(&p)));
+        }
+        TRUE
+    }
+    let mut out: BTreeSet<String> = BTreeSet::new();
+    unsafe {
+        let _ = EnumWindows(Some(collect), LPARAM(&raw mut out as isize));
+    }
+    out.into_iter().filter(|p| !p.starts_with("nouwall")).collect()
+}
+
 /// The situation right now. Programs are only looked up when a rule asks.
 pub fn moment(config: &Config) -> Moment {
     let rules = &config.app_rules;
     let list = if app_rules::needs_process_list(rules) { running() } else { Vec::new() };
-    let front = if app_rules::needs_focus(rules) { focused() } else { None };
+    let front = if app_rules::needs_focus(rules) { program_of(unsafe { GetForegroundWindow() }) } else { None };
     Moment { time: local_time(), unix: unix_now(), theme: theme(), programs: Programs::new(list, front.as_deref()) }
 }

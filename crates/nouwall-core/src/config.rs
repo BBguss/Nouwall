@@ -5,6 +5,8 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 use crate::app_rules::{AppAction, AppRule};
+use crate::director::Source;
+use crate::fade;
 use crate::hardware::MonitorInfo;
 use crate::hotkeys::Hotkeys;
 use crate::i18n::Language;
@@ -39,6 +41,12 @@ pub struct GeneralSettings {
     /// Save the frame on screen as the normal Windows wallpaper when nouwall is
     /// closed from the tray.
     pub still_on_quit: bool,
+    /// Fade from one wallpaper to the next; never on battery or the low tier.
+    pub crossfade: bool,
+    /// Stretch the wallpaper of the primary monitor over all monitors.
+    pub span: bool,
+    /// Let shaders react to the sound the computer plays. Nothing is stored.
+    pub sound_reaction: bool,
 }
 
 impl Default for GeneralSettings {
@@ -58,6 +66,9 @@ impl Default for GeneralSettings {
             language: Language::Auto,
             check_updates: false,
             still_on_quit: false,
+            crossfade: true,
+            span: false,
+            sound_reaction: false,
         }
     }
 }
@@ -183,6 +194,16 @@ impl Config {
 
     pub fn playlist(&self, id: &str) -> Option<&Playlist> {
         self.playlists.iter().find(|p| p.id == id)
+    }
+
+    /// Seconds the fade to a wallpaper chosen by `source` takes.
+    pub fn fade_seconds(&self, source: &Source) -> f32 {
+        let playlist = match source {
+            Source::Playlist { id } => Some(id),
+            Source::Schedule { playlist, .. } => playlist.as_ref(),
+            Source::None | Source::Assigned | Source::App { .. } => None,
+        };
+        playlist.and_then(|id| self.playlist(id)).map_or(fade::SECONDS, |p| p.fade_seconds)
     }
 
     /// Add a playlist, or replace the one with the same id. An empty id becomes a
@@ -534,6 +555,16 @@ wallpaper = "jam-kaca"
         assert_eq!((shown(&c, &[LAPTOP]), c.assignments[0].playlist.as_deref()), (some(&["b"]), Some("p")));
         c.unassign_wallpaper("b");
         assert!(c.assignments.is_empty());
+    }
+
+    #[test]
+    fn playlists_choose_their_own_fade() {
+        let mut c = Config::parse("[[playlist]]\nid = \"slow\"\nfade_seconds = 4\n[[playlist]]\nid = \"old\"\n").unwrap();
+        c.playlists.push(Playlist { id: "cut".into(), fade_seconds: 0.0, ..Default::default() });
+        let list = |id: &str| Source::Playlist { id: id.into() };
+        assert_eq!(["slow", "old", "cut", "gone"].map(|id| c.fade_seconds(&list(id))), [4.0, 1.0, 0.0, 1.0]);
+        assert_eq!(c.fade_seconds(&Source::Schedule { rule: 0, playlist: Some("slow".into()) }), 4.0);
+        assert_eq!(c.fade_seconds(&Source::Assigned), 1.0);
     }
 
     #[test]

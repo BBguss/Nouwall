@@ -189,12 +189,12 @@ fn class_name(hwnd: HWND) -> String {
     String::from_utf16_lossy(&buf[..n])
 }
 
-fn is_shell_or_own(hwnd: HWND) -> bool {
+pub fn is_shell_or_own(hwnd: HWND) -> bool {
     let class = class_name(hwnd);
     matches!(class.as_str(), "Progman" | "WorkerW" | "Shell_TrayWnd" | "Shell_SecondaryTrayWnd") || class.starts_with("nouwall")
 }
 
-fn is_cloaked(hwnd: HWND) -> bool {
+pub fn is_cloaked(hwnd: HWND) -> bool {
     let mut cloaked = 0u32;
     let size = std::mem::size_of::<u32>() as u32;
     let ok = unsafe { DwmGetWindowAttribute(hwnd, DWMWA_CLOAKED, &mut cloaked as *mut _ as *mut _, size) }.is_ok();
