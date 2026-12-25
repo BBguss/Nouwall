@@ -9,6 +9,7 @@ use std::time::Duration;
 
 use serde::Serialize;
 
+use crate::channels::{self, Input};
 use crate::file_util::{self, Meter, Progress};
 use crate::manifest::{slugify, Kind, Manifest};
 use crate::safe_path;
@@ -32,6 +33,15 @@ impl Entry {
     /// anything that would leave the wallpaper folder.
     pub fn entry_path(&self) -> Result<PathBuf, LibraryError> {
         safe_path::inside(&self.dir, &self.manifest.entry).ok_or_else(|| LibraryError::EntryOutside(self.id.clone()))
+    }
+
+    /// The files it starts with: the entry file first, then the pictures of a shader.
+    pub fn files(&self) -> Vec<PathBuf> {
+        let pictures = channels::resolve(&self.dir, &self.manifest.channels).0.into_iter().flatten().filter_map(|c| match c.input {
+            Input::Image { path, .. } => Some(path),
+            Input::Audio => None,
+        });
+        self.entry_path().into_iter().chain(pictures).collect()
     }
 }
 

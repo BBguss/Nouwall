@@ -60,6 +60,9 @@ pub struct GpuInfo {
     pub dedicated_vram_mb: u64,
     /// D3D feature level encoded as e.g. `0xb100` for 11_1, `0xc100` for 12_1.
     pub feature_level: u32,
+    /// Version of its driver, such as `31.0.101.2115`. Empty when unknown.
+    #[serde(default)]
+    pub driver: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -156,6 +159,7 @@ pub(crate) mod fixtures {
                 kind: GpuKind::Integrated,
                 dedicated_vram_mb: 128,
                 feature_level: 0xc100,
+                driver: "31.0.101.2115".into(),
             },
             decode: vec![
                 DecodeCaps { codec: Codec::H264, max_width: 4096, max_height: 2304 },
@@ -190,6 +194,7 @@ pub(crate) mod fixtures {
             kind: GpuKind::Discrete,
             dedicated_vram_mb: 12288,
             feature_level: 0xc200,
+            driver: "32.0.15.6094".into(),
         };
         hw.decode.push(DecodeCaps { codec: Codec::Av1, max_width: 8192, max_height: 4352 });
         hw.logical_cpus = 16;

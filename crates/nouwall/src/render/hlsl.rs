@@ -1,23 +1,22 @@
 //! Turns shader text into Direct3D bytecode with the compiler that ships with
-//! Windows. Compiled shaders are kept on disk, so a wallpaper compiles once.
-//!
-//! Everything here may take long and runs on a worker thread.
+//! Windows. Wallpapers go through a process of their own, see `compile`; only the
+//! engine's own small shaders are compiled right here.
 
-use std::collections::HashSet;
 use std::ffi::{c_void, CString};
-use std::sync::{Condvar, Mutex, PoisonError};
 
-use nouwall_core::cache::{content_key, DiskCache};
-use nouwall_core::shader::{Hlsl, Reads};
-use nouwall_core::shader_source::FullShader;
-use nouwall_core::tr;
+use nouwall_core::cache::content_key;
+use nouwall_core::child;
+use nouwall_core::shader::Hlsl;
+use nouwall_core::shader_job::{read_request, to_bytes, Answer, Compiled};
+use nouwall_core::shader_source::{with_deep_stack, FullShader};
+use nouwall_core::{tr, ShaderError};
 use windows::core::{s, w, HRESULT, PCSTR};
 use windows::Win32::Foundation::{FreeLibrary, HMODULE};
 use windows::Win32::Graphics::Direct3D::Fxc::D3DCOMPILE_ENABLE_STRICTNESS;
 use windows::Win32::Graphics::Direct3D::ID3DBlob;
 use windows::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryExW, LOAD_LIBRARY_SEARCH_SYSTEM32};
 
-use crate::paths;
+use super::compile::cache;
 
 const PIXEL: &str = "ps_5_0";
 const VERTEX: &str = "vs_5_0";
@@ -110,87 +109,37 @@ fn first_error(text: &str) -> Option<String> {
     Some(line[start..].trim_matches(|c: char| c == '\0' || c.is_whitespace()).to_string())
 }
 
-fn cache() -> DiskCache {
-    DiskCache::new(paths::shader_cache_dir(), 64, 8 * 1024 * 1024)
-}
-
-static WORKING: Mutex<Option<HashSet<String>>> = Mutex::new(None);
-static DONE: Condvar = Condvar::new();
-
-/// Lets one thread compile a shader while others wait for the same one, for
-/// instance when it starts on two monitors.
-struct Turn(String);
-
-impl Turn {
-    fn take(key: &str) -> Self {
-        let mut busy = WORKING.lock().unwrap_or_else(PoisonError::into_inner);
-        while !busy.get_or_insert_default().insert(key.to_string()) {
-            busy = DONE.wait(busy).unwrap_or_else(PoisonError::into_inner);
-        }
-        Turn(key.to_string())
-    }
-}
-
-impl Drop for Turn {
-    fn drop(&mut self) {
-        if let Some(busy) = WORKING.lock().unwrap_or_else(PoisonError::into_inner).as_mut() {
-            busy.remove(&self.0);
-        }
-        DONE.notify_all();
-    }
-}
-
-/// Bytecode from the cache, or from the first candidate that compiles.
-fn bytecode(target: &str, candidates: &mut dyn Iterator<Item = Result<Hlsl, String>>) -> Result<(String, Vec<u8>), String> {
-    let first = candidates.next().ok_or("nothing to compile")??;
-    let key = content_key(&[target.as_bytes(), &D3DCOMPILE_ENABLE_STRICTNESS.to_le_bytes(), first.entry.as_bytes(), first.code.as_bytes()]);
-    let _turn = Turn::take(&key);
-    let cache = cache();
-    if let Some(code) = cache.get(&key).filter(|c| c.starts_with(b"DXBC")) {
-        return Ok((key, code));
-    }
+/// Bytecode of the first candidate that compiles.
+fn first_that_works(target: &str, candidates: impl IntoIterator<Item = Result<Hlsl, String>>) -> Result<Vec<u8>, String> {
     let compiler = Compiler::load()?;
-    let mut problem = match compiler.run(&first.code, &first.entry, target) {
-        Ok(code) => return Ok(keep(&cache, key, code)),
-        Err(e) => e,
-    };
-    log::debug!("shader needs another form: {problem}");
-    for next in candidates {
-        let next = next?;
-        match compiler.run(&next.code, &next.entry, target) {
-            Ok(code) => return Ok(keep(&cache, key, code)),
-            Err(e) => log::debug!("shader needs another form: {e}"),
+    let mut problem = None;
+    for candidate in candidates {
+        let candidate = candidate?;
+        match compiler.run(&candidate.code, &candidate.entry, target) {
+            Ok(code) => return Ok(code),
+            // The first form is the closest to what the author wrote.
+            Err(e) => problem = problem.or(Some(e)),
         }
     }
+    let mut problem = problem.unwrap_or_default();
     problem.truncate(problem.char_indices().nth(400).map_or(problem.len(), |(i, _)| i));
     Err(problem)
 }
 
-fn keep(cache: &DiskCache, key: String, code: Vec<u8>) -> (String, Vec<u8>) {
-    if let Err(e) = cache.put(&key, &code) {
-        log::warn!("shader cache: {e}");
-    }
-    (key, code)
-}
-
-/// Throw away cached bytecode that the driver does not accept.
-pub fn forget(key: &str) {
-    cache().remove(key);
-}
-
-pub struct Compiled {
-    pub key: String,
-    pub code: Vec<u8>,
-    pub reads: Reads,
-}
-
 /// Check and compile a wallpaper shader.
-pub fn wallpaper(source: &FullShader) -> Result<Compiled, String> {
-    let program = source.compile().map_err(|e| source.explain(&e))?;
-    let mut candidates = program.variants().into_iter().map(|v| program.hlsl(v));
-    let (key, code) = bytecode(PIXEL, &mut candidates)
-        .map_err(|e| tr!("the shader compiler of Windows reports: {e}", "compiler shader Windows melaporkan: {e}"))?;
-    Ok(Compiled { key, code, reads: program.reads() })
+fn wallpaper(source: &FullShader) -> Answer {
+    let program = source.compile()?;
+    let code = first_that_works(PIXEL, program.variants().into_iter().map(|v| program.hlsl(v))).map_err(|e| {
+        vec![ShaderError::whole(tr!("the shader compiler of Windows reports: {e}", "compiler shader Windows melaporkan: {e}"))]
+    })?;
+    Ok(Compiled { code, reads: program.reads() })
+}
+
+/// The process that `compile` starts: one shader from stdin, the answer to stdout.
+pub fn serve() -> i32 {
+    let Some(source) = child::receive(&mut std::io::stdin()).ok().and_then(|b| read_request(&b)) else { return 1 };
+    let answer = with_deep_stack(|| wallpaper(&source)).unwrap_or_else(|e| Err(vec![ShaderError::whole(e)]));
+    i32::from(child::send(&mut std::io::stdout(), &to_bytes(&answer)).is_err())
 }
 
 const FULLSCREEN: &str = "
@@ -254,8 +203,13 @@ pub fn builtin(which: Builtin) -> Result<Vec<u8>, String> {
         Builtin::Pictures => (PICTURES, "draw", PIXEL),
         Builtin::Blur => (BLUR, "draw", PIXEL),
     };
-    let one = Hlsl { code: code.into(), entry: entry.into() };
-    bytecode(target, &mut std::iter::once(Ok(one))).map(|(_, code)| code)
+    let key = content_key(&[target.as_bytes(), &D3DCOMPILE_ENABLE_STRICTNESS.to_le_bytes(), entry.as_bytes(), code.as_bytes()]);
+    if let Some(code) = cache().get(&key).filter(|c| c.starts_with(b"DXBC")) {
+        return Ok(code);
+    }
+    let code = first_that_works(target, [Ok(Hlsl { code: code.into(), entry: entry.into() })])?;
+    let _ = cache().put(&key, &code).inspect_err(|e| log::warn!("shader cache: {e}"));
+    Ok(code)
 }
 
 #[cfg(test)]

@@ -10,12 +10,13 @@ use std::path::Path;
 use naga::front::{glsl, wgsl};
 use naga::valid::{ModuleInfo, ValidationError};
 use naga::{Module, WithSpan};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::params::{self, Param, Values};
 use crate::shader::{self, Program};
+use crate::shader_limits;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum ShaderLang {
     Glsl,
@@ -23,12 +24,19 @@ pub enum ShaderLang {
 }
 
 /// One problem in a shader, at a position in the author's file.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ShaderError {
     /// 1-based; 0 when the position is unknown.
     pub line: u32,
     pub column: u32,
     pub message: String,
+}
+
+impl ShaderError {
+    /// About the whole shader.
+    pub fn whole(message: impl Into<String>) -> Self {
+        Self { line: 0, column: 0, message: message.into() }
+    }
 }
 
 impl std::fmt::Display for ShaderError {
@@ -202,7 +210,7 @@ impl ShaderLang {
 }
 
 /// A complete fragment shader.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FullShader {
     pub lang: ShaderLang,
     pub code: String,
@@ -280,6 +288,16 @@ pub fn reads_audio_levels(source: &str) -> bool {
     false
 }
 
+/// Run `work` where there is room for a shader with everything inside each other:
+/// compilers call themselves for every level. Waits for the end.
+pub fn with_deep_stack<T: Send>(work: impl FnOnce() -> T + Send) -> Result<T, String> {
+    const STACK: usize = 64 << 20;
+    std::thread::scope(|s| {
+        let thread = std::thread::Builder::new().name("shader".into()).stack_size(STACK).spawn_scoped(s, work);
+        thread.map_err(|e| e.to_string())?.join().map_err(|_| crate::tr!("the shader compiler stopped", "compiler shader berhenti"))
+    })
+}
+
 impl FullShader {
     fn error(&self, at: Option<naga::SourceLocation>, message: String) -> ShaderError {
         let message = message.trim().to_string();
@@ -335,7 +353,14 @@ impl FullShader {
     /// Compile and validate on the CPU, up to the point where the Direct3D
     /// compiler takes over.
     pub fn compile(&self) -> Result<Program, Vec<ShaderError>> {
-        Program::new(self, self.parse()?)
+        let compile = || {
+            shader_limits::check(self.lang, &self.code).map_err(|(line, message)| {
+                let own = line.checked_sub(self.offset).filter(|l| (1..=self.lines).contains(l));
+                vec![ShaderError { line: own.unwrap_or(0), column: 0, message }]
+            })?;
+            Program::new(self, self.parse()?)
+        };
+        with_deep_stack(compile).unwrap_or_else(|e| Err(vec![ShaderError::whole(e)]))
     }
 
     pub fn check(&self) -> Result<(), Vec<ShaderError>> {
@@ -450,6 +475,27 @@ void mainImage(out vec4 fragColor, in vec2 fragCoord) {
             let s = assemble(ShaderLang::Glsl, src, &[]);
             assert!(!s.explain(&s.check().unwrap_err()).is_empty(), "{src}");
         }
+    }
+
+    #[test]
+    fn text_that_would_end_the_compiler_is_refused_with_its_line() {
+        let body = |x: &str| format!("void mainImage(out vec4 c, in vec2 p) {{\n    c = vec4({x});\n}}");
+        for n in [1_170, 100_000] {
+            let deep = body(&format!("{}p.x{}", "(".repeat(n), ")".repeat(n)));
+            assert_eq!(check(ShaderLang::Glsl, &deep).unwrap_err()[0].line, 2);
+        }
+        for n in [16, 24] {
+            let macros: String = (1..=n).map(|i| format!("#define A{i} A{0} + A{0}\n", i - 1)).collect();
+            let e = check(ShaderLang::Glsl, &format!("#define A0 p.x\n{macros}{}", body(&format!("A{n}")))).unwrap_err();
+            assert_eq!(e[0].line, n + 3, "{e:?}");
+        }
+        let long = body("1.0") + &" ".repeat(300 * 1024);
+        let e = check(ShaderLang::Glsl, &long).unwrap_err();
+        assert!(e[0].line == 0 && e[0].message.contains("256 KB"), "{e:?}");
+        // On the small stack of a test thread.
+        let nested = format!("{}p.x{}", "sin(".repeat(900), ")".repeat(900));
+        let full = assemble(ShaderLang::Glsl, &body(&nested), &[]);
+        assert!(full.compile().unwrap().variants().iter().all(|v| full.compile().unwrap().hlsl(*v).is_ok()));
     }
 
     #[test]

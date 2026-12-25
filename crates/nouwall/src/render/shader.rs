@@ -1,5 +1,5 @@
-//! Shader wallpapers: translated by `nouwall_core::shader`, compiled on a worker
-//! thread (`hlsl`) and drawn straight into the surface of the window (`gpu`).
+//! Shader wallpapers: translated by `nouwall_core::shader`, compiled in another
+//! process (`compile`) and drawn straight into the surface of the window (`gpu`).
 //!
 //! The surface has the governor's render scale; DXGI stretches it.
 
@@ -10,11 +10,12 @@ use std::time::{Duration, Instant};
 use nouwall_core::governor::Change;
 use nouwall_core::params::pack;
 use nouwall_core::shader::{Reads, CHANNELS};
-use nouwall_core::shader_source::{assemble, Extras, FrameUniforms};
+use nouwall_core::shader_job::{Answer, Compiled};
+use nouwall_core::shader_source::{Extras, FrameUniforms, FullShader};
 use nouwall_core::sound::Sound;
 use nouwall_core::stats::{FrameMeter, FrameStats};
 use nouwall_core::timing::shader_date;
-use nouwall_core::{tr, Adjust, Display, Governor, Kind, Manifest, Param, ShaderLang, Values};
+use nouwall_core::{tr, Adjust, Display, Governor, Kind, Manifest, Param, Values};
 use windows::Win32::Foundation::{HWND, POINT};
 use windows::Win32::Graphics::Direct3D11::{ID3D11Buffer, ID3D11PixelShader};
 use windows::Win32::System::SystemInformation::GetLocalTime;
@@ -23,11 +24,9 @@ use windows::Win32::UI::WindowsAndMessaging::GetCursorPos;
 use super::blur::Blur;
 use super::channels::{self, Channel, Inputs, Loading};
 use super::gpu::{Finished, FrameTimer, Gpu, Pass, Sampler, Surface, Target};
-use super::hlsl::{self, Compiled};
-use super::{Health, RenderOptions, Renderer};
-use crate::util::spawn_worker;
+use super::{compile, Health, RenderOptions, Renderer};
 
-/// How often to look whether the worker is done.
+/// How often to look whether the shader or its pictures are ready.
 const COMPILE_POLL: Duration = Duration::from_millis(15);
 /// How often to look whether the GPU finished a late frame.
 const LATE_POLL: Duration = Duration::from_millis(2);
@@ -35,11 +34,9 @@ const LATE_POLL: Duration = Duration::from_millis(2);
 /// it has not moved for a while.
 const CURSOR_POLL: Duration = Duration::from_millis(100);
 
-/// Text of a shader wallpaper with the parameters it declares.
-#[derive(Clone)]
+/// A shader wallpaper with the parameters it declares.
 pub struct Source {
-    pub lang: ShaderLang,
-    pub text: String,
+    pub shader: FullShader,
     pub params: Vec<Param>,
     pub channels: Inputs,
 }
@@ -52,7 +49,7 @@ struct Ready {
 }
 
 enum Stage {
-    Compiling(Receiver<Result<Compiled, String>>),
+    Compiling(Receiver<Answer>, #[expect(dead_code, reason = "dropping it ends the work")] compile::Job),
     Ready(Ready),
     Failed(String),
 }
@@ -96,16 +93,10 @@ pub struct ShaderRenderer {
     meter: FrameMeter,
 }
 
-fn compile(source: &Source) -> Stage {
+fn prepare(shader: &FullShader) -> Stage {
     let (tx, rx) = std::sync::mpsc::channel();
-    let source = source.clone();
-    let started = spawn_worker("shader compiler", move || {
-        let _ = tx.send(hlsl::wallpaper(&assemble(source.lang, &source.text, &source.params)));
-    });
-    match started {
-        Ok(()) => Stage::Compiling(rx),
-        Err(e) => Stage::Failed(e.to_string()),
-    }
+    let done = move |answer| drop(tx.send(answer));
+    compile::start(shader.clone(), done).map_or_else(Stage::Failed, |job| Stage::Compiling(rx, job))
 }
 
 impl ShaderRenderer {
@@ -128,7 +119,7 @@ impl ShaderRenderer {
             surface: Surface::new(gpu, hwnd, scaled(size, governor.quality().render_scale))?,
             timer: FrameTimer::new(gpu).inspect_err(|e| log::warn!("cannot measure GPU time: {e}")).ok(),
             gpu: gpu.clone(),
-            stage: compile(&source),
+            stage: prepare(&source.shader),
             source,
             recompiled: false,
             params,
@@ -314,9 +305,9 @@ impl ShaderRenderer {
             Err(e) if self.recompiled || self.gpu.is_lost() => Stage::Failed(e),
             Err(e) => {
                 log::warn!("compiled shader refused, compiling again: {e}");
-                hlsl::forget(&c.key);
+                compile::forget(&self.source.shader);
                 self.recompiled = true;
-                compile(&self.source)
+                prepare(&self.source.shader)
             }
         };
     }
@@ -404,21 +395,21 @@ impl Renderer for ShaderRenderer {
     }
 
     fn frame(&mut self, now: Instant) -> Option<Instant> {
-        if let Stage::Compiling(rx) = &self.stage {
+        if let Stage::Compiling(rx, _) = &self.stage {
             match rx.try_recv() {
                 Ok(Ok(c)) => {
                     self.start(c);
                     self.fit_blur();
                     self.begin(now);
                 }
-                Ok(Err(e)) => self.stage = Stage::Failed(e),
+                Ok(Err(e)) => self.stage = Stage::Failed(self.source.shader.explain(&e)),
                 Err(TryRecvError::Empty) => {}
                 Err(TryRecvError::Disconnected) => self.stage = Stage::Failed("the shader compiler stopped".into()),
             }
         }
         let reads = match &self.stage {
             Stage::Ready(r) => r.reads,
-            Stage::Compiling(_) => return Some(now + COMPILE_POLL),
+            Stage::Compiling(..) => return Some(now + COMPILE_POLL),
             Stage::Failed(_) => return None,
         };
         if self.loading.is_some() {
@@ -526,7 +517,7 @@ impl Renderer for ShaderRenderer {
             Stage::Failed(e) => tr!("error: {e}", "galat: {e}"),
             Stage::Ready(_) if !self.problems.is_empty() => self.problems.join("; "),
             _ if self.paused_at.is_some() => tr!("paused", "dijeda"),
-            Stage::Compiling(_) => tr!("preparing the shader", "menyiapkan shader"),
+            Stage::Compiling(..) => tr!("preparing the shader", "menyiapkan shader"),
             Stage::Ready(r) if !r.reads.animated() => tr!("still picture, scale {:.0}%", "gambar diam, skala {:.0}%", q.render_scale * 100.0),
             Stage::Ready(_) => tr!("{} fps, scale {:.0}%", "{} fps, skala {:.0}%", q.fps, q.render_scale * 100.0),
         }

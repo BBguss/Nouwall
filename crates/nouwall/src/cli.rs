@@ -10,6 +10,7 @@ use windows::Win32::UI::HiDpi::{SetProcessDpiAwarenessContext, DPI_AWARENESS_CON
 mod manage;
 use manage::Args;
 
+use crate::render::{compile, hlsl};
 use crate::{app, builtin, commands, instance, logging, paths, probe, quit};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -128,6 +129,10 @@ fn init_com() {
 }
 
 pub fn main(frontend: Frontend) -> i32 {
+    // This process only compiles one shader for the engine.
+    if std::env::args().nth(1).as_deref() == Some(compile::ARGUMENT) {
+        return hlsl::serve();
+    }
     unsafe {
         let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     }
