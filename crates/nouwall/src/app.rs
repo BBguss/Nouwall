@@ -12,6 +12,7 @@ use nouwall_core::fade::{duration as fade_time, SECONDS as FADE_SECONDS};
 use nouwall_core::hardware::unchanged_monitors;
 use nouwall_core::memory::MemoryGuard;
 use nouwall_core::pause::{self, PauseInputs};
+use nouwall_core::span;
 use nouwall_core::stats::{CpuLoad, Rate, Stats};
 use nouwall_core::tier::effective_shader_fps;
 use nouwall_core::timing::{Debounce, DeviceLoss, Recovery};
@@ -284,6 +285,8 @@ pub struct App {
     timer: HANDLE,
     desktop: Option<desktop::Desktop>,
     hosts: Vec<Host>,
+    /// One window covers all monitors.
+    spanned: bool,
     hw: HardwareInfo,
     profiles: Profiles,
     report: TierReport,
@@ -404,6 +407,7 @@ impl App {
             timer,
             desktop: None,
             hosts: Vec::new(),
+            spanned: false,
             hw,
             profiles,
             report,
@@ -505,6 +509,29 @@ impl App {
         }
     }
 
+    /// What gets a window of its own: every monitor, or all of them together.
+    fn areas(&self) -> Vec<MonitorInfo> {
+        let all = self.config.general.span.then(|| span::canvas(&self.hw.monitors)).flatten();
+        all.map_or_else(|| self.hw.monitors.clone(), |canvas| vec![canvas])
+    }
+
+    /// The window that covers a monitor.
+    fn host_of(&self, monitor: usize) -> Option<&Host> {
+        self.hosts.iter().find(|h| self.spanned || h.monitor.index == monitor)
+    }
+
+    fn is_spanned(&self) -> bool {
+        self.config.general.span && self.hw.monitors.len() > 1
+    }
+
+    /// Start or stop to cover all monitors with one window after a change of the
+    /// settings.
+    fn follow_span(&mut self) {
+        if self.spanned != self.is_spanned() {
+            self.place_hosts();
+        }
+    }
+
     /// Find the desktop and (re)create every host.
     fn attach(&mut self) {
         self.hosts.clear();
@@ -514,8 +541,9 @@ impl App {
             return;
         };
         log::info!("desktop layout {:?}", desk.layout);
-        for m in self.hw.monitors.clone() {
-            self.hosts.extend(Host::new(&desk, m));
+        self.spanned = self.is_spanned();
+        for area in self.areas() {
+            self.hosts.extend(Host::new(&desk, area));
         }
         self.load_wallpapers(true);
     }
@@ -530,14 +558,23 @@ impl App {
             self.hw.monitors = before;
             return;
         }
-        let Some(desk) = self.desktop.filter(|d| d.is_alive()) else { return self.attach() };
-        self.hosts.iter_mut().for_each(Host::finish_change);
         if self.hw.monitors != before {
             log::info!("monitors changed: {} connected", self.hw.monitors.len());
         }
+        self.place_hosts();
+    }
+
+    /// Make the windows fit the monitors and the settings. The ones that still fit
+    /// go on.
+    fn place_hosts(&mut self) {
+        let Some(desk) = self.desktop.filter(|d| d.is_alive()) else { return self.attach() };
+        self.hosts.iter_mut().for_each(Host::finish_change);
+        self.spanned = self.is_spanned();
+        let areas = self.areas();
         let shown: Vec<MonitorInfo> = self.hosts.iter().map(|h| h.monitor.clone()).collect();
         let mut old: Vec<Option<Host>> = std::mem::take(&mut self.hosts).into_iter().map(Some).collect();
-        for (m, same) in self.hw.monitors.clone().into_iter().zip(unchanged_monitors(&shown, &self.hw.monitors)) {
+        let kept = unchanged_monitors(&shown, &areas);
+        for (m, same) in areas.into_iter().zip(kept) {
             let host = same.and_then(|i| old[i].take()).filter(|h| desktop::place_host(&desk, h.hwnd, &m).is_ok());
             match host {
                 Some(mut h) => {
@@ -780,7 +817,10 @@ impl App {
         let mut states = Vec::with_capacity(self.hosts.len());
         for host in self.hosts.iter_mut() {
             let inputs = PauseInputs {
-                coverage: pause::coverage(&host.monitor, &windows),
+                coverage: match self.spanned {
+                    true => span::coverage(&self.hw.monitors.iter().map(|m| pause::coverage(m, &windows)).collect::<Vec<_>>()),
+                    false => pause::coverage(&host.monitor, &windows),
+                },
                 power: Some(self.power),
                 session_locked: self.locked,
                 display_off: self.display_off,
@@ -935,6 +975,7 @@ impl App {
         self.report = commands::tier_report(&self.hw, &self.profiles, &self.config);
         self.rescan_library();
         self.apply_rules();
+        self.follow_span();
         self.load_wallpapers(false);
         self.update_renderers();
         self.refresh_tray();
@@ -1021,7 +1062,7 @@ impl App {
             .monitors
             .iter()
             .map(|m| {
-                let host = self.hosts.iter().find(|h| h.monitor.index == m.index);
+                let host = self.host_of(m.index);
                 json!({
                     "index": m.index,
                     "device": m.device,
@@ -1032,7 +1073,7 @@ impl App {
                     "refresh_hz": m.refresh_hz,
                     "primary": m.primary,
                     "wallpaper": self.features.wallpaper(m.index).or_else(|| self.config.wallpaper_for(m, &self.hw.monitors)),
-                    "showing": self.features.showing(m.index),
+                    "showing": self.features.showing(host.map_or(m.index, |h| h.monitor.index)),
                     "status": host.and_then(|h| h.renderer.as_ref()).map(|r| r.status()).unwrap_or_default(),
                     "paused": host.and_then(|h| h.paused.as_ref()).map(|p| p.reason),
                 })
@@ -1230,6 +1271,7 @@ impl App {
                 commands::apply_language(&self.config);
                 self.report = commands::tier_report(&self.hw, &self.profiles, &self.config);
                 self.save_config();
+                self.follow_span();
                 self.update_renderers();
                 self.update_pause();
                 self.refresh_tray();
@@ -1479,6 +1521,7 @@ impl App {
         if let Some(s) = self.settings.take() {
             s.close();
         }
+        self.hosts.iter_mut().for_each(Host::finish_change);
         // There is no time for this when Windows signs out.
         let saved = self.config.general.still_on_quit && !self.ending && stills::save().inspect_err(|e| log::warn!("still: {e}")).is_ok();
         self.hosts.clear();

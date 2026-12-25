@@ -29,6 +29,15 @@ pub struct Picture {
 }
 
 impl Picture {
+    /// A part of the picture; what lies outside is left out.
+    pub fn crop(&self, x: u32, y: u32, width: u32, height: u32) -> Picture {
+        let (left, right) = (x.min(self.width), x.saturating_add(width).min(self.width));
+        let (top, bottom) = (y.min(self.height), y.saturating_add(height).min(self.height));
+        let at = |x: u32, y: u32| (y as usize * self.width as usize + x as usize) * 4;
+        let rows = (top..bottom).flat_map(|y| &self.rgba[at(left, y)..at(right, y)]);
+        Picture { width: right - left, height: bottom - top, rgba: rows.copied().collect() }
+    }
+
     /// Put the first row at the bottom, as OpenGL and Shadertoy count them.
     pub fn flip_rows(&mut self) {
         let row = self.width as usize * 4;
@@ -190,6 +199,15 @@ mod tests {
             p.flip_rows();
             assert_eq!(p.rgba, rows.into_iter().rev().collect::<Vec<_>>().concat());
         }
+    }
+
+    #[test]
+    fn crop_stays_inside() {
+        let p = Picture { width: 3, height: 2, rgba: (0..6).flat_map(|i| [i; 4]).collect() };
+        let red = |p: Picture| (p.width, p.height, p.rgba.chunks(4).map(|c| c[0]).collect::<Vec<_>>());
+        assert_eq!(red(p.crop(1, 0, 2, 2)), (2, 2, vec![1, 2, 4, 5]));
+        assert_eq!(red(p.crop(2, 1, 9, 9)), (1, 1, vec![5]));
+        assert_eq!(red(p.crop(7, 7, 1, 1)), (0, 0, vec![]));
     }
 
     #[test]

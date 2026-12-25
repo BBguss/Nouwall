@@ -173,6 +173,8 @@ impl App {
     pub(super) fn step(&mut self, step: Step, target: &MonitorTarget) -> bool {
         let exists = |id: &str| self.entries.iter().any(|e| e.id == id);
         let now = environment::moment(&self.config);
+        // One wallpaper over all monitors is the one of the first.
+        let target = if self.spanned { &MonitorTarget::Index(0) } else { target };
         let moved = self.features.director.step(&self.config, target, &self.hw.monitors, step, &now, &exists);
         if moved {
             self.load_wallpapers(false);
@@ -218,11 +220,11 @@ impl App {
     }
 
     fn status(&self) -> Status {
-        let monitor = |h: &Host| {
-            let m = &h.monitor;
+        let monitor = |m: &MonitorInfo| {
+            let h = self.host_of(m.index)?;
             let entry = h.wallpaper.as_ref().and_then(|id| self.entries.iter().find(|e| e.id == *id));
-            let showing = self.features.showing(m.index);
-            MonitorStatus {
+            let showing = self.features.showing(h.monitor.index);
+            Some(MonitorStatus {
                 index: m.index,
                 width: m.width,
                 height: m.height,
@@ -237,13 +239,13 @@ impl App {
                 muted: showing.is_some_and(|s| s.muted),
                 renderer: h.renderer.as_ref().map(|r| r.status()).unwrap_or_default(),
                 decoder: entry.and_then(|e| e.manifest.video.as_ref()).and_then(|v| Decoder::of(v, &self.hw)),
-            }
+            })
         };
         Status {
             version: env!("CARGO_PKG_VERSION").into(),
             tier: self.report.tier,
             paused: self.user_paused,
-            monitors: self.hosts.iter().map(monitor).collect(),
+            monitors: self.hw.monitors.iter().filter_map(monitor).collect(),
             problems: self.problems(),
             stats: self.stats(),
         }
