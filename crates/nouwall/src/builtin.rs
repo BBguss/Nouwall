@@ -1,10 +1,10 @@
 //! Built-in sample wallpapers, installed once into the library. Samples the
-//! user deletes stay deleted (tracked in `.builtin`). Release zips may also
+//! user deletes stay deleted (`nouwall_core::samples`). Release zips may also
 //! ship a `samples\` folder next to the executable (e.g. a demo video).
 
-use std::collections::BTreeSet;
 use std::fs;
 
+use nouwall_core::samples::Samples;
 use nouwall_core::{Config, Kind, Library, Manifest, MonitorTarget};
 
 use crate::{commands, paths};
@@ -112,60 +112,44 @@ const SAMPLES: &[Sample] = &[
     },
 ];
 
-const MARKER: &str = ".builtin";
-
-fn read_marker(lib: &Library) -> BTreeSet<String> {
-    fs::read_to_string(lib.root().join(MARKER))
-        .map(|s| s.lines().map(str::to_string).collect())
-        .unwrap_or_default()
-}
-
 /// Install missing samples; on a fresh install also assign the first one.
 pub fn install(lib: &Library, config: &mut Config) -> bool {
-    let _ = fs::create_dir_all(lib.root());
-    let mut seen = read_marker(lib);
-    let fresh = seen.is_empty();
-    let mut changed = false;
-
-    for s in SAMPLES {
-        if seen.contains(s.id) {
-            continue;
+    let mut samples = match Samples::load(lib) {
+        Ok(s) => s,
+        Err(e) => {
+            log::warn!("samples: {e}");
+            return false;
         }
+    };
+    for s in SAMPLES {
         let manifest = Manifest {
             author: "nouwall".into(),
             description: s.description.into(),
             shader_cost: s.cost,
             ..Manifest::new(s.title, s.kind, s.file)
         };
-        match lib.create(s.id, &manifest, &[(s.file, s.bytes)]) {
-            Ok(_) => log::info!("sample {} installed", s.id),
+        match samples.install(s.id, &manifest, s.bytes) {
+            Ok(true) => log::info!("sample {} installed", s.id),
+            Ok(false) => {}
             Err(e) => log::warn!("sample {}: {e}", s.id),
         }
-        seen.insert(s.id.into());
-        changed = true;
     }
 
     // Extra samples shipped next to the executable.
-    if let Some(dir) = paths::exe_dir().map(|d| d.join("samples")) {
-        if let Ok(files) = fs::read_dir(&dir) {
-            for f in files.flatten() {
-                let key = format!("file:{}", f.file_name().to_string_lossy());
-                if seen.contains(&key) {
-                    continue;
-                }
-                match commands::import_path(lib, &f.path(), &mut |_, _| true) {
-                    Ok(e) => log::info!("sample {} imported from {}", e.id, dir.display()),
-                    Err(e) => log::warn!("sample {}: {e}", f.path().display()),
-                }
-                seen.insert(key);
-                changed = true;
-            }
+    let extra = paths::exe_dir().and_then(|d| fs::read_dir(d.join("samples")).ok());
+    for f in extra.into_iter().flatten().flatten() {
+        if !samples.is_new_file(&f.file_name().to_string_lossy()) {
+            continue;
+        }
+        match commands::import_path(lib, &f.path(), &mut |_, _| true) {
+            Ok(e) => log::info!("sample {} imported from {}", e.id, f.path().display()),
+            Err(e) => log::warn!("sample {}: {e}", f.path().display()),
         }
     }
 
-    if changed {
-        let text: Vec<_> = seen.into_iter().collect();
-        let _ = fs::write(lib.root().join(MARKER), text.join("\n"));
+    let fresh = samples.is_fresh();
+    if let Err(e) = samples.save() {
+        log::warn!("samples: {e}");
     }
     if fresh && config.assignments.is_empty() {
         config.assign(MonitorTarget::ALL, SAMPLES[0].id);
