@@ -192,6 +192,7 @@ cargo xwin build --release --target x86_64-pc-windows-msvc
 
 `scripts/dist.sh` packs the binaries, licenses and README into a release zip.
 `scripts/make-icons.py` regenerates the app icon from the brand artwork in `docs/assets/brand/`.
+`scripts/bench.ps1` measures a running nouwall (processor, memory, graphics card, handles) and compares two versions; `Get-Help scripts\bench.ps1 -Full` explains it.
 
 ## How it attaches to the desktop
 
