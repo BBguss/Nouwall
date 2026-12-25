@@ -8,7 +8,7 @@ use image::codecs::jpeg::JpegEncoder;
 use image::{ColorType, DynamicImage, ImageDecoder, ImageEncoder, ImageReader, Limits, RgbaImage};
 
 use crate::display::Display;
-use crate::file_util::with_suffix;
+use crate::file_util::temp_name;
 use crate::motion::Motion;
 
 /// Longest side accepted, in pixels.
@@ -117,7 +117,7 @@ fn save(path: &Path, encode: impl FnOnce(&mut BufWriter<std::fs::File>) -> image
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
     }
-    let tmp = with_suffix(path, ".tmp");
+    let tmp = temp_name(path);
     let written = std::fs::File::create(&tmp).and_then(|f| {
         let mut out = BufWriter::new(f);
         encode(&mut out).map_err(io::Error::other)?;
