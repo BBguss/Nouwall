@@ -6,8 +6,8 @@
 
 **Hardware-aware live wallpapers for Windows, written in Rust.**
 
-Shaders, videos and web pages behind your desktop icons, with warnings when a
-wallpaper is more than your machine can handle.
+Shaders, videos, pictures and web pages behind your desktop icons, with warnings
+when a wallpaper is more than your machine can handle.
 
 [![CI](https://github.com/BBguss/Nouwall/actions/workflows/ci.yml/badge.svg)](https://github.com/BBguss/Nouwall/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/BBguss/Nouwall?include_prereleases&sort=semver)](https://github.com/BBguss/Nouwall/releases)
@@ -25,9 +25,10 @@ English · [Bahasa Indonesia](README.id.md)
 
 ## Features
 
-- **Three wallpaper kinds, one small engine**
+- **Four wallpaper kinds, one small engine**
   - **Shader:** Shadertoy-style GLSL or WGSL, rendered with Direct3D 11.
   - **Video:** `.mp4`, `.mkv`, `.webm`, `.mov` and more, decoded in hardware through Media Foundation.
+  - **Image:** `.png`, `.jpg` and `.webp`, one picture or a slideshow from a folder, with an optional slow pan or zoom.
   - **Web:** an HTML file, a folder with `index.html`, or any URL, shown through WebView2.
 - **Knows your hardware.**
   - Probes the GPU, its hardware video decoders, every monitor and the power state.
@@ -37,11 +38,11 @@ English · [Bahasa Indonesia](README.id.md)
   - Pauses for full-screen apps, a locked session or a display that is off.
   - Pausing for maximized windows or on battery is optional.
   - A frame-time governor lowers quality when frames run late.
-- **Live preview.** See a wallpaper in the settings window before applying it. You can adjust fit, size, position and render resolution per wallpaper.
+- **Live preview.** See a wallpaper in the settings window before applying it. You can adjust fit, size, position, colours and render resolution per wallpaper.
 - **Playlists and rules.** Change wallpapers on a timer, at a time of day or with the Windows light and dark mode, and pause, mute or switch them while a chosen program runs.
 - **Easy to share.** Export a wallpaper as a `.zip`, and import one by dropping it on the settings window.
-- **Made for tinkering.** Shaders can declare parameters, and a shader you are editing reloads on the desktop each time you save it.
-- **Multi-monitor.** Set a different wallpaper on each monitor, or one across all of them.
+- **Made for tinkering.** Shaders can declare parameters, read pictures and react to sound, and a shader you are editing reloads on the desktop each time you save it.
+- **Multi-monitor.** Set a different wallpaper on each monitor, the same on all, or one that spans them together.
 - **English and Bahasa Indonesia.** Follows the Windows display language, or pick one in Settings.
 - **Tray and CLI.** Switch and pause wallpapers from the tray, or script everything with `nouwallctl`.
 - **Small and native.** One Rust binary, no Electron, no background services.
@@ -57,7 +58,7 @@ English · [Bahasa Indonesia](README.id.md)
 ## Requirements
 
 - Windows 10 or 11, 64-bit
-- A GPU with DirectX 12, Vulkan or OpenGL 3.3
+- A GPU with Direct3D 11
 - **WebView2 runtime** for web wallpapers and the settings window. It is built into Windows 11 and installed with Edge on Windows 10.
 - **Media Foundation** for videos. On Windows 10 N editions, install the Media Feature Pack.
 
@@ -106,7 +107,8 @@ nouwallctl settings | pause | resume | toggle | reload | quit
 
 nouwallctl list [--search TEXT] [--tag TAG] [--kind KIND] [--favourites] [--sort ORDER] [--reverse] [--json]
 nouwallctl apply <id> [--monitor N] [--force]
-nouwallctl import <file|folder>      add a video, shader, web page, wallpaper folder or exported .zip
+nouwallctl import <file|folder>      add a video, shader, picture, web page, wallpaper folder or exported .zip
+nouwallctl slideshow <folder> [--seconds N] [--shuffle] [--subfolders]
 nouwallctl export <id> [file.zip]    save a wallpaper as a .zip to share
 nouwallctl tag <id> [tag ...]        replace the tags of a wallpaper
 nouwallctl favourite <id> [on|off]
@@ -212,28 +214,61 @@ Each library entry is a folder with a `wallpaper.toml`. When you import a file, 
 
 ```toml
 title = "Aurora"
-kind = "shader"          # shader | video | web
+kind = "shader"          # shader | video | web | image
 entry = "aurora.glsl"    # file inside the folder, or a URL for web
 author = "you"
 description = "Moving aurora bands"
 shader_cost = 2          # 1 (light) .. 5 (heavy); compared with the tier budget
 
 [display]                # optional, also set from the Library preview
-fit = "cover"            # cover | contain | stretch | center (video)
+fit = "cover"            # cover | contain | stretch | center (video and image)
 zoom = 1.0               # 0.5 .. 2.0
-pan_x = 0.0              # -1 .. 1 (video)
+pan_x = 0.0              # -1 .. 1 (video and image)
 pan_y = 0.0
 resolution = 1080        # render height; omit for native
+
+[adjust]                 # optional; not for videos
+brightness = 1.0         # 0 .. 2, like contrast and saturation
+contrast = 1.0
+saturation = 0.8
+dim = 0.2                # 0 .. 0.9
+blur = 0.0               # 0 .. 5, percent of the monitor height
+```
+
+A video can be slower or faster, and play only a part of the file in a loop:
+
+```toml
+[playback]
+speed = 0.5              # 0.25 .. 4
+start = 2.0              # seconds
+end = 12.5               # omit for the end of the file
+```
+
+An image wallpaper can move slowly, and show a folder of pictures instead of one:
+
+```toml
+[motion]
+style = "zoom"           # none | zoom | pan
+amount = 0.08            # 0.02 .. 0.3 of the picture
+seconds = 60             # there and back
+
+[slideshow]
+folder = "pictures"      # inside the wallpaper folder; "." is the folder itself
+interval_seconds = 300   # at least 5
+order = "shuffle"        # sequence | shuffle
+subfolders = false
 ```
 
 To share a wallpaper, use `nouwallctl export <id>`. The `.zip` holds the folder with your settings for it.
 
 **GLSL** works like Shadertoy. Write `void mainImage(out vec4 fragColor, in vec2 fragCoord)` and use
 `iResolution`, `iTime`, `iTimeDelta`, `iFrame`, `iMouse` and `iDate`.
-Texture channels (`iChannel0..3`) are not supported yet.
+`iChannel0..3` are pictures from the wallpaper folder, and `iAudio` is the sound; see below.
+Buffers, cube maps and video channels are not supported.
 
 **WGSL** shaders define `fn main_image(frag_coord: vec2<f32>) -> vec4<f32>` and read the uniform `u`
 (`u.resolution`, `u.time`, `u.mouse`, `u.time_delta`, `u.frame`, `u.date`).
+Pictures are `channel0..3` with `channel0_sampler..channel3_sampler`, the sound is `nouwall.audio`.
 See [`starfield.wgsl`](crates/nouwall/assets/shaders/starfield.wgsl).
 
 **Parameters** let people change a shader without editing it. Declare them in comments, in GLSL and WGSL alike:
@@ -249,6 +284,27 @@ The texts are the English and the Indonesian label; both are optional. GLSL read
 (`float`, `vec3`, `bool`, `int`), WGSL as a field of `p` (`p.speed`; a `bool` is an `i32` there).
 Changed values are saved in the `[values]` table of `wallpaper.toml`.
 [`silk.glsl`](crates/nouwall/assets/shaders/silk.glsl) and [`bokeh.wgsl`](crates/nouwall/assets/shaders/bokeh.wgsl) show how it looks in practice.
+
+**Pictures:** a file named `iChannel0.png` (or `.jpg`, `.webp`) next to the shader is used for that channel.
+Other names and options go into `wallpaper.toml`:
+
+```toml
+[[channel]]
+index = 0
+source = "noise.png"
+filter = "nearest"       # linear | nearest
+wrap = "clamp"           # repeat | clamp | mirror
+flip = true              # first row at the bottom, like Shadertoy
+
+[[channel]]
+index = 1
+source = "audio"         # the sound the computer plays
+```
+
+**Sound:** `iAudio` holds bass, mid, treble and the overall level, each from 0 to 1. A channel with
+`source = "audio"` is 512 pixels wide with two rows: the spectrum up to 12 kHz, then the waveform.
+Both stay silent until `sound_reaction` is on in `config.toml`. nouwall listens only while such a shader
+is visible, and neither stores nor sends what it hears.
 
 **Live reload:** apply a shader, open its file in the library folder and save. The desktop shows the new version
 a moment later. If it does not compile, the last good version stays and the settings window names the line.
@@ -300,7 +356,7 @@ When nouwall exits, it re-applies your static wallpaper.
 - [x] Live preview with per-wallpaper display options
 - [x] English and Bahasa Indonesia
 - [ ] Verified Windows 11 24H2 desktop layout
-- [ ] Shader texture channels (`iChannel0..3`)
+- [x] Shader texture channels (`iChannel0..3`) and sound
 - [x] Playlists, schedule and app rules
 - [ ] Code-signed releases and a winget package
 
@@ -323,7 +379,7 @@ If it does not, choose **Change wallpaper** in the tray menu, or run `nouwallctl
 <details>
 <summary><b>Can I use Wallpaper Engine or Shadertoy content?</b></summary>
 
-Shadertoy shaders that use only `mainImage` and the standard uniforms work as they are.
+Shadertoy shaders that use `mainImage`, the standard uniforms and picture channels work; put the pictures in the wallpaper folder.
 Wallpaper Engine scene files are not supported. Their video and web wallpapers can usually be imported directly.
 </details>
 

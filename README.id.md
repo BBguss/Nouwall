@@ -6,7 +6,7 @@
 
 **Live wallpaper untuk Windows yang paham kemampuan hardware, ditulis dengan Rust.**
 
-Shader, video, dan halaman web di belakang ikon desktop, dengan peringatan
+Shader, video, gambar, dan halaman web di belakang ikon desktop, dengan peringatan
 ketika wallpaper melebihi kemampuan perangkat Anda.
 
 [![CI](https://github.com/BBguss/Nouwall/actions/workflows/ci.yml/badge.svg)](https://github.com/BBguss/Nouwall/actions/workflows/ci.yml)
@@ -24,9 +24,10 @@ ketika wallpaper melebihi kemampuan perangkat Anda.
 
 ## Fitur
 
-- **Tiga jenis wallpaper, satu engine kecil**
+- **Empat jenis wallpaper, satu engine kecil**
   - **Shader:** GLSL gaya Shadertoy atau WGSL, dirender dengan Direct3D 11.
   - **Video:** `.mp4`, `.mkv`, `.webm`, `.mov`, dan lainnya, di-decode hardware lewat Media Foundation.
+  - **Gambar:** `.png`, `.jpg`, dan `.webp`, satu gambar atau slideshow dari sebuah folder, bisa dengan gerakan geser atau zoom pelan.
   - **Web:** file HTML, folder dengan `index.html`, atau URL apa pun, ditampilkan lewat WebView2.
 - **Mengenali hardware Anda.**
   - Memeriksa GPU, decoder video hardware, setiap monitor, dan status daya.
@@ -36,18 +37,18 @@ ketika wallpaper melebihi kemampuan perangkat Anda.
   - Berhenti saat ada aplikasi layar penuh, sesi terkunci, atau layar mati.
   - Jeda saat jendela dimaksimalkan atau saat memakai baterai bisa diaktifkan.
   - Governor frame time menurunkan kualitas saat frame terlambat.
-- **Pratinjau langsung.** Lihat wallpaper sebelum dipasang. Atur tampilan, ukuran, posisi, dan resolusi render per wallpaper.
+- **Pratinjau langsung.** Lihat wallpaper sebelum dipasang. Atur tampilan, ukuran, posisi, warna, dan resolusi render per wallpaper.
 - **Playlist dan aturan.** Ganti wallpaper berkala, pada jam tertentu, atau mengikuti mode terang dan gelap Windows. Jeda, bisukan, atau ganti wallpaper selama program pilihan Anda berjalan.
 - **Mudah dibagikan.** Ekspor wallpaper sebagai `.zip`, dan impor dengan menjatuhkannya ke jendela pengaturan.
-- **Enak untuk bereksperimen.** Shader bisa punya parameter, dan shader yang sedang Anda edit dimuat ulang di desktop tiap kali disimpan.
-- **Multi-monitor.** Wallpaper berbeda di tiap monitor, atau satu untuk semua.
+- **Enak untuk bereksperimen.** Shader bisa punya parameter, membaca gambar, dan bereaksi pada suara. Shader yang sedang Anda edit dimuat ulang di desktop tiap kali disimpan.
+- **Multi-monitor.** Wallpaper berbeda di tiap monitor, sama di semua monitor, atau satu yang membentang di semuanya.
 - **Bahasa Inggris dan Indonesia.** Mengikuti bahasa tampilan Windows, atau pilih di Pengaturan.
 - **Tray dan CLI.** Ganti dan jeda dari ikon tray, atau otomatisasi lewat `nouwallctl`.
 
 ## Kebutuhan sistem
 
 - Windows 10 atau 11, 64-bit
-- GPU dengan DirectX 12, Vulkan, atau OpenGL 3.3
+- GPU dengan Direct3D 11
 - **WebView2 runtime** untuk wallpaper web dan jendela pengaturan. Sudah ada di Windows 11, dan di Windows 10 terpasang bersama Edge.
 - **Media Foundation** untuk video. Di Windows 10 edisi N, pasang Media Feature Pack.
 
@@ -91,7 +92,8 @@ nouwallctl settings | pause | resume | toggle | reload | quit
 
 nouwallctl list [--search TEKS] [--tag TAG] [--kind JENIS] [--favourites] [--sort URUTAN] [--reverse] [--json]
 nouwallctl apply <id> [--monitor N] [--force]
-nouwallctl import <file|folder>      tambah video, shader, halaman web, folder wallpaper, atau .zip hasil ekspor
+nouwallctl import <file|folder>      tambah video, shader, gambar, halaman web, folder wallpaper, atau .zip hasil ekspor
+nouwallctl slideshow <folder> [--seconds N] [--shuffle] [--subfolders]
 nouwallctl export <id> [file.zip]    simpan wallpaper sebagai .zip untuk dibagikan
 nouwallctl tag <id> [tag ...]        ganti tag sebuah wallpaper
 nouwallctl favourite <id> [on|off]
