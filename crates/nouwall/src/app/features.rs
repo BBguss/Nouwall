@@ -58,6 +58,11 @@ impl Features {
         self.showing(monitor).is_some_and(|s| s.muted)
     }
 
+    /// An import or export is running.
+    pub(super) fn busy(&self) -> bool {
+        self.job.is_some()
+    }
+
     /// Read the parameters of every shader once per library scan.
     pub(super) fn read_params(&mut self, entries: &[Entry]) {
         let shaders = entries.iter().filter(|e| e.manifest.kind == Kind::Shader);
@@ -114,14 +119,11 @@ impl App {
     /// Called with every tick of the engine.
     pub(super) fn features_tick(&mut self) {
         self.live_reload();
-        if !self.ticks.is_multiple_of(2) {
-            return;
-        }
         let muted = |app: &App| app.hosts.iter().map(|h| app.features.muted(h.monitor.index)).collect::<Vec<_>>();
         let before = muted(self);
         self.decide();
         // Nobody sees the change behind a game or on a locked screen: wait.
-        let hidden = |h: &Host| matches!(h.paused, Some(PauseReason::Fullscreen | PauseReason::Locked | PauseReason::DisplayOff));
+        let hidden = |h: &Host| h.paused.as_ref().is_some_and(|p| p.hidden);
         if self.hosts.iter().any(|h| !hidden(h) && h.wallpaper.as_deref() != self.features.wallpaper(h.monitor.index)) {
             self.load_wallpapers(false);
             self.refresh_tray();
@@ -211,7 +213,7 @@ impl App {
                 title: entry.map(|e| e.manifest.title.clone()),
                 kind: entry.map(|e| e.manifest.kind),
                 source: showing.map_or(nouwall_core::Source::None, |s| s.source.clone()),
-                paused: h.paused,
+                paused: h.paused.as_ref().map(|p| p.reason),
                 paused_by: showing.and_then(|s| s.paused_by.clone()),
                 muted: showing.is_some_and(|s| s.muted),
                 renderer: h.renderer.as_ref().map(|r| r.status()).unwrap_or_default(),
@@ -331,6 +333,7 @@ impl App {
             });
             let end = move |app: &mut App, result: T| {
                 let cancelled = app.features.job.take().is_some_and(|s| s.load(Ordering::Relaxed));
+                app.update_efficiency();
                 app.emit("progress", &Value::Null);
                 finish(app, result, cancelled);
                 app.push_state();
@@ -338,6 +341,7 @@ impl App {
             Done::then(end, result)
         })?;
         self.features.job = Some(stop);
+        self.update_efficiency();
         Ok(())
     }
 

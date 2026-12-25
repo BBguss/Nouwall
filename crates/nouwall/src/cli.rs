@@ -10,7 +10,7 @@ use windows::Win32::UI::HiDpi::{SetProcessDpiAwarenessContext, DPI_AWARENESS_CON
 mod manage;
 use manage::Args;
 
-use crate::{app, builtin, commands, instance, logging, media_info, paths, probe};
+use crate::{app, builtin, commands, instance, logging, paths, probe};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Frontend {
@@ -125,7 +125,6 @@ fn init_com() {
     unsafe {
         let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
     }
-    media_info::startup();
 }
 
 pub fn main(frontend: Frontend) -> i32 {

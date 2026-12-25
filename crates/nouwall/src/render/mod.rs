@@ -3,29 +3,62 @@
 
 use std::time::Instant;
 
-use nouwall_core::Kind;
+use nouwall_core::{Display, Kind};
 
-pub mod blt;
+pub mod gpu;
+pub mod hlsl;
 pub mod shader;
 pub mod solid;
+pub mod still;
 pub mod video;
 pub mod web;
+
+/// Whether a renderer can go on.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Health {
+    Ok,
+    /// The graphics device is gone: make a new renderer later.
+    DeviceLost,
+    /// The process that shows the page is gone: make a new renderer later.
+    Crashed,
+    /// The wallpaper itself does not work, with the reason for the user.
+    Failed(String),
+}
 
 pub trait Renderer {
     fn kind(&self) -> Option<Kind>;
     fn resize(&mut self, width: u32, height: u32);
+    /// The app calls `frame` once after this.
     fn set_paused(&mut self, paused: bool);
+    /// Whether anybody can see the wallpaper while it is paused: `true` when it is
+    /// covered, or the screen is locked or off. Comes before `set_paused`.
+    fn set_hidden(&mut self, _hidden: bool) {}
+    /// The pause takes longer: give back what can be built again, such as a video
+    /// decoder. The picture stays on the screen; `set_paused(false)` ends this.
+    fn rest(&mut self) {}
     /// Render if due. Returns the next time `frame` should be called, or `None`
-    /// when the renderer drives itself (web) or is paused.
+    /// when nothing will change by itself: the renderer is paused, shows a still
+    /// picture or drives itself (web).
     fn frame(&mut self, now: Instant) -> Option<Instant>;
     /// Short human-readable status for the settings window.
     fn status(&self) -> String;
-    /// Take new settings without restarting.
+    /// Take new settings without restarting. The app calls `frame` once after this.
     fn update(&mut self, _opts: &RenderOptions) {}
+    /// Take new display settings of the wallpaper (fit, size, position,
+    /// resolution) without restarting. `opts` already matches them.
+    fn set_display(&mut self, _display: &Display, _opts: &RenderOptions) {}
+    /// Problems that appear after the start.
+    fn health(&self) -> Health {
+        Health::Ok
+    }
+    /// True once there is a picture on the screen.
+    fn ready(&self) -> bool {
+        true
+    }
 }
 
 /// Options every renderer is created with.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct RenderOptions {
     pub fps: u32,
     pub render_scale: f32,
@@ -34,4 +67,6 @@ pub struct RenderOptions {
     pub volume: f32,
     pub monitor_x: i32,
     pub monitor_y: i32,
+    /// Colour adjustment of the finished picture, see `Extras::adjust`.
+    pub adjust: [f32; 4],
 }

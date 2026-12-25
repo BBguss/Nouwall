@@ -30,13 +30,27 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Changed
 
 - When quality was lowered because frames ran late, Nouwall now raises it again after a quiet period instead of staying low until a restart.
+- Shaders are drawn with Direct3D 11 straight into the wallpaper window. Frames no longer travel through main memory, the app does not wait for the GPU, and the second graphics device is gone. wgpu is no longer part of the app, which roughly halves the size of the executables.
+- Shaders are compiled in the background and the result is kept, so the next start does not compile them again.
+- Shaders that do not move by themselves are drawn once instead of all the time.
+- Errors in a shader point to the line in your own file.
+- Videos share one graphics device with the other wallpapers, and monitors that show the same video share one decoder. New frames are shown without waiting for the screen.
+- A paused video gives back its decoder after a minute, or at once when the session is locked or the display is off. The picture stays and the video goes on where it stopped.
+- A paused web page goes to sleep behind a picture of itself and gives back most of its memory. It wakes up behind that picture, so nothing flashes.
+- Mute silences everything on a web page and works at once. The volume setting now says that it is for videos only; a page sets its own volume.
+- Nouwall wakes up less often. Windows reports when other windows and the power source change, so there is one check per second instead of two, one in five seconds while you paused the wallpapers, and one per minute while the session is locked or the display is off. While every wallpaper is paused and the settings window is closed, it runs in the efficiency mode of Windows.
 - Importing a folder uses its own `wallpaper.toml` when it has one. A folder with a single video or shader can be imported too.
 
 ### Fixed
 
 - A fullscreen or maximized window pauses the wallpaper on its own monitor even while you work on another one.
 - 120 and 144 fps for shaders now have an effect on high-tier devices. Rates above the limit of the device tier can no longer be chosen.
-- Wallpapers no longer restart when a setting changes, the charger is plugged in or out, or Windows reports a display change that does not concern their monitor.
+- When the graphics driver restarts or is updated, wallpapers come back by themselves.
+- A paused web wallpaper stays on the screen instead of disappearing.
+- A web wallpaper whose browser process ends starts again by itself.
+- A video that stops working after the start says why. When Windows has no decoder for a video, Nouwall says so before the wallpaper is applied.
+- A wallpaper that starts while another program covers the screen shows its first frame instead of staying black.
+- Wallpapers no longer restart when a setting or their display options change, the charger is plugged in or out, or Windows reports a display change that does not concern their monitor.
 - Each wallpaper stays with its monitor when the primary monitor changes, a monitor is unplugged or the order changes. Existing settings are taken over.
 - A typo in `config.toml` no longer resets all settings: the last working settings stay active, the settings window says which line is wrong, and a broken file is always kept as `config.toml.bak` before it is replaced.
 - Shaders that use `iDate` get the real local date and time.

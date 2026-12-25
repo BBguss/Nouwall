@@ -8,10 +8,12 @@
 use std::path::Path;
 
 use naga::front::{glsl, wgsl};
-use naga::valid::{Capabilities, ValidationFlags, Validator};
+use naga::valid::{ModuleInfo, ValidationError};
+use naga::{Module, WithSpan};
 use serde::Serialize;
 
 use crate::params::{self, Param, Values};
+use crate::shader::{self, Program};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -39,9 +41,12 @@ impl std::fmt::Display for ShaderError {
     }
 }
 
+/// `Extras::adjust` that leaves the colours as they are.
+pub const NO_ADJUST: [f32; 4] = [1.0; 4];
+
 /// Layout of the uniform block in bind group 1, binding 0.
 #[repr(C)]
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Default, bytemuck::Pod, bytemuck::Zeroable)]
 pub struct Extras {
     /// Brightness, contrast, saturation, and 1 - dim.
     pub adjust: [f32; 4],
@@ -52,20 +57,32 @@ pub struct Extras {
 }
 
 impl Extras {
-    pub const SIZE: usize = 96;
+    pub const SIZE: usize = std::mem::size_of::<Self>();
 
-    pub fn to_bytes(&self) -> [u8; Self::SIZE] {
-        let mut out = [0; Self::SIZE];
-        let values = self.adjust.iter().chain(&self.audio).chain(self.channel_resolution.iter().flatten());
-        for (slot, v) in out.as_chunks_mut::<4>().0.iter_mut().zip(values) {
-            slot.copy_from_slice(&v.to_le_bytes());
-        }
-        out
+    pub fn as_bytes(&self) -> &[u8] {
+        bytemuck::bytes_of(self)
     }
 }
 
-/// Size of the uniform block in bind group 0 (`iResolution`, `iTime`, ...).
-pub const FRAME_UNIFORM_SIZE: usize = 64;
+/// Layout of the uniform block in bind group 0: the values of one frame.
+#[repr(C)]
+#[derive(Debug, Clone, Copy, PartialEq, Default, bytemuck::Pod, bytemuck::Zeroable)]
+pub struct FrameUniforms {
+    pub resolution: [f32; 3],
+    pub time: f32,
+    pub mouse: [f32; 4],
+    pub time_delta: f32,
+    pub frame: i32,
+    pub frame_rate: f32,
+    pub pad: f32,
+    pub date: [f32; 4],
+}
+
+impl FrameUniforms {
+    pub fn as_bytes(&self) -> &[u8] {
+        bytemuck::bytes_of(self)
+    }
+}
 
 const GLSL_PRELUDE: &str = "#version 450
 layout(std140, set = 0, binding = 0) uniform NouwallUniforms {
@@ -74,7 +91,8 @@ layout(std140, set = 0, binding = 0) uniform NouwallUniforms {
     vec4 iMouse;
     float iTimeDelta;
     int iFrame;
-    vec2 nouwall_pad;
+    float iFrameRate;
+    float nouwall_pad;
     vec4 iDate;
 };
 layout(std140, set = 1, binding = 0) uniform NouwallExtras {
@@ -97,6 +115,8 @@ layout(location = 0) out vec4 nouwall_frag_color;
 #define iChannel3 sampler2D(nouwall_tex3, nouwall_smp3)
 #define iChannelTime float[4](iTime, iTime, iTime, iTime)
 #define iSampleRate 44100.0
+#define texture2D texture
+#define texture2DLod textureLod
 ";
 
 const GLSL_EPILOGUE: &str = "
@@ -122,7 +142,8 @@ struct NouwallUniforms {
     mouse: vec4<f32>,
     time_delta: f32,
     frame: i32,
-    _pad: vec2<f32>,
+    frame_rate: f32,
+    _pad: f32,
     date: vec4<f32>,
 };
 struct NouwallExtras {
@@ -264,9 +285,19 @@ impl FullShader {
         }
     }
 
-    /// Compile and validate on the CPU. The same front end runs again inside
-    /// wgpu, so a shader that passes here also compiles there.
-    pub fn check(&self) -> Result<(), Vec<ShaderError>> {
+    fn invalid(&self, e: &WithSpan<ValidationError>) -> ShaderError {
+        let mut message = e.as_inner().to_string();
+        let mut source = std::error::Error::source(e.as_inner());
+        while let Some(s) = source {
+            message = format!("{message}: {s}");
+            source = s.source();
+        }
+        // The shortest one is closest to the mistake.
+        let span = e.spans().map(|(s, _)| *s).filter(naga::Span::is_defined).min_by_key(|s| s.to_range().map_or(0, |r| r.len()));
+        self.error(span.map(|s| s.location(&self.code)), message)
+    }
+
+    fn parse(&self) -> Result<Module, Vec<ShaderError>> {
         let missing = match self.lang {
             ShaderLang::Glsl if !self.code.contains("void mainImage") => Some("void mainImage(out vec4 fragColor, in vec2 fragCoord)"),
             ShaderLang::Wgsl if !self.code.contains("fn main_image") => Some("fn main_image(frag_coord: vec2<f32>) -> vec4<f32>"),
@@ -275,7 +306,7 @@ impl FullShader {
         if let Some(signature) = missing {
             return Err(vec![self.error(None, crate::tr!("the function {} is missing", "fungsi {} tidak ada", signature))]);
         }
-        let module = match self.lang {
+        match self.lang {
             ShaderLang::Glsl => glsl::Frontend::default()
                 .parse(&glsl::Options::from(naga::ShaderStage::Fragment), &self.code)
                 .map_err(|e| {
@@ -284,21 +315,47 @@ impl FullShader {
                         self.error(at, e.kind.to_string())
                     };
                     e.errors.iter().map(one).collect::<Vec<_>>()
-                })?,
+                }),
             ShaderLang::Wgsl => {
-                wgsl::parse_str(&self.code).map_err(|e| vec![self.error(e.location(&self.code), e.message().to_string())])?
+                wgsl::parse_str(&self.code).map_err(|e| vec![self.error(e.location(&self.code), e.message().to_string())])
             }
-        };
-        Validator::new(ValidationFlags::all(), Capabilities::empty()).validate(&module).map_err(|e| {
-            let mut message = e.as_inner().to_string();
-            let mut source = std::error::Error::source(e.as_inner());
-            while let Some(s) = source {
-                message = format!("{message}: {s}");
-                source = s.source();
+        }
+    }
+
+    pub(crate) fn validate(&self, module: &Module) -> Result<ModuleInfo, Vec<ShaderError>> {
+        shader::validator().validate(module).map_err(|e| vec![self.invalid(&e)])
+    }
+
+    /// Compile and validate on the CPU, up to the point where the Direct3D
+    /// compiler takes over.
+    pub fn compile(&self) -> Result<Program, Vec<ShaderError>> {
+        Program::new(self, self.parse()?)
+    }
+
+    pub fn check(&self) -> Result<(), Vec<ShaderError>> {
+        self.compile().map(drop)
+    }
+
+    /// The first errors as text for the user, with the line they are about.
+    pub fn explain(&self, errors: &[ShaderError]) -> String {
+        const SHOWN: usize = 3;
+        let mut out = String::new();
+        for e in errors.iter().take(SHOWN) {
+            if !out.is_empty() {
+                out.push('\n');
             }
-            vec![self.error(e.location(&self.code), message)]
-        })?;
-        Ok(())
+            out += &e.to_string();
+            let text = (e.line > 0).then(|| self.code.lines().nth((self.offset + e.line - 1) as usize)).flatten();
+            if let Some(text) = text.filter(|t| t.len() <= 200) {
+                // Columns count bytes; a marker has to count characters.
+                let before = text.char_indices().take_while(|(i, _)| *i + 1 < e.column as usize).count();
+                out += &format!("\n    {}\n    {}^", text.replace('\t', " "), " ".repeat(before));
+            }
+        }
+        if errors.len() > SHOWN {
+            out += &format!("\n{}", crate::tr!("and {} more", "dan {} lagi", errors.len() - SHOWN));
+        }
+        out
     }
 }
 
@@ -368,6 +425,28 @@ void mainImage(out vec4 fragColor, in vec2 fragCoord) {
     }
 
     #[test]
+    fn explained_errors_show_the_line() {
+        let src = "// \u{e9}\nvoid mainImage(out vec4 c, in vec2 p) {\n\tc = vec4(missing);\n}";
+        let s = assemble(ShaderLang::Glsl, src, &[]);
+        let text = s.explain(&s.check().unwrap_err());
+        let lines: Vec<&str> = text.lines().collect();
+        assert!(lines[0].starts_with("3:") && lines[0].contains("missing"), "{text}");
+        assert_eq!(lines[1], "     c = vec4(missing);");
+        assert_eq!(lines[1].as_bytes()[lines[2].len() - 1], b'm', "{text}");
+        // Type mistakes point to the statement, not to the whole function.
+        let wgsl = assemble(ShaderLang::Wgsl, "fn main_image(p: vec2<f32>) -> vec4<f32> {\n  return vec3<f32>(1.0);\n}", &[]);
+        assert_eq!(wgsl.check().unwrap_err()[0].line, 2);
+    }
+
+    #[test]
+    fn odd_text_does_not_break_the_error_message() {
+        for src in ["void mainImage(out vec4 c, in vec2 f) { c = vec4(\u{e9}\u{4e2d}); }", "void mainImage \u{1f600}", "void mainImage(\t\t\0", "void mainImage"] {
+            let s = assemble(ShaderLang::Glsl, src, &[]);
+            assert!(!s.explain(&s.check().unwrap_err()).is_empty(), "{src}");
+        }
+    }
+
+    #[test]
     fn a_missing_entry_function_is_named() {
         let e = check(ShaderLang::Glsl, "float x = 1.0;").unwrap_err();
         assert!(e[0].line == 0 && e[0].message.contains("mainImage"));
@@ -389,9 +468,9 @@ void mainImage(out vec4 fragColor, in vec2 fragCoord) {
     #[test]
     fn extras_match_the_block() {
         let e = Extras { adjust: [1.0, 2.0, 3.0, 4.0], audio: [5.0; 4], channel_resolution: [[6.0; 4]; 4] };
-        let b = e.to_bytes();
+        let b = e.as_bytes();
         assert_eq!(f32::from_le_bytes(b[12..16].try_into().unwrap()), 4.0);
         assert_eq!(f32::from_le_bytes(b[92..96].try_into().unwrap()), 6.0);
-        assert_eq!(std::mem::size_of::<Extras>(), Extras::SIZE);
+        assert_eq!(b.len(), 96);
     }
 }

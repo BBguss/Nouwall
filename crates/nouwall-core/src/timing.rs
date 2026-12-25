@@ -103,6 +103,105 @@ impl Backoff {
     }
 }
 
+/// What to do after the graphics device stopped working.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Recovery {
+    RetryAt(Instant),
+    GiveUp,
+}
+
+/// Spaces out attempts to use the GPU again after its device was lost.
+#[derive(Debug, Default)]
+pub struct DeviceLoss {
+    backoff: Backoff,
+    hangs: usize,
+    last_hang: Option<Instant>,
+}
+
+impl DeviceLoss {
+    /// Windows gives up on the whole system after five hangs in a minute.
+    const MAX_HANGS: usize = 3;
+    const HANG_WINDOW: Duration = Duration::from_secs(600);
+
+    /// Note a loss. `hang` means our own work was too much for the GPU, or a page
+    /// broke its browser; anything else (driver update, sleep, another program)
+    /// deserves more patience.
+    pub fn lost(&mut self, now: Instant, hang: bool) -> Recovery {
+        if hang {
+            if self.last_hang.is_some_and(|t| now.saturating_duration_since(t) >= Self::HANG_WINDOW) {
+                self.hangs = 0;
+            }
+            self.hangs += 1;
+            self.last_hang = Some(now);
+            if self.hangs >= Self::MAX_HANGS {
+                return Recovery::GiveUp;
+            }
+        }
+        self.backoff.failed(now).map_or(Recovery::GiveUp, Recovery::RetryAt)
+    }
+
+    pub fn reset(&mut self) {
+        *self = Self::default();
+    }
+}
+
+/// Decides when to look for the next frame of a video, so the app wakes up about
+/// once per frame. The decoder has the clock; this only follows it.
+#[derive(Debug)]
+pub struct VideoPacer {
+    /// Time between two frames in the file.
+    period: Duration,
+    rate: f64,
+    last: Option<i64>,
+    misses: u32,
+}
+
+impl VideoPacer {
+    const MIN: Duration = Duration::from_micros(4_166);
+    const MAX: Duration = Duration::from_secs(1);
+    /// Look a little earlier each time to stay close to the moment a frame
+    /// appears, and only this much later after coming too early.
+    const EARLY: Duration = Duration::from_micros(500);
+    const AGAIN: Duration = Duration::from_millis(2);
+    /// The video is stuck: seeking, waiting for the disk, or still loading.
+    const STUCK: Duration = Duration::from_millis(15);
+    const STUCK_AFTER: u32 = 25;
+
+    /// `fps` from the file's description, 0 when unknown.
+    pub fn new(fps: u32) -> Self {
+        let fps = if fps == 0 { 30 } else { fps.clamp(1, 240) };
+        Self { period: Duration::from_secs(1) / fps, rate: 1.0, last: None, misses: 0 }
+    }
+
+    /// Playback speed, 1.0 = normal.
+    pub fn set_rate(&mut self, rate: f64) {
+        self.rate = if rate.is_finite() { rate.clamp(0.05, 16.0) } else { 1.0 };
+    }
+
+    /// There was a new frame with this time stamp (100 ns units). Returns when to
+    /// look for the next one.
+    pub fn hit(&mut self, now: Instant, time: i64) -> Instant {
+        // Negative when the video starts over.
+        let step = self.last.and_then(|l| u64::try_from(time - l).ok()).map(|t| Duration::from_nanos(t.saturating_mul(100)));
+        if let Some(step) = step.filter(|s| (Self::MIN..=Self::MAX).contains(s)) {
+            // Frames may have been skipped unless we were already waiting.
+            if step < self.period || (1..Self::STUCK_AFTER).contains(&self.misses) {
+                self.period = step;
+            }
+        }
+        self.last = Some(time);
+        let early = if self.misses == 0 { Self::EARLY } else { Duration::ZERO };
+        self.misses = 0;
+        now + self.period.div_f64(self.rate).max(Self::MIN) - early
+    }
+
+    /// There was no new frame. Returns when to look again.
+    pub fn miss(&mut self, now: Instant) -> Instant {
+        self.misses = self.misses.saturating_add(1);
+        now + if self.misses < Self::STUCK_AFTER { Self::AGAIN } else { Self::STUCK }
+    }
+}
+
 /// Shadertoy's `iDate`: year, month counted from 0, day of the month counted
 /// from 1, and seconds since local midnight. `month` is 1 to 12.
 pub fn shader_date(year: u16, month: u16, day: u16, since_midnight: Duration) -> [f32; 4] {
@@ -114,6 +213,64 @@ mod tests {
     use super::*;
 
     const SEC: Duration = Duration::from_secs(1);
+
+    /// Follow a video for some seconds. Returns looks per frame, frames missed
+    /// and the longest delay after a frame appeared.
+    fn play(pacer: &mut VideoPacer, period: Duration, rate: f64) -> (f64, u64, Duration) {
+        let start = Instant::now();
+        let shown = period.div_f64(rate);
+        let (mut now, mut looks, mut last, mut skipped, mut late) = (start + SEC / 7, 0u32, None, 0, Duration::ZERO);
+        let (mut frames, end) = (0u32, start + 20 * SEC);
+        while now < end {
+            let i = ((now - start).as_nanos() / shown.as_nanos()) as u64;
+            looks += 1;
+            now = if last == Some(i) {
+                pacer.miss(now)
+            } else {
+                // Give it two seconds to find the rhythm.
+                if now > start + 2 * SEC {
+                    skipped += i - last.unwrap_or(i) - 1;
+                    late = late.max(now - start - shown * i as u32);
+                }
+                frames += 1;
+                last = Some(i);
+                pacer.hit(now, (period.as_nanos() as u64 * i / 100) as i64)
+            };
+        }
+        (f64::from(looks) / f64::from(frames), skipped, late)
+    }
+
+    #[test]
+    fn video_is_checked_about_once_per_frame() {
+        // Described and real frame rate, playback speed.
+        for (described, real, rate) in [(30, 30.0, 1.0), (30, 29.97, 1.0), (24, 23.976, 1.0), (0, 25.0, 1.0), (0, 60.0, 1.0), (60, 60.0, 1.0), (30, 24.0, 1.0), (24, 30.0, 1.0), (30, 30.0, 2.0), (30, 30.0, 0.5)] {
+            let mut p = VideoPacer::new(described);
+            p.set_rate(rate);
+            let (looks, skipped, late) = play(&mut p, Duration::from_secs_f64(1.0 / real), rate);
+            assert!(looks < 1.6, "{real} fps at {rate}: {looks} looks per frame");
+            assert_eq!(skipped, 0, "{real} fps at {rate}");
+            assert!(late <= Duration::from_micros(2_600), "{real} fps at {rate}: {late:?} late");
+        }
+    }
+
+    #[test]
+    fn a_stuck_video_is_checked_less_often() {
+        let t = Instant::now();
+        let mut p = VideoPacer::new(30);
+        p.hit(t, 0);
+        assert_eq!(p.miss(t), t + Duration::from_millis(2));
+        for _ in 0..40 {
+            p.miss(t);
+        }
+        assert_eq!(p.miss(t), t + Duration::from_millis(15));
+        // A gap or a new start says nothing about the frame rate.
+        for time in [90_000_000, 0] {
+            assert_eq!(p.hit(t, time).duration_since(t).as_millis() / 2, 16);
+            p.miss(t);
+        }
+        p.set_rate(f64::NAN);
+        assert_eq!(p.rate, 1.0);
+    }
 
     #[test]
     fn repeats_are_held_back_and_counted() {
@@ -172,5 +329,21 @@ mod tests {
         let noon = Duration::from_millis(43_200_500);
         assert_eq!(shader_date(2026, 12, 25, noon), [2026.0, 11.0, 25.0, 43_200.5]);
         assert_eq!(shader_date(2027, 1, 1, Duration::ZERO), [2027.0, 0.0, 1.0, 0.0]);
+    }
+
+    #[test]
+    fn a_lost_device_is_tried_again_but_hangs_stop_early() {
+        let t = Instant::now();
+        let mut d = DeviceLoss::default();
+        assert_eq!(d.lost(t, false), Recovery::RetryAt(t + SEC));
+        assert_eq!(d.lost(t + 2 * SEC, true), Recovery::RetryAt(t + 4 * SEC));
+        assert!(matches!(d.lost(t + 5 * SEC, true), Recovery::RetryAt(_)));
+        assert_eq!(d.lost(t + 12 * SEC, true), Recovery::GiveUp);
+        d.reset();
+        assert_eq!(d.lost(t + 13 * SEC, true), Recovery::RetryAt(t + 14 * SEC));
+        // Hangs far apart are not the same problem.
+        assert!(matches!(d.lost(t + 1000 * SEC, true), Recovery::RetryAt(_)));
+        assert!(matches!(d.lost(t + 2000 * SEC, true), Recovery::RetryAt(_)));
+        assert!(matches!(d.lost(t + 3000 * SEC, true), Recovery::RetryAt(_)));
     }
 }
