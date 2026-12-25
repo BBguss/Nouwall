@@ -99,6 +99,19 @@ fn save(path: &Path, encode: impl FnOnce(&mut BufWriter<std::fs::File>) -> image
 }
 
 impl Picture {
+    /// From the pixels of a Windows bitmap: BGRA, last row first, alpha unused.
+    pub fn from_bitmap(width: u32, height: u32, bgra: &[u8]) -> Self {
+        let rows = bgra.chunks_exact((width.max(1) * 4) as usize).rev();
+        let rgba = rows.flat_map(|r| r.as_chunks::<4>().0).flat_map(|p| [p[2], p[1], p[0], 255]).collect();
+        Self { width, height, rgba }
+    }
+
+    /// Whether every pixel is the same, as in a window that has not drawn.
+    pub fn is_plain(&self) -> bool {
+        let pixels = self.rgba.as_chunks::<4>().0;
+        pixels.iter().all(|p| *p == pixels[0])
+    }
+
     fn rgb(&self) -> Vec<u8> {
         self.rgba.as_chunks::<4>().0.iter().flat_map(|p| [p[0], p[1], p[2]]).collect()
     }
@@ -163,6 +176,16 @@ mod tests {
         image::DynamicImage::ImageRgba8(RgbaImage::from_raw(64, 32, p.rgba.clone()).unwrap()).save(dir.join("c.webp")).unwrap();
         assert_eq!(load(&dir.join("c.webp"), |s| s).unwrap(), p);
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn reads_windows_bitmaps() {
+        // Two rows, the lower one first: blue, green / red, white.
+        let bgra = [255, 0, 0, 0, 0, 255, 0, 0, 0, 0, 255, 0, 255, 255, 255, 0];
+        let p = Picture::from_bitmap(2, 2, &bgra);
+        assert_eq!(p.rgba, [255, 0, 0, 255, 255, 255, 255, 255, 0, 0, 255, 255, 0, 255, 0, 255]);
+        assert!(!p.is_plain());
+        assert!(Picture::from_bitmap(2, 1, &[7; 8]).is_plain());
     }
 
     #[test]
