@@ -265,7 +265,9 @@ impl ImageRenderer {
         let at = self.motion.at(self.display, self.clock.elapsed(now).as_secs_f64());
         // Bars around a picture come out black by themselves.
         let place = |s: &Shown| at.place(s.natural, self.size).map_or([2.0, 2.0, 0.0, 0.0], |p| p.map());
-        let share = self.fading.map_or(0.0, |since| fade::progress(now - since, self.fade));
+        // Without a fade while paused: nothing moves then.
+        let total = if self.clock.is_paused() { Duration::ZERO } else { self.fade };
+        let share = self.fading.map_or(0.0, |since| fade::progress(now - since, total));
         let first = (&current.texture, place(current));
         let second = self.next.as_ref().filter(|_| self.fading.is_some()).map(|n| (&n.texture, place(n)));
         let target = match &self.blur {
@@ -415,6 +417,10 @@ impl Renderer for ImageRenderer {
 
     fn stats(&self, monitor: usize) -> Option<FrameStats> {
         Some(self.meter.stats(monitor, self.surface.size(), Instant::now()))
+    }
+
+    fn released(&self) -> bool {
+        self.clock.is_paused() && self.ready() && self.current.is_none()
     }
 
     fn ready(&self) -> bool {

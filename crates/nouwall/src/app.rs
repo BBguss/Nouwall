@@ -770,6 +770,10 @@ impl App {
 
     /// How long the change to the wallpaper of a monitor takes.
     fn fade_time(&self, monitor: usize) -> Duration {
+        // A paused wallpaper does not move, so it does not fade either.
+        if self.hosts.iter().any(|h| h.monitor.index == monitor && h.paused.is_some()) {
+            return Duration::ZERO;
+        }
         let seconds = self.features.showing(monitor).map_or(FADE_SECONDS, |s| self.config.fade_seconds(&s.source));
         fade_time(seconds, self.config.general.crossfade, self.report.tier, self.power)
     }
