@@ -11,6 +11,7 @@ use nouwall_core::governor::Change;
 use nouwall_core::params::pack;
 use nouwall_core::shader::{Reads, CHANNELS};
 use nouwall_core::shader_source::{assemble, Extras, FrameUniforms};
+use nouwall_core::sound::Sound;
 use nouwall_core::stats::{FrameMeter, FrameStats};
 use nouwall_core::timing::shader_date;
 use nouwall_core::{tr, Adjust, Display, Governor, Kind, Manifest, Param, ShaderLang, Values};
@@ -162,12 +163,10 @@ impl ShaderRenderer {
         }
     }
 
-    /// Bass, mid, treble and overall level. Shaders that do not read them are
-    /// not drawn again.
-    pub fn set_audio(&mut self, levels: [f32; 4]) {
-        let reads = matches!(&self.stage, Stage::Ready(r) if r.reads.audio);
-        self.dirty |= reads && self.audio != levels;
-        self.audio = levels;
+    /// The channels with the sound, and whether the shader reads the levels too.
+    fn sound_inputs(&self) -> (Vec<usize>, bool) {
+        let Stage::Ready(r) = &self.stage else { return (Vec::new(), false) };
+        (channels::sounds(&self.source.channels, r.reads.channels).map(|(i, _)| i).collect(), r.reads.audio)
     }
 
     /// Take over the pictures that are decoded. False while some are missing.
@@ -295,6 +294,9 @@ impl ShaderRenderer {
             Ok(r) => {
                 let loading = channels::load(&self.source.channels, r.reads.channels, self.size.0.max(self.size.1));
                 self.loading = loading.inspect_err(|e| log::warn!("shader pictures: {e}")).ok();
+                for (i, input) in channels::sounds(&self.source.channels, r.reads.channels) {
+                    self.channels[i] = channels::connect_sound(&self.gpu, input).inspect_err(|e| log::warn!("iChannel{i}: {e}")).ok();
+                }
                 Stage::Ready(r)
             }
             Err(e) if self.recompiled || self.gpu.is_lost() => Stage::Failed(e),
@@ -443,6 +445,22 @@ impl Renderer for ShaderRenderer {
     fn set_display(&mut self, _display: &Display, opts: &RenderOptions) {
         // Only the resolution matters here, and it is part of the render scale.
         self.update(opts);
+    }
+
+    fn wants_sound(&self) -> bool {
+        self.paused_at.is_none() && matches!(self.sound_inputs(), (c, levels) if levels || !c.is_empty())
+    }
+
+    fn set_sound(&mut self, sound: &Sound) {
+        let (inputs, levels) = self.sound_inputs();
+        for c in inputs.into_iter().filter_map(|i| self.channels[i].as_ref()) {
+            self.dirty = true;
+            if let Err(e) = channels::write_sound(&self.gpu, c, sound) {
+                log::warn!("sound: {e}");
+            }
+        }
+        self.dirty |= levels && self.audio != sound.levels;
+        self.audio = sound.levels;
     }
 
     fn set_manifest(&mut self, manifest: &Manifest) {

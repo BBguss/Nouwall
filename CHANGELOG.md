@@ -33,6 +33,7 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Speed (0.25x to 4x) and start and end of a video, changed while it plays. The cut part loops.
 - A new wallpaper fades in over one second, or over the time set for the playlist. It can be switched off, and does not happen on battery or on low-tier devices. In every case the old wallpaper stays until the new one has a picture, so the desktop no longer turns black in between.
 - One wallpaper over all monitors together (`span` in the settings). It is the wallpaper of the primary monitor, and it pauses when every monitor is covered.
+- Shaders can react to the sound the computer plays: `iAudio` has levels for bass, mid, treble and everything, and a channel with `source = "audio"` has the spectrum and waveform. It is off by default, listens only while such a shader is visible, and stores nothing.
 
 ### Changed
 

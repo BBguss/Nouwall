@@ -3,6 +3,7 @@
 
 use std::time::{Duration, Instant};
 
+use nouwall_core::sound::Sound;
 use nouwall_core::stats::FrameStats;
 use nouwall_core::{Adjust, Display, Kind, Manifest, Step};
 
@@ -13,6 +14,7 @@ pub mod hlsl;
 pub mod image;
 pub mod shader;
 pub mod solid;
+pub mod sound;
 pub mod still;
 pub mod video;
 pub mod web;
@@ -61,6 +63,12 @@ pub trait Renderer {
     fn step(&mut self, _step: Step) -> bool {
         false
     }
+    /// It is visible and reacts to the sound the computer plays.
+    fn wants_sound(&self) -> bool {
+        false
+    }
+    /// The sound changed. The app calls `frame` once after this.
+    fn set_sound(&mut self, _sound: &Sound) {}
     /// Problems that appear after the start.
     fn health(&self) -> Health {
         Health::Ok
