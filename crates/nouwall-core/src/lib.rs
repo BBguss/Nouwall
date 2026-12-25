@@ -3,6 +3,7 @@
 //! frame-time governor. Everything here is pure and unit-tested on any OS.
 
 pub mod app_rules;
+pub mod channels;
 pub mod config;
 pub mod director;
 pub mod display;
