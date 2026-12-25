@@ -55,3 +55,21 @@ test('no emoji in the page', () => {
     assert.ok(!/\p{Extended_Pictographic}/u.test(text), name);
   }
 });
+
+test('text can be read in both themes', () => {
+  const css = read('settings.css');
+  const tokens = block => Object.fromEntries([...block.matchAll(/--([\w-]+): hsl\(([\d.]+) ([\d.]+)% ([\d.]+)%\)/g)].map(m => [m[1], m.slice(2).map(Number)]));
+  const dark = tokens(css.match(/^:root \{([^}]*)\}/m)[1]), light = { ...dark, ...tokens(css.match(/^:root\[data-theme="light"\] \{([^}]*)\}/m)[1]) };
+  const luminance = ([h, s, l]) => {
+    const part = n => { const k = (n + h / 30) % 12, c = l / 100 - s / 100 * Math.min(l, 100 - l) / 100 * Math.max(-1, Math.min(k - 3, 9 - k, 1)); return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4; };
+    return 0.2126 * part(0) + 0.7152 * part(8) + 0.0722 * part(4);
+  };
+  for (const [name, theme] of Object.entries({ dark, light })) {
+    for (const text of ['text', 'text-2', 'text-3', 'accent', 'ok', 'warn', 'crit']) {
+      for (const ground of ['bg', 'bg-raised', 'surface', 'surface-2', 'surface-3']) {
+        const [a, b] = [luminance(theme[text]), luminance(theme[ground])], ratio = (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+        assert.ok(ratio >= 4.5, `${name}: ${text} on ${ground} is ${ratio.toFixed(2)}`);
+      }
+    }
+  }
+});
