@@ -220,6 +220,9 @@ impl ShaderRenderer {
     }
 
     fn fit_blur(&mut self) {
+        if self.released {
+            return;
+        }
         Blur::fit(&mut self.blur, &self.gpu, self.surface.size(), self.adjust.blur);
     }
 
