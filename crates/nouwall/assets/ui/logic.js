@@ -55,6 +55,11 @@ export function fitted(e, draft) {
   const saved = e.values || {}, values = Object.fromEntries(e.params.map(p => [p.name, paramValue(p, p.name in draft.values ? draft.values[p.name] : saved[p.name])]));
   return JSON.stringify(values) === JSON.stringify(draft.values) ? draft : { ...draft, values };
 }
+/** Ids that now belong to no wallpaper or to a new one. */
+export function replaced(before, after) {
+  const now = new Map(after.map(e => [e.id, e.added]));
+  return before.filter(e => !now.has(e.id) || now.get(e.id) !== e.added).map(e => e.id);
+}
 /** The same wallpaper with every setting at its default. */
 export function cleared(e) {
   const keep = e.slideshow && { folder: e.slideshow.folder || '.', subfolders: !!e.slideshow.subfolders };

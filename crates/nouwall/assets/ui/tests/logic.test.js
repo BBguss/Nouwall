@@ -54,6 +54,12 @@ test('unsaved edits follow a shader that was edited', () => {
   assert.equal(L.fitted({ ...shader, params: null }, edited), edited, 'a file that cannot be read right now takes nothing away');
 });
 
+test('a wallpaper that was removed is told apart from a new one with its id', () => {
+  const before = [{ id: 'a', added: 1 }, { id: 'b', added: 1 }, { id: 'c', added: 1 }];
+  assert.deepEqual(L.replaced(before, [{ id: 'a', added: 1 }, { id: 'c', added: 7 }, { id: 'd', added: 7 }]), ['b', 'c']);
+  assert.deepEqual(L.replaced([], before), []);
+});
+
 test('reset leads to the defaults and counts as a change', () => {
   const clean = L.cleared(shader);
   assert.equal(clean.values.speed, 1);

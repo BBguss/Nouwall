@@ -66,6 +66,11 @@ export async function saveDraft() {
   return true;
 }
 export const hasEdits = () => dirty;
+/** The wallpaper is gone; a new one may get its id. */
+export function forgetEdits(id) {
+  kept.delete(id);
+  if (draftId === id) { draft = draftId = null; dirty = false; }
+}
 export function openTab(name) { tab = name; store.set('nouwall.ctl', name); drawControls(true); }
 
 // ---------- controls ----------

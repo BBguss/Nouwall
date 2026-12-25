@@ -1,7 +1,7 @@
 // The Library screen: the list, what can be done with a wallpaper, and import.
 import { KINDS, cleanTag, find, kindOf, resLabel, tagCounts } from './logic.js';
 import { $, $$, KIND_ICON, SEV_ICON, actions, activeOn, call, chip, descOf, dialog, emptyHtml, entry, esc, icon, kindName, monitorName, on, openMenu, primary, redraw, run, screens, spanned, store, t, titleOf, toast, tx, ui, warnLine } from './page.js';
-import { forgetThumb, thumbHtml } from './preview.js';
+import { thumbHtml } from './preview.js';
 import { addToPlaylist } from './playlists.js';
 import { hasEdits, openTab, renderStage, saveDraft } from './tune.js';
 
@@ -123,7 +123,7 @@ const favourite = e => run('favourite', { id: e.id, on: !e.favourite });
 function askRemove(e) {
   const d = dialog({
     ic: 'trash', color: 'crit', title: t('del.title'), lead: t('del.lead', { title: titleOf(e) }), ok: t('del.ok'),
-    async onOk() { await call('remove', { id: e.id }); forgetThumb(e.id); toast(t('toast.removed')); },
+    async onOk() { await call('remove', { id: e.id }); toast(t('toast.removed')); },
   });
   $('[data-x]', d).focus();
 }

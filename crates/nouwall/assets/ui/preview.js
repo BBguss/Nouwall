@@ -207,7 +207,7 @@ function stop() {
   vp().innerHTML = '';
 }
 
-const filesOf = e => JSON.stringify([e.channels, e.reloaded]);
+const filesOf = e => JSON.stringify([e.channels, e.reloaded, e.added]);
 /** Show a wallpaper with these settings; the picture only starts again when it is another one. */
 export function showPreview(e, draft, monitor) {
   const same = live && live.id === e.id && live.entry === e.entry && live.kind === kindOf(e), again = same && live.files === filesOf(e);

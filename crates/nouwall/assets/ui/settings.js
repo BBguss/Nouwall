@@ -1,11 +1,13 @@
 // The settings page: loads the screens, keeps them up to date and handles navigation.
-import { $, $$, actions, applyStrings, call, entry, esc, icon, on, run, store, t, titleOf, toast, ui, wallpaperOptions } from './page.js';
-import { backAttr, refreshPreview, thumbHtml } from './preview.js';
+import { $, $$, actions, applyStrings, call, esc, icon, on, run, store, t, toast, ui } from './page.js';
+import { replaced } from './logic.js';
+import { forgetThumb, refreshPreview } from './preview.js';
 import { renderLibrary, select } from './library.js';
 import { renderHardware } from './hardware.js';
 import { renderMonitors } from './monitors.js';
 import { renderPlaylists } from './playlists.js';
 import { openSettings, renderSettings } from './prefs.js';
+import { forgetEdits } from './tune.js';
 
 const TABS = ['library', 'playlists', 'monitors', 'hardware', 'settings', 'about'];
 
@@ -61,8 +63,15 @@ function showProblems() {
   shownProblems = now;
 }
 
-async function refresh() { ui.state = await call('state'); render(); }
-on('state', s => { ui.state = s; render(); });
+/** Use a new state of the app. */
+function take(s) {
+  // What was kept for a wallpaper must not reach a new one that got its id.
+  if (ui.state) for (const id of replaced(ui.state.library, s.library)) { forgetThumb(id); forgetEdits(id); }
+  ui.state = s;
+  render();
+}
+async function refresh() { take(await call('state')); }
+on('state', take);
 
 // ---------- navigation ----------
 function showTab(tab) {
