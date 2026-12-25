@@ -260,7 +260,7 @@ async function drawSlides(e) {
 async function drawSource(e) {
   const errors = e.errors || [], first = errors[0], shown = ui.state.monitors.some(m => m.wallpaper === e.id);
   const status = first ? warnLine('critical', t(errors.length > 1 ? 'src.errors' : 'src.error', { n: errors.length }), t('src.error.sub'))
-    : shown ? warnLine('ok', t('src.ok'), t('src.ok.sub')) : warnLine('info', t('src.idle'), t('src.idle.sub'));
+    : shown ? warnLine('ok', e.reloaded ? t('src.reloaded', { time: new Date(e.reloaded * 1000).toLocaleTimeString(ui.lang, { hour: '2-digit', minute: '2-digit', second: '2-digit' }) }) : t('src.ok'), t('src.ok.sub')) : warnLine('info', t('src.idle'), t('src.idle.sub'));
   const list = errors.slice(0, 5).map(x => `<li>${x.line ? `<b>${tx('src.line', { n: x.line })}</b> ` : ''}${esc(x.message)}</li>`).join('');
   redraw($('#ctlBody'), `<div class="stack"><div class="src-file">${icon('code')}<div class="t"><b>${esc(e.entry)}</b><span class="mono" title="${esc(e.id)}/${esc(e.entry)}">${esc(e.id)}/${esc(e.entry)}</span></div><button type="button" class="btn sm" data-a="editShader">${icon('external')}${tx('src.open')}</button></div>
     ${status}${list ? `<ul class="reasons">${list}</ul>` : ''}<div id="srcCode"></div></div>`);

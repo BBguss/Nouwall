@@ -143,6 +143,7 @@ export const STRINGS = {
     'perf.slow': '{monitor} misses frames', 'perf.slow.work': 'One frame takes {ms} ms, but {fps} fps leaves only {limit} ms.', 'perf.slow.late': '{late} of {all} frames were late in the last minute. Another program may need the graphics card.', 'perf.open': 'Open wallpaper',
     'perf.lowered': 'Quality was lowered on {monitor}', 'perf.lowered.text': 'Frames ran late, so the shader is drawn at {size} with up to {fps} fps. nouwall raises it again when there is room.', 'perf.problem': 'Needs attention',
     'perf.fine': 'Nothing holds the wallpapers back', 'perf.fine.auto': 'If shader frames run late, nouwall lowers the render resolution first, then the frame rate.', 'perf.fine.manual': 'Lowering the quality automatically is switched off in Settings.',
+    'src.reloaded': 'Reloaded without errors at {time}',
   },
   id: {
     'brand.sub': 'Live wallpaper', 'nav.label': 'Navigasi', 'nav.menu': 'Menu', loading: 'Memuat...',
@@ -285,6 +286,7 @@ export const STRINGS = {
     'perf.slow': '{monitor} kehilangan frame', 'perf.slow.work': 'Satu frame butuh {ms} ms, sedangkan {fps} fps hanya menyisakan {limit} ms.', 'perf.slow.late': '{late} dari {all} frame terlambat dalam semenit terakhir. Mungkin program lain memakai kartu grafis.', 'perf.open': 'Buka wallpaper',
     'perf.lowered': 'Kualitas diturunkan di {monitor}', 'perf.lowered.text': 'Frame terlambat, jadi shader digambar pada {size} dengan maksimal {fps} fps. nouwall menaikkannya lagi bila ada ruang.', 'perf.problem': 'Perlu diperhatikan',
     'perf.fine': 'Tidak ada yang menghambat wallpaper', 'perf.fine.auto': 'Bila frame shader terlambat, nouwall menurunkan resolusi render dulu, lalu frame rate.', 'perf.fine.manual': 'Penurunan kualitas otomatis dimatikan di Pengaturan.',
+    'src.reloaded': 'Dimuat ulang tanpa kesalahan pukul {time}',
   },
 };
 // Built-in samples ship with English text; show them in the active language.
