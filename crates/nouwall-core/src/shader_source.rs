@@ -122,11 +122,13 @@ layout(location = 0) out vec4 nouwall_frag_color;
 const GLSL_EPILOGUE: &str = "
 vec3 nouwall_adjusted(vec3 c) {
     c = clamp(c, 0.0, 1.0);
-    if (nouwall_adjust == vec4(1.0)) { return c; }
-    c = clamp(c * nouwall_adjust.x, 0.0, 1.0);
-    c = clamp((c - 0.5) * nouwall_adjust.y + 0.5, 0.0, 1.0);
-    float l = dot(c, vec3(0.213, 0.715, 0.072));
-    return clamp(vec3(l) + (c - vec3(l)) * nouwall_adjust.z, 0.0, 1.0) * nouwall_adjust.w;
+    if (nouwall_adjust != vec4(1.0)) {
+        c = clamp(c * nouwall_adjust.x, 0.0, 1.0);
+        c = clamp((c - 0.5) * nouwall_adjust.y + 0.5, 0.0, 1.0);
+        float l = dot(c, vec3(0.213, 0.715, 0.072));
+        c = clamp(vec3(l) + (c - vec3(l)) * nouwall_adjust.z, 0.0, 1.0) * nouwall_adjust.w;
+    }
+    return c;
 }
 void main() {
     vec2 nouwall_coord = vec2(gl_FragCoord.x, iResolution.y - gl_FragCoord.y);
@@ -172,11 +174,12 @@ fn nouwall_fs(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
     let zero = vec3<f32>(0.0);
     let one = vec3<f32>(1.0);
     var c = clamp(raw, zero, one);
-    if (all(a == vec4<f32>(1.0))) { return vec4<f32>(c, 1.0); }
-    c = clamp(c * a.x, zero, one);
-    c = clamp((c - 0.5) * a.y + 0.5, zero, one);
-    let l = vec3<f32>(dot(c, vec3<f32>(0.213, 0.715, 0.072)));
-    c = clamp(l + (c - l) * a.z, zero, one) * a.w;
+    if (any(a != vec4<f32>(1.0))) {
+        c = clamp(c * a.x, zero, one);
+        c = clamp((c - 0.5) * a.y + 0.5, zero, one);
+        let l = vec3<f32>(dot(c, vec3<f32>(0.213, 0.715, 0.072)));
+        c = clamp(l + (c - l) * a.z, zero, one) * a.w;
+    }
     return vec4<f32>(c, 1.0);
 }
 ";
