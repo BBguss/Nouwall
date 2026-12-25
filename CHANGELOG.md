@@ -75,7 +75,7 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - A fullscreen or maximized window pauses the wallpaper on its own monitor even while you work on another one.
 - 120 and 144 fps for shaders now have an effect on high-tier devices. Rates above the limit of the device tier can no longer be chosen.
-- When the graphics driver restarts or is updated, wallpapers come back by themselves.
+- When the graphics driver restarts or is updated, wallpapers and the preview of a shader come back by themselves.
 - A paused web wallpaper stays on the screen instead of disappearing.
 - A change made by hand in `config.toml` is no longer lost when a setting is saved in the same moment; both changes stay.
 - Deleting a wallpaper that is on a monitor takes it off first, and then removes its folder as a whole or not at all.

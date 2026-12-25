@@ -79,3 +79,39 @@ test('nothing is drawn before there is a shader', async () => {
   await pass(SECOND);
   assert.ok(seen.draws > 15);
 });
+
+const lose = () => (canvas().listeners.webglcontextlost || []).forEach(f => f({ preventDefault() {} }));
+test('a shader comes back after the graphics driver was reset, but not again and again', async () => {
+  await shader();
+  const before = canvas();
+  lose();
+  forget();
+  await pass(3 * SECOND);
+  assert.notEqual(canvas(), before);
+  assert.ok(seen.draws > 30);
+  // It was probably this shader.
+  lose();
+  await pass(SECOND);
+  forget();
+  await pass(5 * SECOND);
+  assert.deepEqual([seen.draws, seen.timers], [0, 0]);
+  assert.match(stage().innerHTML, /graphics driver/);
+  await pass(MINUTE);
+  await shader();
+  lose();
+  await pass(3 * SECOND);
+  forget();
+  await pass(SECOND);
+  assert.ok(seen.draws > 15);
+});
+
+test('leaving the shader is not a reset', async () => {
+  await shader();
+  const old = canvas();
+  select('picture');
+  (old.listeners.webglcontextlost || []).forEach(f => f({ preventDefault() {} }));
+  const now = canvas();
+  await pass(3 * SECOND);
+  assert.equal(canvas(), now);
+  assert.equal(now.tagName, 'IMG');
+});

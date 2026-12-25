@@ -116,7 +116,7 @@ async function webgpu() {
   const adapter = await navigator.gpu.requestAdapter({ powerPreference: 'low-power' });
   if (!adapter) throw new Error('No WebGPU adapter');
   gpuDevice = await adapter.requestDevice();
-  gpuDevice.lost.then(() => { gpuDevice = null; });
+  gpuDevice.lost.then(() => { gpuDevice = null; if (live && isWgsl(live.e)) lost(live); });
   return gpuDevice;
 }
 /** Textures and samplers of the four channels, as bind group 1. A channel without input is black. */
@@ -254,6 +254,18 @@ function fail(l, ic, text) {
   update();
 }
 
+const MINUTE = 60000;
+let lostAt = -MINUTE;
+/** The graphics driver was reset, and what was on the stage is gone. */
+function lost(l) {
+  if (l.over || !l.view) return;
+  const again = performance.now() - lostAt < MINUTE;
+  lostAt = performance.now();
+  fail(l, 'sparkles', t('lib.noPreview', { msg: t('lib.reset') }));
+  // A shader that is too much for the driver must not reset it over and over.
+  if (!again) l.wait = setTimeout(restart, 1000);
+}
+
 function start(e) {
   const l = live = { e, id: e.id, entry: e.entry, kind: kindOf(e), files: filesOf(e), halt: null, time: 0, frame: 0, over: false, picture: 0, values: '', subfolders: wanted.draft.slideshow?.subfolders };
   const box = vp();
@@ -266,6 +278,7 @@ function start(e) {
     box.prepend(v);
   } else if (e.kind === 'shader') {
     const c = l.el = document.createElement('canvas');
+    c.addEventListener('webglcontextlost', () => lost(l));
     box.prepend(c);
     shaderView(c, e).then(async view => {
       if (l.over) return view.free();
@@ -512,7 +525,7 @@ async function shaderThumb(e) {
     c.getContext('2d').putImageData(new ImageData(px, TW, TH), 0, 0);
     return c.toDataURL('image/jpeg', 0.85);
   }
-  if (!thumbGl) { const c = document.createElement('canvas'); c.width = TW; c.height = TH; thumbGl = c.getContext('webgl2', { preserveDrawingBuffer: true }); }
+  if (!thumbGl || thumbGl.isContextLost()) { const c = document.createElement('canvas'); c.width = TW; c.height = TH; thumbGl = c.getContext('webgl2', { preserveDrawingBuffer: true }); }
   const gl = thumbGl, prog = glProgram(gl, src), inputs = glTextures(gl, await channelsOf(e, src));
   glDraw(gl, prog, TW, TH, time, 0, inputs.sizes);
   const url = gl.canvas.toDataURL('image/jpeg', 0.85);
