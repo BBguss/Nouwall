@@ -8,6 +8,7 @@ use std::rc::Rc;
 use std::sync::mpsc;
 use std::time::{Duration, Instant, SystemTime};
 
+use nouwall_core::fade;
 use nouwall_core::hardware::unchanged_monitors;
 use nouwall_core::memory::MemoryGuard;
 use nouwall_core::pause::{self, PauseInputs};
@@ -38,6 +39,7 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 use wry::WebContext;
 
 use crate::render::gpu::GpuPool;
+use crate::render::image::{self, ImageRenderer};
 use crate::render::shader::{ShaderRenderer, Source};
 use crate::render::solid::Solid;
 use crate::render::video::{VideoPool, VideoRenderer};
@@ -564,7 +566,8 @@ impl App {
             monitor_x: m.x,
             monitor_y: m.y,
             save_memory: self.memory_low,
-            adjust: wallpaper.map(|w| w.adjust).unwrap_or_default().uniform(),
+            adjust: wallpaper.map(|w| w.adjust.sanitized()).unwrap_or_default(),
+            fade: fade::duration(fade::SECONDS, g.crossfade, self.report.tier, self.power),
         }
     }
 
@@ -594,7 +597,17 @@ impl App {
                 let stream = self.videos.open(&gpu, &path, entry.manifest.video.as_ref());
                 Box::new(VideoRenderer::new(stream, hwnd, size, display, opts).map_err(LoadError::Device)?)
             }
-            Kind::Image => return Err(LoadError::Wallpaper(tr!("pictures cannot be shown yet", "gambar belum bisa ditampilkan"))),
+            Kind::Image => {
+                let source = match entry.manifest.slideshow.clone() {
+                    Some(show) => {
+                        let chosen = self.config.slideshow_folders.get(id).map(PathBuf::from);
+                        image::Source::Folder { show, dir: entry.dir.clone(), chosen }
+                    }
+                    None => image::Source::File(path),
+                };
+                let gpu = self.gpus.get(device).map_err(LoadError::Device)?;
+                Box::new(ImageRenderer::new(&gpu, hwnd, size, source, &entry.manifest, opts).map_err(LoadError::Device)?)
+            }
             Kind::Web => {
                 let url = if entry.manifest.is_remote() { entry.manifest.entry.clone() } else { file_url(&path) };
                 Box::new(WebRenderer::new(&self.web_ctx, Hwnd(hwnd), size, &url, display.zoom, opts).map_err(LoadError::Wallpaper)?)

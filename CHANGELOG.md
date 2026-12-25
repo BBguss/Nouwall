@@ -26,6 +26,9 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `nouwallctl status [--json]`: what every monitor shows, where that comes from and why it is paused, with frame rate and frame times, what decodes a video, and the processor time and memory of the engine.
 - Six new built-in wallpapers: Silk, Dunes, Contours, Bokeh, Day Sky and Strings. All are light enough for low-tier devices and have parameters.
 - An optional check for new versions (Settings > General, off by default). It asks GitHub once a day and shows a link; nothing is downloaded or installed.
+- Picture wallpapers (PNG, JPEG, WebP) with the same fit options as videos and an optional slow pan or zoom. A picture is decoded only as large as the monitor needs, and one that does not move costs nothing once it is drawn.
+- Slideshows from a folder of pictures, in order or shuffled, with a fade between pictures. `nouwallctl next` and `previous` step through them when no playlist runs.
+- Brightness, contrast, saturation, dimming and blur per wallpaper, for shaders and pictures.
 
 ### Changed
 

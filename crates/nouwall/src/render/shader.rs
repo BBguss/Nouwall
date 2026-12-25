@@ -13,13 +13,14 @@ use nouwall_core::shader::{Reads, CHANNELS};
 use nouwall_core::shader_source::{assemble, Extras, FrameUniforms};
 use nouwall_core::stats::{FrameMeter, FrameStats};
 use nouwall_core::timing::shader_date;
-use nouwall_core::{tr, Display, Governor, Kind, Manifest, Param, ShaderLang, Values};
+use nouwall_core::{tr, Adjust, Display, Governor, Kind, Manifest, Param, ShaderLang, Values};
 use windows::Win32::Foundation::{HWND, POINT};
 use windows::Win32::Graphics::Direct3D11::{ID3D11Buffer, ID3D11PixelShader};
 use windows::Win32::System::SystemInformation::GetLocalTime;
 use windows::Win32::UI::WindowsAndMessaging::GetCursorPos;
 
-use super::gpu::{Finished, FrameTimer, Gpu, Pass, Sampler, Surface, Texture};
+use super::blur::Blur;
+use super::gpu::{Finished, FrameTimer, Gpu, Pass, Sampler, Surface, Target, Texture};
 use super::hlsl::{self, Compiled};
 use super::{Health, RenderOptions, Renderer};
 use crate::util::spawn_worker;
@@ -70,7 +71,8 @@ pub struct ShaderRenderer {
     recompiled: bool,
     params: Option<ID3D11Buffer>,
     channels: [Option<Channel>; CHANNELS],
-    adjust: [f32; 4],
+    adjust: Adjust,
+    blur: Option<Blur>,
     audio: [f32; 4],
     /// Window (monitor) size.
     size: (u32, u32),
@@ -130,6 +132,7 @@ impl ShaderRenderer {
             params,
             channels: Default::default(),
             adjust: opts.adjust,
+            blur: None,
             audio: [0.0; 4],
             size,
             monitor_origin: (opts.monitor_x, opts.monitor_y),
@@ -177,11 +180,20 @@ impl ShaderRenderer {
         if let Err(e) = self.surface.resize(scaled(self.size, self.governor.quality().render_scale)) {
             log::warn!("shader resize: {e}");
         }
+        self.fit_blur();
         self.dirty = true;
     }
 
-    fn uniforms(&self, now: Instant) -> FrameUniforms {
-        let (width, height) = self.surface.size();
+    fn fit_blur(&mut self) {
+        Blur::fit(&mut self.blur, &self.gpu, self.surface.size(), self.adjust.blur);
+    }
+
+    /// Where the shader draws: into the surface, or a texture to blur.
+    fn target(&self) -> Result<Target, String> {
+        self.blur.as_ref().map_or_else(|| self.surface.target().map_err(|e| e.to_string()), |b| Ok(b.target().clone()))
+    }
+
+    fn uniforms(&self, now: Instant, (width, height): (u32, u32)) -> FrameUniforms {
         let time = (now - self.start).saturating_sub(self.paused_total).as_secs_f32();
         let scale = width as f32 / self.size.0 as f32;
         let mouse_x = (self.cursor.0 - self.monitor_origin.0) as f32 * scale;
@@ -207,14 +219,15 @@ impl ShaderRenderer {
             [w as f32, h as f32, 1.0, 0.0]
         };
         Extras {
-            adjust: self.adjust,
+            adjust: self.adjust.uniform(),
             audio: self.audio,
             channel_resolution: std::array::from_fn(|i| self.channels[i].as_ref().map_or([0.0; 4], resolution)),
         }
     }
 
     fn render(&mut self, now: Instant) -> Result<(), String> {
-        let u = self.uniforms(now);
+        let target = self.target()?;
+        let u = self.uniforms(now, target.size);
         let Stage::Ready(r) = &self.stage else { return Ok(()) };
         self.gpu.write(&r.uniforms, u.as_bytes());
         self.gpu.write(&r.extras, self.extras().as_bytes());
@@ -230,15 +243,11 @@ impl ShaderRenderer {
             textures: std::array::from_fn(|i| self.channels[i].as_ref().map(|c| c.texture.view().clone())),
             samplers,
         };
-        let (w, h) = self.surface.size();
         if let Some(t) = &mut self.timer {
             t.begin(&self.gpu);
         }
-        let drawn = self
-            .surface
-            .view()
-            .map_err(|e| e.to_string())
-            .and_then(|v| self.gpu.draw(v, [0.0, 0.0, w as f32, h as f32], &pass));
+        let blur = || self.blur.as_ref().map_or(Ok(()), |b| b.finish(&self.gpu, &self.surface));
+        let drawn = self.gpu.draw(&target.view, target.area(), &pass).and_then(|()| blur());
         if let Some(t) = &mut self.timer {
             t.end(&self.gpu);
         }
@@ -340,6 +349,7 @@ impl Renderer for ShaderRenderer {
             match rx.try_recv() {
                 Ok(Ok(c)) => {
                     self.start(c);
+                    self.fit_blur();
                     // Time starts with the first frame.
                     (self.start, self.last, self.next, self.paused_total) = (now, now, now, Duration::ZERO);
                     self.paused_at = self.paused_at.map(|_| now);
@@ -391,10 +401,9 @@ impl Renderer for ShaderRenderer {
         }
         self.auto_downgrade = opts.auto_downgrade;
         self.monitor_origin = (opts.monitor_x, opts.monitor_y);
-        if self.adjust != opts.adjust {
-            self.adjust = opts.adjust;
-            self.dirty = true;
-        }
+        changed |= self.adjust.blur != opts.adjust.blur;
+        self.dirty |= self.adjust != opts.adjust;
+        self.adjust = opts.adjust;
         if changed {
             self.apply_scale();
         }

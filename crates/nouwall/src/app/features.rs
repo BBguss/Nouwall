@@ -173,10 +173,18 @@ impl App {
             self.load_wallpapers(false);
             self.refresh_tray();
             self.push_state();
-        } else {
-            log::info!("{step:?}: no playlist is running");
+            return true;
         }
-        moved
+        let mut stepped = false;
+        for host in self.hosts.iter_mut().filter(|h| target.matches(h.monitor.index)) {
+            if host.renderer.as_mut().is_some_and(|r| r.step(step)) {
+                (host.next, stepped) = (Some(Instant::now()), true);
+            }
+        }
+        if !stepped {
+            log::info!("{step:?}: no playlist or slideshow is running");
+        }
+        stepped
     }
 
     /// Commands from `nouwallctl` and hotkeys. False when it is not one of these.

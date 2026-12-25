@@ -47,7 +47,8 @@ pub struct Gpu {
     lost: Cell<bool>,
     uploads: Cell<u64>,
     fullscreen: OnceCell<ID3D11VertexShader>,
-    picture: OnceCell<(ID3D11PixelShader, ID3D11Buffer)>,
+    pictures: OnceCell<Own>,
+    blur: OnceCell<Own>,
     samplers: [OnceCell<ID3D11SamplerState>; 6],
 }
 
@@ -155,7 +156,8 @@ impl Gpu {
             lost: Cell::new(false),
             uploads: Cell::new(0),
             fullscreen: OnceCell::new(),
-            picture: OnceCell::new(),
+            pictures: OnceCell::new(),
+            blur: OnceCell::new(),
             samplers: Default::default(),
         }))
     }
@@ -242,7 +244,10 @@ impl Gpu {
     /// A texture that shaders can read. `mips` keeps it calm when it is shown
     /// much smaller than it is.
     pub fn texture(&self, size: (u32, u32), format: PixelFormat, mips: bool) -> Result<Texture> {
-        let target = if mips { D3D11_BIND_RENDER_TARGET.0 } else { 0 };
+        self.new_texture(size, format, mips, if mips { D3D11_BIND_RENDER_TARGET.0 } else { 0 })
+    }
+
+    fn new_texture(&self, size: (u32, u32), format: PixelFormat, mips: bool, target: i32) -> Result<Texture> {
         let desc = D3D11_TEXTURE2D_DESC {
             Width: size.0,
             Height: size.1,
@@ -346,31 +351,79 @@ impl Gpu {
         Ok(())
     }
 
-    /// Draw the part `source` of a texture into the part `area` of a surface. Both
-    /// are x, y, width, height; `source` as fractions, `area` in surface pixels.
-    /// `adjust` is what `Adjust::uniform` returns.
-    pub fn draw_picture(
+    /// One of the engine's own pixel shaders with a buffer for its constants.
+    fn own(&self, slot: &OnceCell<Own>, which: Builtin, size: usize) -> std::result::Result<Own, String> {
+        if slot.get().is_none() {
+            let shader = self.pixel_shader(&hlsl::builtin(which)?)?;
+            let constants = self.constants(size).map_err(|e| e.to_string())?;
+            let _ = slot.set((shader, constants));
+        }
+        slot.get().cloned().ok_or_else(|| failed().to_string())
+    }
+
+    /// Draw a picture over a whole target, or two mixed: `share` is how much of the
+    /// second one shows. Each comes with its `Placement::map`; outside a picture it
+    /// is black. `adjust` is what `Adjust::uniform` returns.
+    pub fn draw_pictures(
         &self,
-        surface: &Surface,
-        area: [f32; 4],
-        picture: &Texture,
-        source: [f32; 4],
+        target: &Target,
+        first: (&Texture, [f32; 4]),
+        second: Option<(&Texture, [f32; 4])>,
+        share: f32,
         adjust: [f32; 4],
     ) -> std::result::Result<(), String> {
-        if self.picture.get().is_none() {
-            let shader = self.pixel_shader(&hlsl::builtin(Builtin::Picture)?)?;
-            let constants = self.constants(32).map_err(|e| e.to_string())?;
-            let _ = self.picture.set((shader, constants));
-        }
-        let Some((shader, constants)) = self.picture.get() else { return Err(failed().to_string()) };
-        self.write(constants, bytemuck::cast_slice(&[source, adjust]));
+        let (shader, constants) = self.own(&self.pictures, Builtin::Pictures, 64)?;
+        let map = second.map_or([0.0; 4], |s| s.1);
+        self.write(&constants, bytemuck::cast_slice(&[first.1, map, adjust, [share, 0.0, 0.0, 0.0]]));
         let pass = Pass {
-            shader,
-            constants: [Some(constants.clone()), None, None],
-            textures: [Some(picture.view.clone()), None, None, None],
+            shader: &shader,
+            constants: [Some(constants), None, None],
+            textures: [Some(first.0.view.clone()), second.map(|s| s.0.view.clone()), None, None],
             samplers: [Some(self.sampler(Sampler::default()).map_err(|e| e.to_string())?), None, None, None],
         };
-        self.draw(surface.view().map_err(|e| e.to_string())?, area, &pass)
+        self.draw(&target.view, target.area(), &pass)
+    }
+
+    /// One direction of a blur: `taps` from `blur::Plan`, `along` is the way from one
+    /// pixel of `from` to the next, as a fraction.
+    pub fn blur(&self, target: &Target, from: &Texture, taps: &[[f32; 2]; 7], along: [f32; 2]) -> std::result::Result<(), String> {
+        let (shader, constants) = self.own(&self.blur, Builtin::Blur, 128)?;
+        let mut values = [[0.0; 4]; 8];
+        for (v, [distance, weight]) in values.iter_mut().zip(taps) {
+            *v = [*distance, *weight, 0.0, 0.0];
+        }
+        values[7] = [along[0], along[1], 0.0, 0.0];
+        self.write(&constants, bytemuck::cast_slice(&values));
+        let pass = Pass {
+            shader: &shader,
+            constants: [Some(constants), None, None],
+            textures: [Some(from.view.clone()), None, None, None],
+            samplers: [Some(self.sampler(Sampler::default()).map_err(|e| e.to_string())?), None, None, None],
+        };
+        self.draw(&target.view, target.area(), &pass)
+    }
+
+    /// A texture to draw into and read afterwards.
+    pub fn canvas(&self, size: (u32, u32)) -> Result<(Texture, Target)> {
+        let texture = self.new_texture(size, PixelFormat::Bgra8, false, D3D11_BIND_RENDER_TARGET.0)?;
+        let mut view = None;
+        self.check(unsafe { self.device.CreateRenderTargetView(&texture.texture, None, Some(&mut view)) })?;
+        Ok((texture, Target { view: view.ok_or_else(failed)?, size }))
+    }
+}
+
+type Own = (ID3D11PixelShader, ID3D11Buffer);
+
+/// Something to draw into.
+#[derive(Clone)]
+pub struct Target {
+    pub view: ID3D11RenderTargetView,
+    pub size: (u32, u32),
+}
+
+impl Target {
+    pub fn area(&self) -> [f32; 4] {
+        [0.0, 0.0, self.size.0 as f32, self.size.1 as f32]
     }
 }
 
@@ -539,6 +592,10 @@ impl Surface {
 
     pub fn view(&self) -> Result<&ID3D11RenderTargetView> {
         self.buffer.as_ref().map(|b| &b.1).ok_or_else(failed)
+    }
+
+    pub fn target(&self) -> Result<Target> {
+        Ok(Target { view: self.view()?.clone(), size: self.size })
     }
 
     pub fn clear(&self) -> Result<()> {
