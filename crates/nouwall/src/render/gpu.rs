@@ -405,7 +405,12 @@ impl Gpu {
 
     /// Make all of it black.
     pub fn clear(&self, target: &Target) {
-        unsafe { self.context.ClearRenderTargetView(&target.view, &[0.0, 0.0, 0.0, 1.0]) };
+        self.fill(target, [0; 3]);
+    }
+
+    pub fn fill(&self, target: &Target, rgb: [u8; 3]) {
+        let [r, g, b] = rgb.map(|c| f32::from(c) / 255.0);
+        unsafe { self.context.ClearRenderTargetView(&target.view, &[r, g, b, 1.0]) };
     }
 
     /// A texture to draw into and read afterwards.

@@ -285,7 +285,8 @@ pub fn export(entry: &Entry, pictures: Option<&Path>, out: &Path, progress: Prog
         }
     }
     if let (Some(show), Some(root)) = (m.slideshow.as_mut(), pictures) {
-        for rel in slideshow::list_images(root, show.subfolders) {
+        // Too many for a slideshow are too many for a package as well.
+        for rel in slideshow::list_images(root, show.subfolders, 0)?.files {
             let from = root.join(&rel);
             let size = fs::metadata(&from)?.len();
             files.push((from, format!("{PICTURES}/{rel}"), size));

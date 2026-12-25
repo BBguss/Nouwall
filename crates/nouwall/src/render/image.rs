@@ -3,7 +3,7 @@
 //! Files are decoded on a worker thread, no larger than the monitor needs. A
 //! picture that does not move is drawn once and its memory is given back; a
 //! slideshow keeps one picture, and the next one from a moment before it is due
-//! until the fade is over.
+//! until the fade is over. While its folder is away the last picture stays.
 
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -11,7 +11,7 @@ use std::sync::mpsc::{Receiver, TryRecvError};
 use std::time::{Duration, Instant};
 
 use nouwall_core::picture::{self, Picture};
-use nouwall_core::slideshow::Slides;
+use nouwall_core::slideshow::{NoPictures, Pictures, Slides};
 use nouwall_core::stats::{FrameMeter, FrameStats};
 use nouwall_core::timing::PlayClock;
 use nouwall_core::{fade, tr, Adjust, Display, Kind, Manifest, Motion, Slideshow, Step};
@@ -19,12 +19,14 @@ use windows::Win32::Foundation::HWND;
 
 use super::blur::Blur;
 use super::gpu::{Gpu, PixelFormat, Surface, Texture};
+use super::solid;
 use super::{Health, RenderOptions, Renderer};
-use crate::commands::unix_now;
 use crate::util::spawn_worker;
 
 /// How often to look whether the worker is done.
 const LOAD_POLL: Duration = Duration::from_millis(30);
+/// The same when it takes long, such as on a network that does not answer.
+const SLOW_POLL: Duration = Duration::from_millis(500);
 /// The next picture of a slideshow is decoded this many seconds early.
 const EARLY: u64 = 3;
 /// A slow pan or zoom is smooth at this rate.
@@ -36,8 +38,27 @@ const KEEP: Duration = Duration::from_secs(10);
 /// Where the pictures come from.
 pub enum Source {
     File(PathBuf),
-    /// The folder is inside the wallpaper, or `chosen` by the user.
-    Folder { show: Slideshow, dir: PathBuf, chosen: Option<PathBuf> },
+    Folder(Folder),
+}
+
+/// The folder is inside the wallpaper, or `chosen` by the user.
+#[derive(Clone)]
+pub struct Folder {
+    pub show: Slideshow,
+    pub dir: PathBuf,
+    pub chosen: Option<PathBuf>,
+    /// Which pictures are used when there are too many.
+    pub seed: u64,
+}
+
+impl Folder {
+    fn root(&self) -> Option<PathBuf> {
+        self.show.root(&self.dir, self.chosen.as_deref())
+    }
+
+    fn list(&self) -> Result<Pictures, NoPictures> {
+        Slides::list(&self.show, &self.dir, self.chosen.as_deref(), self.seed)
+    }
 }
 
 struct Shown {
@@ -48,8 +69,14 @@ struct Shown {
 }
 
 enum Answer {
-    Slides(Option<Slides>),
-    Picture { path: PathBuf, result: Result<(Picture, (u32, u32)), String> },
+    Listed(Result<Pictures, NoPictures>),
+    Picture { path: PathBuf, result: Result<(Picture, (u32, u32)), Unreadable> },
+}
+
+struct Unreadable {
+    problem: String,
+    /// The picture is the problem, not the whole folder.
+    folder_is_there: bool,
 }
 
 pub struct ImageRenderer {
@@ -69,9 +96,16 @@ pub struct ImageRenderer {
     /// When `next` started to cover `current`.
     fading: Option<Instant>,
     slides: Option<Slides>,
+    folder: Option<Folder>,
     worker: Option<Receiver<Answer>>,
+    /// When the worker started.
+    asked: Instant,
     clock: PlayClock,
     dirty: bool,
+    /// The surface has no picture.
+    blank: bool,
+    /// But it has a plain colour.
+    plain: bool,
     last_change: Instant,
     due: Instant,
     meter: FrameMeter,
@@ -107,9 +141,13 @@ impl ImageRenderer {
             next: None,
             fading: None,
             slides: None,
+            folder: None,
             worker: None,
+            asked: now,
             clock: PlayClock::new(now),
             dirty: true,
+            blank: true,
+            plain: false,
             last_change: now,
             due: now,
             meter: FrameMeter::default(),
@@ -117,15 +155,24 @@ impl ImageRenderer {
         };
         match source {
             Source::File(path) => r.want = Some(path),
-            Source::Folder { show, dir, chosen } => {
-                let open = move || Answer::Slides(Slides::open(&show, &dir, chosen.as_deref(), unix_now()));
-                r.watch(start(open));
+            Source::Folder(folder) => {
+                r.slides = Some(Slides::new(&folder.show, folder.seed));
+                r.folder = Some(folder);
+                r.list();
             }
         }
         Ok(r)
     }
 
+    /// Look which pictures are in the folder.
+    fn list(&mut self) {
+        if let Some(folder) = self.folder.clone() {
+            self.watch(start(move || Answer::Listed(folder.list())));
+        }
+    }
+
     fn watch(&mut self, started: Result<Receiver<Answer>, String>) {
+        self.asked = Instant::now();
         match started {
             Ok(rx) => self.worker = Some(rx),
             Err(e) => self.failed = Some(e),
@@ -134,13 +181,19 @@ impl ImageRenderer {
 
     fn load(&mut self, path: &Path) {
         let (path, display, motion, size) = (path.to_path_buf(), self.display, self.motion, self.size);
+        let folder = self.folder.clone();
         self.watch(start(move || {
             let mut natural = (0, 0);
             let picture = picture::load(&path, |source| {
                 natural = source;
                 picture::needed(&display, &motion, source, size)
             });
-            Answer::Picture { path, result: picture.map(|p| (p, natural)) }
+            let result = picture.map(|p| (p, natural)).map_err(|problem| {
+                // A drive that is gone still has its name.
+                let there = folder.is_none_or(|f| f.root().is_some_and(|r| r.read_dir().is_ok()));
+                Unreadable { problem, folder_is_there: there }
+            });
+            Answer::Picture { path, result }
         }));
     }
 
@@ -162,21 +215,33 @@ impl ImageRenderer {
         };
         self.worker = None;
         match answer {
-            Answer::Slides(slides) => {
-                self.want = slides.as_ref().and_then(Slides::current);
-                self.slides = slides;
-                if self.want.is_none() {
-                    self.failed = Some(tr!("there are no pictures in the folder", "tidak ada gambar di folder"));
+            Answer::Listed(found) => {
+                let seconds = self.seconds(now);
+                let Some(slides) = &mut self.slides else { return };
+                let before = slides.problem();
+                slides.listed(found, seconds, now);
+                match slides.problem() {
+                    Some(p) if before != Some(p) => log::warn!("slideshow: {p:?}"),
+                    None if before.is_some() => log::info!("slideshow: the pictures are back"),
+                    _ => {}
+                }
+                self.want = slides.current();
+                // Also when the memory of the last picture was given back.
+                self.dirty |= self.current.is_none();
+            }
+            Answer::Picture { path, result } => {
+                let result = result.and_then(|(p, natural)| {
+                    self.upload(&p, &path, natural).map_err(|problem| Unreadable { problem, folder_is_there: true })
+                });
+                match result {
+                    Ok(shown) if self.current.as_ref().is_none_or(|c| c.path == path) => {
+                        self.current = Some(shown);
+                        self.touch(now);
+                    }
+                    Ok(shown) => self.next = Some(shown),
+                    Err(e) => self.skip(&path, e, now),
                 }
             }
-            Answer::Picture { path, result } => match result.and_then(|(p, natural)| self.upload(&p, &path, natural)) {
-                Ok(shown) if self.current.as_ref().is_none_or(|c| c.path == path) => {
-                    self.current = Some(shown);
-                    self.touch(now);
-                }
-                Ok(shown) => self.next = Some(shown),
-                Err(e) => self.skip(&path, e, now),
-            },
         }
     }
 
@@ -190,18 +255,38 @@ impl ImageRenderer {
     }
 
     /// Go on without a picture that cannot be shown.
-    fn skip(&mut self, path: &Path, problem: String, now: Instant) {
-        log::warn!("picture {}: {problem}", path.display());
+    fn skip(&mut self, path: &Path, e: Unreadable, now: Instant) {
+        log::warn!("picture {}: {}", path.display(), e.problem);
         let seconds = self.seconds(now);
-        let left = self.slides.as_mut().and_then(|s| {
-            s.drop_broken(path, seconds);
-            s.current()
-        });
-        if left.is_none() {
+        if let Some(slides) = &mut self.slides {
+            slides.unreadable(path, e.folder_is_there, seconds, now);
+            self.want = slides.current();
+        } else {
             let name = path.file_name().unwrap_or_default().to_string_lossy();
-            self.failed = Some(format!("{name}: {problem}"));
+            self.failed = Some(format!("{name}: {}", e.problem));
         }
-        self.want = left;
+    }
+
+    /// List the folder again when it is time. True when no picture can be read
+    /// before that.
+    fn look_again(&mut self, now: Instant) -> bool {
+        let Some(slides) = &self.slides else { return false };
+        let waiting = slides.problem().is_some();
+        // Not behind a pause, unless there is nothing on the screen yet.
+        let wanted = !self.clock.is_paused() || self.blank;
+        if self.worker.is_none() && wanted && slides.look_at().is_some_and(|t| t <= now) {
+            self.list();
+        }
+        waiting
+    }
+
+    /// There is no picture for now, but black would look broken.
+    fn draw_plain(&mut self) -> Result<(), String> {
+        let target = self.surface.target().map_err(|e| e.to_string())?;
+        self.gpu.fill(&target, solid::COLOR);
+        self.surface.present().map_err(|e| e.to_string())?;
+        self.plain = true;
+        Ok(())
     }
 
     /// Something changed that the next frame has to show.
@@ -279,6 +364,7 @@ impl ImageRenderer {
             b.finish(&self.gpu, &self.surface)?;
         }
         self.surface.present().map_err(|e| e.to_string())?;
+        self.blank = false;
         if self.fading.is_some() && share >= 1.0 {
             self.fading = None;
             self.current = self.next.take();
@@ -297,13 +383,15 @@ impl ImageRenderer {
         let early = if self.next.is_none() { EARLY } else { 0 };
         let change = slides.map(|s| now + Duration::from_secs(s.saturating_sub(early).max(1)));
         let give_back = self.current.is_some() && self.slides.is_none();
-        change.into_iter().chain(give_back.then(|| self.last_change + KEEP)).min()
+        let look = self.slides.as_ref().and_then(Slides::look_at);
+        change.into_iter().chain(give_back.then(|| self.last_change + KEEP)).chain(look).min()
     }
 
     fn redraw(&mut self) {
         if let Err(e) = self.surface.resize(self.display.render_size(self.size)) {
             log::warn!("picture resize: {e}");
         }
+        (self.blank, self.plain) = (true, false);
         self.touch(Instant::now());
     }
 }
@@ -344,10 +432,16 @@ impl Renderer for ImageRenderer {
             self.follow_slides(now);
         }
         let behind = self.current.as_ref().is_some_and(|c| Some(&c.path) != self.want.as_ref());
-        if !paused || self.dirty || behind {
+        let waiting = self.look_again(now);
+        if !waiting && (!paused || self.dirty || behind) {
             self.load_missing(now);
         }
         let moving = self.fading.is_some() || (!paused && self.motion.is_moving());
+        if waiting && self.blank && !self.plain && self.current.is_none() {
+            if let Err(e) = self.draw_plain() {
+                self.failed = Some(e);
+            }
+        }
         if self.current.is_some() && (self.dirty || moving) && now >= self.due {
             let started = Instant::now();
             if let Err(e) = self.draw(now) {
@@ -362,13 +456,14 @@ impl Renderer for ImageRenderer {
             self.due = (self.due + self.frame_time()).max(now + self.frame_time() / 4);
         }
         if self.worker.is_some() {
-            return Some(if moving { self.due.min(now + LOAD_POLL) } else { now + LOAD_POLL });
+            let poll = now + if now.saturating_duration_since(self.asked) < Duration::from_secs(1) { LOAD_POLL } else { SLOW_POLL };
+            return Some(if moving { self.due.min(poll) } else { poll });
         }
         if moving {
             return Some(self.due);
         }
         if paused {
-            return None;
+            return self.slides.as_ref().filter(|_| self.blank && waiting).and_then(Slides::look_at);
         }
         if self.slides.is_none() && now >= self.last_change + KEEP {
             (self.current, self.blur) = (None, None);
@@ -415,6 +510,10 @@ impl Renderer for ImageRenderer {
         }
     }
 
+    fn problem(&self) -> Option<String> {
+        Some(self.slides.as_ref()?.problem()?.text())
+    }
+
     fn stats(&self, monitor: usize) -> Option<FrameStats> {
         Some(self.meter.stats(monitor, self.surface.size(), Instant::now()))
     }
@@ -435,6 +534,7 @@ impl Renderer for ImageRenderer {
         let (w, h) = self.surface.size();
         match (&self.failed, &self.slides) {
             (Some(e), _) => tr!("error: {e}", "galat: {e}"),
+            (_, Some(s)) if s.problem().is_some() => self.problem().unwrap_or_default(),
             _ if !self.ready() => tr!("loading", "memuat"),
             (_, Some(s)) => tr!("picture {} of {}, {w}x{h}", "gambar {} dari {}, {w}x{h}", s.position(), s.len()),
             _ => tr!("picture, {w}x{h}", "gambar, {w}x{h}"),

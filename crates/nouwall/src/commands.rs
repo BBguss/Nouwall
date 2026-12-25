@@ -188,8 +188,8 @@ pub fn import_path(lib: &Library, path: &Path, progress: Progress) -> Result<Ent
 /// library only gets a small cover; the caller notes the folder in
 /// `Config::slideshow_folders`.
 pub fn add_slideshow(lib: &Library, folder: &Path, show: Slideshow) -> Result<Entry, String> {
-    let pictures = slideshow::list_images(folder, show.subfolders);
-    let Some(first) = pictures.first() else {
+    let found = slideshow::list_images(folder, show.subfolders, 0).map_err(|e| folder_error(e.into()))?;
+    let Some(first) = found.files.first() else {
         return Err(tr!("There are no pictures (png, jpg, webp) in this folder", "Tidak ada gambar (png, jpg, webp) di folder ini"));
     };
     let manifest = Manifest { added: unix_now(), slideshow: Some(show), ..Manifest::new(title_from(folder), Kind::Image, "cover.jpg") };

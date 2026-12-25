@@ -75,6 +75,10 @@ pub trait Renderer {
     fn health(&self) -> Health {
         Health::Ok
     }
+    /// Something is missing that may come back. The renderer goes on by itself.
+    fn problem(&self) -> Option<String> {
+        None
+    }
     /// Counters for monitor `monitor`, when this renderer draws frames itself.
     fn stats(&self, _monitor: usize) -> Option<FrameStats> {
         None

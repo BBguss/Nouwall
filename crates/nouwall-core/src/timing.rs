@@ -98,6 +98,16 @@ impl Backoff {
         self.last
     }
 
+    /// Like `failed`, for something that may come back at any time: goes on with the
+    /// longest delay instead of giving up.
+    pub fn keep_trying(&mut self, now: Instant) -> Instant {
+        self.failed(now).unwrap_or_else(|| {
+            let next = now + Duration::from_secs(Self::DELAYS[Self::DELAYS.len() - 1]);
+            self.last = Some(next);
+            next
+        })
+    }
+
     pub fn reset(&mut self) {
         *self = Self::default();
     }
@@ -374,6 +384,18 @@ mod tests {
         assert_eq!(waits, [1, 2, 5, 10, 30, 60, 60, 60]);
         // It worked for a while in between, so start over.
         assert_eq!(b.failed(t + 120 * SEC), Some(t + 121 * SEC));
+    }
+
+    #[test]
+    fn backoff_can_go_on_for_ever() {
+        let mut t = Instant::now();
+        let mut b = Backoff::default();
+        for i in 0..100 {
+            let next = b.keep_trying(t);
+            assert!(next > t && (i < 5 || next == t + 60 * SEC), "attempt {i}");
+            t = next;
+        }
+        assert_eq!(b.keep_trying(t + 120 * SEC), t + 121 * SEC);
     }
 
     #[test]
