@@ -182,6 +182,8 @@ impl SettingsWindow {
             let mut ctx = ctx.borrow_mut();
             web::builder(&mut ctx)
                 .with_asynchronous_custom_protocol(ui_server::SCHEME.into(), move |_id, req, responder| ui_server::handle(&reading, req, responder))
+                // For the preview of a web wallpaper, which is a frame inside the page.
+                .with_initialization_script_for_main_only(include_str!("../assets/ui/frames.js"), false)
                 .with_url(ui_server::ORIGIN)
                 .with_bounds(web::bounds(cw, ch))
                 // The page can control the engine, so nothing else may take its place.

@@ -174,7 +174,7 @@ async function shaderView(canvas, e) {
       free() { p?.buf.destroy(); inputs?.free(); ctx.unconfigure(); },
     };
   }
-  const gl = canvas.getContext('webgl2', { antialias: false, powerPreference: 'low-power', preserveDrawingBuffer: true });
+  const gl = canvas.getContext('webgl2', { antialias: false, powerPreference: 'low-power' });
   if (!gl) throw new Error('WebGL2 is not available');
   let prog = null, channels = null, inputs = null;
   return {
@@ -201,6 +201,7 @@ function stop() {
   live = null;
   old.over = true;
   cancelAnimationFrame(old.raf);
+  clearTimeout(old.pause);
   clearTimeout(old.wait);
   old.view?.free();
   $$('video', vp()).forEach(v => { v.removeAttribute('src'); v.load(); });
@@ -276,17 +277,21 @@ async function loadShader(l) {
   l.values = values;
   await l.view.load(await shaderSource(l.e, JSON.parse(values)));
 }
-/** Frames for what moves: a shader, a picture with a slow movement, a trimmed video. */
+/** Frames a second of the preview. The one of a web page is in frames.js. */
+const FPS = 20;
+/** Frames for what moves: a shader, or a picture with a slow movement. Between them the page rests. */
 function loop(l) {
   cancelAnimationFrame(l.raf);
-  let last = 0, frame = 0;
-  const step = now => {
+  clearTimeout(l.pause);
+  let frame = 0;
+  const step = () => {
     if (l.over) return;
-    const fps = Math.min(30, ui.state.tier.budget.shader_fps || 30);
-    if (now - last >= 1000 / fps - 4) { last = now; drawFrame(l, frame++); }
-    if (moves(l)) l.raf = requestAnimationFrame(step);
+    const start = performance.now(), fps = Math.min(FPS, ui.state.tier.budget.shader_fps || FPS);
+    drawFrame(l, frame++);
+    // The browser rounds up to the next picture of the screen.
+    if (moves(l)) l.pause = setTimeout(() => { l.raf = requestAnimationFrame(step); }, start + 1000 / fps - 8 - performance.now());
   };
-  step(performance.now());
+  step();
 }
 const moves = l => !quiet.matches && (l.kind === 'shader' ? !!l.view : l.el instanceof HTMLImageElement && wanted.draft.motion.style !== 'none');
 function drawFrame(l, frame) {
