@@ -3,6 +3,7 @@
 //! frame-time governor. Everything here is pure and unit-tested on any OS.
 
 pub mod config;
+pub mod config_file;
 pub mod display;
 pub mod governor;
 pub mod hardware;
@@ -16,6 +17,7 @@ pub mod tier;
 pub mod timing;
 
 pub use display::{Display, Fit, NormRect, Placement};
+pub use config_file::{ConfigError, ConfigFile};
 pub use config::{Assignment, Config, GeneralSettings, MonitorTarget};
 pub use governor::Governor;
 pub use i18n::{Lang, Language};
