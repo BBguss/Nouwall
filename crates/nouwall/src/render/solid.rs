@@ -50,6 +50,10 @@ impl Renderer for Solid {
         None
     }
 
+    fn show_again(&self) {
+        self.paint();
+    }
+
     fn status(&self) -> String {
         self.reason.clone()
     }

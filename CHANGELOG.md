@@ -19,7 +19,7 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - App rules: pause, mute or switch the wallpaper while a chosen program runs or is in front.
 - `nouwallctl next` and `previous`, and optional global hotkeys for next, previous and pause. They are off by default, and Nouwall says so when another program already uses a combination.
 - Shader parameters: a shader can declare numbers, colours, switches and choices. `nouwallctl params` and `set` show and change them.
-- Live reload: after you save a shader that is on screen, the desktop shows the new version. When it does not compile, the last good version stays and Nouwall names the line.
+- Live reload: after you save a shader that is on screen, the desktop shows the new version. The last good version stays on the screen until the new one works; if it does not, Nouwall names the line.
 - Import from a `.zip` file, and export of any wallpaper as a `.zip` that others can import. Files can also be dropped on the settings window.
 - Tags, favourites, search and sorting for the library in `nouwallctl list`.
 - The current frame can be kept as the normal Windows wallpaper, by hand (`nouwallctl still save`) or each time Nouwall is closed. The earlier wallpaper is remembered and can be put back.
@@ -31,6 +31,7 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Brightness, contrast, saturation, dimming and blur per wallpaper, for shaders, pictures and web pages, changed while it runs. Videos keep their own colours.
 - Pictures for shaders: files named `iChannel0` to `iChannel3` in the wallpaper folder, or any file named in `wallpaper.toml`, with a choice of filter and wrap mode.
 - Speed (0.25x to 4x) and start and end of a video, changed while it plays. The cut part loops.
+- A new wallpaper fades in over one second, or over the time set for the playlist. It can be switched off, and does not happen on battery or on low-tier devices. In every case the old wallpaper stays until the new one has a picture, so the desktop no longer turns black in between.
 
 ### Changed
 

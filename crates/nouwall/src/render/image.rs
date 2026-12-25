@@ -421,6 +421,10 @@ impl Renderer for ImageRenderer {
         self.meter.count() != 0
     }
 
+    fn show_again(&self) {
+        let _ = self.surface.present();
+    }
+
     fn status(&self) -> String {
         let (w, h) = self.surface.size();
         match (&self.failed, &self.slides) {

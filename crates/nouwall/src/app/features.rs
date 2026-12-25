@@ -63,6 +63,11 @@ impl Features {
         &self.hotkey_problems
     }
 
+    /// Remember why the new version of a wallpaper is not used.
+    pub(super) fn keep_error(&mut self, id: String, message: String) {
+        self.shader_errors.insert(id, vec![ShaderError { line: 0, column: 0, message }]);
+    }
+
     /// An import or export is running.
     pub(super) fn busy(&self) -> bool {
         self.job.is_some()
@@ -271,6 +276,9 @@ impl App {
         for id in changed {
             self.reload_shader(&id);
         }
+        if self.features.watches.values().any(Watch::is_settling) {
+            self.next_tick = self.next_tick.min(now + nouwall_core::watch::QUIET);
+        }
     }
 
     /// Show the edited shader, or keep the running one when it does not compile.
@@ -295,7 +303,7 @@ impl App {
     /// Start a wallpaper again wherever it is showing.
     pub(super) fn restart(&mut self, id: &str) {
         for h in self.hosts.iter_mut().filter(|h| h.wallpaper.as_deref() == Some(id)) {
-            h.renderer = None;
+            h.restart = true;
         }
         self.load_wallpapers(false);
     }

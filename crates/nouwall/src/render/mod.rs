@@ -44,6 +44,8 @@ pub trait Renderer {
     /// when nothing will change by itself: the renderer is paused, shows a still
     /// picture or drives itself (web).
     fn frame(&mut self, now: Instant) -> Option<Instant>;
+    /// The window lost the picture: hand it the last one again.
+    fn show_again(&self) {}
     /// Short human-readable status for the settings window.
     fn status(&self) -> String;
     /// Take new settings without restarting. The app calls `frame` once after this.

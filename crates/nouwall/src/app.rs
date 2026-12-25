@@ -8,6 +8,7 @@ use std::rc::Rc;
 use std::sync::mpsc;
 use std::time::{Duration, Instant, SystemTime};
 
+use nouwall_core::fade::{duration as fade_time, SECONDS as FADE_SECONDS};
 use nouwall_core::hardware::unchanged_monitors;
 use nouwall_core::memory::MemoryGuard;
 use nouwall_core::pause::{self, PauseInputs};
@@ -19,7 +20,7 @@ use nouwall_core::{
     Codec, Config, ConfigError, Display, Entry, GeneralSettings, HardwareInfo, Kind, Library, Manifest, MonitorInfo, MonitorTarget,
     PauseReason, PowerSource, Profiles, Severity, TierReport,
 };
-use nouwall_core::{channels, fade, i18n, tr};
+use nouwall_core::{channels, i18n, tr};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use windows::core::w;
@@ -51,7 +52,9 @@ use crate::util::{hstring, lower_priority, Hwnd};
 use crate::watch::{self, WindowEvents};
 use crate::{autostart, builtin, commands, desktop, hotkeys, instance, media_info, paths, probe, stills, update};
 
+mod fade;
 mod features;
+use fade::Leaving;
 use features::Features;
 
 /// A window that comes to the front or is minimized needs a moment to get there.
@@ -184,6 +187,10 @@ struct Host {
     paused: Option<Pause>,
     next: Option<Instant>,
     failure: Option<Failure>,
+    /// The wallpaper before this one, while it still shows.
+    leaving: Option<Leaving>,
+    /// Start the wallpaper again, although it is the same.
+    restart: bool,
 }
 
 struct Pause {
@@ -212,7 +219,17 @@ enum LoadError {
 impl Host {
     fn new(desk: &desktop::Desktop, monitor: MonitorInfo) -> Option<Host> {
         match desktop::create_host(desk, &monitor) {
-            Ok(hwnd) => Some(Host { hwnd, monitor, wallpaper: None, renderer: None, paused: None, next: None, failure: None }),
+            Ok(hwnd) => Some(Host {
+                hwnd,
+                monitor,
+                wallpaper: None,
+                renderer: None,
+                paused: None,
+                next: None,
+                failure: None,
+                leaving: None,
+                restart: false,
+            }),
             Err(e) => {
                 log::error!("host monitor {}: {e}", monitor.index);
                 None
@@ -514,6 +531,7 @@ impl App {
             return;
         }
         let Some(desk) = self.desktop.filter(|d| d.is_alive()) else { return self.attach() };
+        self.hosts.iter_mut().for_each(Host::finish_change);
         if self.hw.monitors != before {
             log::info!("monitors changed: {} connected", self.hw.monitors.len());
         }
@@ -566,7 +584,7 @@ impl App {
             monitor_y: m.y,
             save_memory: self.memory_low,
             adjust: wallpaper.map(|w| w.adjust.sanitized()).unwrap_or_default(),
-            fade: fade::duration(fade::SECONDS, g.crossfade, self.report.tier, self.power),
+            fade: fade_time(FADE_SECONDS, g.crossfade, self.report.tier, self.power),
         }
     }
 
@@ -618,6 +636,18 @@ impl App {
         Ok(renderer)
     }
 
+    /// The wallpaper does not work. A new version of the one that still shows is
+    /// dropped, anything else is replaced by a plain colour.
+    fn failed(&mut self, idx: usize, text: String) {
+        match self.hosts[idx].go_back() {
+            Some(id) => {
+                log::warn!("{id}: the new version does not work: {text}");
+                self.features.keep_error(id, text);
+            }
+            None => self.show_failure(idx, text, false),
+        }
+    }
+
     /// Show a plain colour instead of a wallpaper that does not work.
     fn show_failure(&mut self, idx: usize, text: String, device: bool) {
         let host = &mut self.hosts[idx];
@@ -640,11 +670,12 @@ impl App {
                 h @ (Health::DeviceLost | Health::Crashed) => {
                     crash |= h == Health::Crashed;
                     self.hosts[i].renderer = None;
+                    self.hosts[i].leaving = None;
                     self.hosts[i].next = None;
                     stopped.push(i);
                 }
                 Health::Failed(e) => {
-                    self.show_failure(i, e, false);
+                    self.failed(i, e);
                     failed = true;
                 }
             }
@@ -687,28 +718,36 @@ impl App {
         }
     }
 
+    /// How long the change to the wallpaper of a monitor takes.
+    fn fade_time(&self, monitor: usize) -> Duration {
+        let seconds = self.features.showing(monitor).map_or(FADE_SECONDS, |s| self.config.fade_seconds(&s.source));
+        fade_time(seconds, self.config.general.crossfade, self.report.tier, self.power)
+    }
+
     /// Start the configured wallpaper on every host whose assignment changed
     /// (or on all of them with `force`).
     fn load_wallpapers(&mut self, force: bool) {
         self.decide();
         for i in 0..self.hosts.len() {
             let want = self.features.wallpaper(self.hosts[i].monitor.index).map(str::to_string);
-            if !force && want == self.hosts[i].wallpaper && self.hosts[i].renderer.is_some() {
+            let same = want == self.hosts[i].wallpaper;
+            if !force && same && !self.hosts[i].restart && self.hosts[i].renderer.is_some() {
                 continue;
             }
+            let total = if same { Duration::ZERO } else { self.fade_time(self.hosts[i].monitor.index) };
+            let host = &mut self.hosts[i];
+            (host.failure, host.restart) = (None, false);
+            // Two wallpapers at a time only when somebody can see it.
+            let overlap = !self.memory_low && !host.paused.as_ref().is_some_and(|p| p.hidden);
             // Swap chains, WebView2 and GDI do not mix well in one window, so
             // every renderer gets a fresh one.
-            self.hosts[i].renderer = None;
-            self.hosts[i].failure = None;
             if let Some(desk) = self.desktop {
-                match desktop::create_host(&desk, &self.hosts[i].monitor) {
-                    Ok(hwnd) => {
-                        let old = std::mem::replace(&mut self.hosts[i].hwnd, hwnd);
-                        unsafe {
-                            let _ = DestroyWindow(old);
-                        }
+                match desktop::create_host(&desk, &host.monitor) {
+                    Ok(hwnd) => host.change_window(hwnd, overlap, total),
+                    Err(e) => {
+                        log::error!("host monitor {}: {e}", host.monitor.index);
+                        host.renderer = None;
                     }
-                    Err(e) => log::error!("host monitor {}: {e}", self.hosts[i].monitor.index),
                 }
             }
             let made = match &want {
@@ -721,7 +760,7 @@ impl App {
             host.next = Some(Instant::now());
             match made {
                 Ok(r) => host.renderer = Some(r),
-                Err(LoadError::Wallpaper(e)) => self.show_failure(i, e, false),
+                Err(LoadError::Wallpaper(e)) => self.failed(i, e),
                 Err(LoadError::Device(e)) => {
                     log::error!("monitor {i}: graphics device: {e}");
                     host.next = None;
@@ -759,6 +798,9 @@ impl App {
                     Some(p) => Pause { reason, hidden, ..p },
                     None => Pause { reason, hidden, since: now, resting: false },
                 });
+                if hidden {
+                    host.finish_change();
+                }
                 if let Some(r) = host.renderer.as_mut() {
                     r.set_hidden(hidden);
                     r.set_paused(reason.is_some());
@@ -1363,6 +1405,7 @@ impl App {
                     trouble |= r.health() != Health::Ok;
                 }
             }
+            host.fade(now);
         }
         if trouble {
             self.check_health();
@@ -1371,7 +1414,8 @@ impl App {
 
     fn next_deadline(&self) -> Instant {
         let others = self.retry_at.into_iter().chain(self.display_changed.due());
-        self.hosts.iter().filter_map(|h| h.next).chain(others).fold(self.next_tick, Instant::min)
+        let leaving = self.hosts.iter().filter_map(|h| h.leaving.as_ref()).map(Leaving::deadline);
+        self.hosts.iter().filter_map(|h| h.next).chain(leaving).chain(others).fold(self.next_tick, Instant::min)
     }
 
     fn wait_until(&self, deadline: Instant) {

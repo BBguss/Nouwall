@@ -465,6 +465,10 @@ impl Renderer for ShaderRenderer {
         self.frame != 0
     }
 
+    fn show_again(&self) {
+        let _ = self.surface.present();
+    }
+
     fn status(&self) -> String {
         let q = self.governor.quality();
         match &self.stage {

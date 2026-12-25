@@ -533,6 +533,10 @@ impl Renderer for VideoRenderer {
         next
     }
 
+    fn show_again(&self) {
+        let _ = self.surface.present();
+    }
+
     fn status(&self) -> String {
         if let Health::Failed(e) = self.stream.health() {
             tr!("error: {e}", "galat: {e}")
