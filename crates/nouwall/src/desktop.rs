@@ -3,11 +3,13 @@
 //! Sending the undocumented message 0x052C to Progman makes Explorer create a
 //! WorkerW window between the wallpaper and the icon layer. Before Windows 11
 //! 24H2 that WorkerW is a top-level window right after the one holding
-//! `SHELLDLL_DefView`; on 24H2 and later it is a child of Progman, and our
-//! window must become a layered child of Progman placed just above it.
+//! `SHELLDLL_DefView`; on 24H2 and later both are children of Progman, and our
+//! window must become a layered child of Progman between them. Which window goes
+//! where is decided in `nouwall_core::layers`.
 
 use std::sync::OnceLock;
 
+use nouwall_core::layers::{self, Layer, Place};
 use nouwall_core::pause::AppWindow;
 use nouwall_core::MonitorInfo;
 use windows::core::{w, PCWSTR};
@@ -30,7 +32,7 @@ pub const HOST_CLASS: PCWSTR = w!("nouwall-host");
 pub enum Layout {
     /// Pre-24H2: our windows are children of a top-level WorkerW.
     Classic,
-    /// 24H2+: children of Progman, above its WorkerW child.
+    /// 24H2+: children of Progman, below the icons and above its WorkerW child.
     Raised,
 }
 
@@ -38,8 +40,6 @@ pub enum Layout {
 pub struct Desktop {
     pub parent: HWND,
     pub layout: Layout,
-    /// Raised layout: our windows go just above this sibling in z-order.
-    pub insert_after: HWND,
 }
 
 unsafe extern "system" fn host_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT {
@@ -74,8 +74,8 @@ pub fn find() -> Option<Desktop> {
         let _ = SendMessageTimeoutW(progman, 0x052C, WPARAM(0xD), LPARAM(0x1), SMTO_NORMAL, 1000, Some(&mut result));
 
         // 24H2+: WorkerW lives inside Progman.
-        if let Ok(worker) = FindWindowExW(Some(progman), None, w!("WorkerW"), None) {
-            return Some(Desktop { parent: progman, layout: Layout::Raised, insert_after: worker });
+        if layers::is_raised(GetWindowLongPtrW(progman, GWL_EXSTYLE) as u32, &children(progman)) {
+            return Some(Desktop { parent: progman, layout: Layout::Raised });
         }
 
         unsafe extern "system" fn find_worker(top: HWND, out: LPARAM) -> BOOL {
@@ -89,11 +89,34 @@ pub fn find() -> Option<Desktop> {
         let mut worker = HWND::default();
         let _ = EnumWindows(Some(find_worker), LPARAM(&mut worker as *mut _ as isize));
         if !worker.is_invalid() {
-            return Some(Desktop { parent: worker, layout: Layout::Classic, insert_after: HWND::default() });
+            return Some(Desktop { parent: worker, layout: Layout::Classic });
         }
         // Some setups (icons hidden, third-party shells) only have Progman.
-        Some(Desktop { parent: progman, layout: Layout::Classic, insert_after: HWND::default() })
+        Some(Desktop { parent: progman, layout: Layout::Classic })
     }
+}
+
+/// The windows directly inside `parent`, from top to bottom.
+fn children(parent: HWND) -> Vec<(HWND, Layer)> {
+    // Explorer may move them while we look; never go round in circles.
+    const MOST: usize = 200;
+    let ours = unsafe { HOST_CLASS.to_string() }.unwrap_or_default();
+    let mut out = Vec::new();
+    let mut next = unsafe { GetWindow(parent, GW_CHILD) };
+    while let Some(w) = next.ok().filter(|w| !w.is_invalid() && out.len() < MOST) {
+        out.push((w, Layer::of(&class_name(w), &ours)));
+        next = unsafe { GetWindow(w, GW_HWNDNEXT) };
+    }
+    out
+}
+
+fn put(window: HWND, place: Place<HWND>, extra: SET_WINDOW_POS_FLAGS) -> windows::core::Result<()> {
+    let after = match place {
+        Place::Top => HWND_TOP,
+        Place::Below(other) => other,
+        Place::Bottom => HWND_BOTTOM,
+    };
+    unsafe { SetWindowPos(window, Some(after), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | extra) }
 }
 
 /// Monitor rectangle converted into the parent window's client coordinates.
@@ -108,26 +131,36 @@ pub fn monitor_rect_in(parent: HWND, m: &MonitorInfo) -> RECT {
 impl Desktop {
     /// False once Explorer replaced the windows we attached to.
     pub fn is_alive(&self) -> bool {
-        unsafe {
-            IsWindow(Some(self.parent)).as_bool()
-                && (self.layout == Layout::Classic || IsWindow(Some(self.insert_after)).as_bool())
+        unsafe { IsWindow(Some(self.parent)) }.as_bool()
+    }
+
+    /// Raised layout: get our windows back between the icons and the static
+    /// wallpaper. True when they were not, because Explorer made one of its windows
+    /// again or moved it.
+    pub fn repair_order(&self) -> bool {
+        if self.layout != Layout::Raised {
+            return false;
         }
+        let moves = layers::repairs(&children(self.parent));
+        for (window, place) in &moves {
+            // Do not wait for Explorer, whose window this may be.
+            if let Err(e) = put(*window, *place, SWP_ASYNCWINDOWPOS) {
+                log::warn!("window order: {e}");
+            }
+        }
+        !moves.is_empty()
     }
 }
 
 /// Move an existing host window onto `monitor` after the layout changed.
 pub fn place_host(desktop: &Desktop, hwnd: HWND, monitor: &MonitorInfo) -> windows::core::Result<()> {
     let r = monitor_rect_in(desktop.parent, monitor);
-    let (after, flags) = match desktop.layout {
-        Layout::Classic => (None, SWP_NOACTIVATE | SWP_NOZORDER),
-        Layout::Raised => (Some(desktop.insert_after), SWP_NOACTIVATE),
-    };
-    unsafe { SetWindowPos(hwnd, after, r.left, r.top, r.right - r.left, r.bottom - r.top, flags) }
+    unsafe { SetWindowPos(hwnd, None, r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_NOACTIVATE | SWP_NOZORDER) }
 }
 
 /// Put a host window right below another one.
 pub fn place_below(hwnd: HWND, above: HWND) {
-    if let Err(e) = unsafe { SetWindowPos(hwnd, Some(above), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE) } {
+    if let Err(e) = put(hwnd, Place::Below(above), SET_WINDOW_POS_FLAGS(0)) {
         log::warn!("window order: {e}");
     }
 }
@@ -174,24 +207,23 @@ pub fn create_host(desktop: &Desktop, monitor: &MonitorInfo) -> windows::core::R
             None,
         )?;
         if desktop.layout == Layout::Raised {
+            // A new window is on top, but does not show before it has an opacity.
+            if let Err(e) = put(hwnd, layers::place(&children(desktop.parent)), SET_WINDOW_POS_FLAGS(0)) {
+                log::warn!("window order: {e}");
+            }
             let _ = SetLayeredWindowAttributes(hwnd, COLORREF(0), 255, LWA_ALPHA);
-            let _ = SetWindowPos(
-                hwnd,
-                Some(desktop.insert_after),
-                0,
-                0,
-                0,
-                0,
-                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
-            );
         }
         Ok(hwnd)
     }
 }
 
 /// Ask the windows of the desktop to paint themselves again after ours are gone.
-/// Waits for nobody.
+/// Waits for nobody. The raised desktop needs no help: its static wallpaper was
+/// there below ours all the time, and is said to go black when it is asked.
 pub fn redraw(desktop: Option<Desktop>) {
+    if desktop.is_some_and(|d| d.layout == Layout::Raised) {
+        return;
+    }
     let progman = unsafe { FindWindowW(w!("Progman"), None) }.ok();
     for window in [desktop.map(|d| d.parent), progman].into_iter().flatten() {
         unsafe {

@@ -53,7 +53,7 @@ use crate::settings::{self, SettingsWindow};
 use crate::tray::{Tray, TrayAction};
 use crate::usage::{self, LowMemory};
 use crate::util::{hstring, lower_priority, Hwnd};
-use crate::watch::{self, WindowEvents};
+use crate::watch::{self, DesktopEvents, WindowEvents};
 use crate::{autostart, builtin, commands, desktop, hotkeys, instance, media_info, paths, probe, stills, update};
 
 mod fade;
@@ -68,6 +68,7 @@ const PRECISE_WAIT: Duration = Duration::from_millis(50);
 /// How long Explorer and other programs get to show the desktop when we quit.
 const REPAINT_LIMIT: Duration = Duration::from_secs(3);
 const MEMORY_CHECK: Duration = Duration::from_secs(5);
+const ORDER_PAUSE: Duration = Duration::from_secs(1);
 /// Unfinished imports older than this are not running any more.
 const LEFTOVER_AGE: Duration = Duration::from_secs(3600);
 /// After sign-in the network needs a moment.
@@ -349,6 +350,10 @@ pub struct App {
     wakeups: Rate,
     cpu: CpuLoad,
     windows: WindowEvents,
+    /// Only since Windows 11 24H2, where our windows have neighbours.
+    desktop_events: Option<DesktopEvents>,
+    /// Not before this do we put our windows in order again.
+    next_order: Instant,
     /// Efficiency mode is on.
     efficient: bool,
     /// How often `periodic` runs right now.
@@ -465,6 +470,8 @@ impl App {
             wakeups: Rate::new(Instant::now()),
             cpu: CpuLoad::default(),
             windows: WindowEvents::new(),
+            desktop_events: None,
+            next_order: Instant::now(),
             efficient: false,
             tick: Duration::from_secs(1),
             next_tick: Instant::now(),
@@ -562,6 +569,7 @@ impl App {
             return;
         };
         log::info!("desktop layout {:?}", desk.layout);
+        self.desktop_events = (desk.layout == desktop::Layout::Raised).then(|| DesktopEvents::new(desk.parent)).flatten();
         self.spanned = self.is_spanned();
         for area in self.areas() {
             self.hosts.extend(Host::new(&desk, area));
@@ -929,6 +937,7 @@ impl App {
             log::warn!("desktop window gone, attaching again");
             self.attach();
         }
+        self.keep_order();
         // Config edited by hand or by `nouwallctl`.
         if mtime(&paths::config_file()) != self.config_mtime {
             self.reload_config();
@@ -937,6 +946,16 @@ impl App {
         self.features_tick();
         self.update_pause();
         self.check_for_update();
+    }
+
+    /// Follow Explorer when it changes the order of the windows on the desktop.
+    fn keep_order(&mut self) {
+        let now = Instant::now();
+        if now >= self.next_order && self.desktop.is_some_and(|d| d.repair_order()) {
+            log::info!("the desktop was in another order, wallpapers put back below the icons");
+            // Never argue with another program without a break.
+            self.next_order = now + ORDER_PAUSE;
+        }
     }
 
     /// Use less before Windows has to move memory to the disk.
