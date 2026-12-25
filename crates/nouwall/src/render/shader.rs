@@ -16,8 +16,10 @@ use std::time::{Duration, Instant};
 
 use bytemuck::{Pod, Zeroable};
 use nouwall_core::governor::Change;
+use nouwall_core::timing::shader_date;
 use nouwall_core::{tr, Governor, Kind};
 use windows::Win32::Foundation::POINT;
+use windows::Win32::System::SystemInformation::GetLocalTime;
 use windows::Win32::UI::WindowsAndMessaging::GetCursorPos;
 
 use super::blt::Presenter;
@@ -350,10 +352,9 @@ impl ShaderRenderer {
         } else {
             (0.0, 0.0)
         };
-        let secs = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_secs_f64())
-            .unwrap_or(0.0);
+        let t = unsafe { GetLocalTime() };
+        let since_midnight = Duration::from_secs(u64::from(t.wHour) * 3600 + u64::from(t.wMinute) * 60 + u64::from(t.wSecond))
+            + Duration::from_millis(u64::from(t.wMilliseconds));
         Uniforms {
             resolution: [width as f32, height as f32, 1.0],
             time,
@@ -361,7 +362,7 @@ impl ShaderRenderer {
             time_delta: delta,
             frame: self.frame,
             _pad: [0.0; 2],
-            date: [2026.0, 0.0, 0.0, (secs % 86400.0) as f32],
+            date: shader_date(t.wYear, t.wMonth, t.wDay, since_midnight),
         }
     }
 
