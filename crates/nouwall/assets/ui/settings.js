@@ -33,7 +33,7 @@ const $$ = s => [...document.querySelectorAll(s)];
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const icon = (id, cls = 'i') => `<svg class="${cls}"><use href="#i-${id}"/></svg>`;
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
-const KIND_ICON = { shader: 'sparkles', video: 'film', web: 'globe' };
+const KIND_ICON = { shader: 'sparkles', video: 'film', web: 'globe', image: 'sparkles' };
 const kindName = k => t('kind.' + k);
 const SEV_ICON = { critical: 'octagon', warn: 'alert', info: 'info' };
 const TABS = ['library', 'monitors', 'hardware', 'settings', 'about'];

@@ -9,8 +9,10 @@ use std::time::Duration;
 
 use serde::Serialize;
 
+use crate::file_util::{self, Meter, Progress};
 use crate::manifest::{slugify, Kind, Manifest};
-use crate::{file_util, safe_path};
+use crate::safe_path;
+use crate::slideshow::{list_images, Slideshow};
 
 pub const MANIFEST_FILE: &str = "wallpaper.toml";
 
@@ -53,11 +55,33 @@ pub enum LibraryError {
 #[derive(Debug, Clone, PartialEq)]
 pub enum FolderContent {
     /// It has its own `wallpaper.toml` with an entry that exists.
-    Wallpaper(Manifest),
+    Wallpaper(Box<Manifest>),
     /// A web page; the name of its index file.
     WebPage(String),
-    /// Exactly one video or shader; only that file is of interest.
+    /// Exactly one video, shader or picture; only that file is of interest.
     SingleFile(PathBuf),
+    /// One shader and pictures it may use as channels; the name of the shader.
+    ShaderWithImages(String),
+    /// Nothing but pictures: a slideshow; the name of the first one.
+    Pictures(String),
+}
+
+impl FolderContent {
+    /// The manifest of a wallpaper made from everything in the folder.
+    pub fn into_manifest(self, title: &str) -> Manifest {
+        let new = |kind, entry: String| Manifest { shader_cost: (kind == Kind::Shader).then_some(2), ..Manifest::new(title, kind, entry) };
+        match self {
+            FolderContent::Wallpaper(m) if m.title.trim().is_empty() => Manifest { title: title.into(), ..*m },
+            FolderContent::Wallpaper(m) => *m,
+            FolderContent::WebPage(index) => new(Kind::Web, index),
+            FolderContent::SingleFile(path) => {
+                let kind = path.extension().and_then(|e| e.to_str()).and_then(Kind::from_extension);
+                new(kind.unwrap_or(Kind::Shader), path.file_name().unwrap_or_default().to_string_lossy().into_owned())
+            }
+            FolderContent::ShaderWithImages(name) => new(Kind::Shader, name),
+            FolderContent::Pictures(first) => Manifest { slideshow: Some(Slideshow::default()), ..new(Kind::Image, first) },
+        }
+    }
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -76,13 +100,13 @@ pub enum FolderError {
 }
 
 /// Look at a folder before importing it. An own `wallpaper.toml` wins over an
-/// `index.html`, which wins over a single video or shader.
+/// `index.html`, which wins over a single video or shader, which wins over pictures.
 pub fn inspect_folder(dir: &Path) -> Result<FolderContent, FolderError> {
     match fs::read_to_string(dir.join(MANIFEST_FILE)) {
         Ok(text) => {
             let m = Manifest::parse(&text).map_err(|e| FolderError::Manifest(e.message().to_string()))?;
             let exists = || safe_path::inside(dir, &m.entry).is_some_and(|p| p.is_file());
-            return if m.is_remote() || exists() { Ok(FolderContent::Wallpaper(m)) } else { Err(FolderError::EntryMissing(m.entry)) };
+            return if m.is_remote() || exists() { Ok(FolderContent::Wallpaper(Box::new(m))) } else { Err(FolderError::EntryMissing(m.entry)) };
         }
         Err(e) if e.kind() == io::ErrorKind::NotFound => {}
         Err(e) => return Err(e.into()),
@@ -98,9 +122,19 @@ pub fn inspect_folder(dir: &Path) -> Result<FolderContent, FolderError> {
             found.push(path);
         }
     }
+    let images = list_images(dir, false);
     match found.len() {
-        0 => Err(FolderError::Nothing),
-        1 => Ok(FolderContent::SingleFile(found.remove(0))),
+        0 => match images.as_slice() {
+            [] => Err(FolderError::Nothing),
+            [one] => Ok(FolderContent::SingleFile(dir.join(one))),
+            [first, ..] => Ok(FolderContent::Pictures(first.clone())),
+        },
+        1 => {
+            let one = found.remove(0);
+            let shader = one.extension().and_then(|e| e.to_str()).and_then(Kind::from_extension) == Some(Kind::Shader);
+            let name = one.file_name().unwrap_or_default().to_string_lossy().into_owned();
+            Ok(if shader && !images.is_empty() { FolderContent::ShaderWithImages(name) } else { FolderContent::SingleFile(one) })
+        }
         _ => {
             let mut names: Vec<_> = found.iter().filter_map(|p| p.file_name()).map(|n| n.to_string_lossy().into_owned()).collect();
             names.sort();
@@ -186,11 +220,17 @@ impl Library {
         if !manifest.is_remote() && safe_path::relative(&manifest.entry).is_none() {
             return Err(LibraryError::EntryOutside(manifest.title.clone()));
         }
-        let staging = self.staging_dir()?;
-        let result = fill(&staging)
-            .and_then(|()| fs::write(staging.join(MANIFEST_FILE), manifest.to_toml()))
-            .map_err(LibraryError::from)
-            .and_then(|()| self.adopt(&staging, &manifest.title));
+        self.stage(|dir| fill(dir).map(|()| manifest.clone()).map_err(LibraryError::Io))
+    }
+
+    /// Like `install`, for a wallpaper whose manifest is known only when its
+    /// files are there. `fill` must check the entry.
+    pub(crate) fn stage<E: From<LibraryError>>(&self, fill: impl FnOnce(&Path) -> Result<Manifest, E>) -> Result<Entry, E> {
+        let staging = self.staging_dir().map_err(LibraryError::Io)?;
+        let result = fill(&staging).and_then(|m| {
+            fs::write(staging.join(MANIFEST_FILE), m.to_toml()).map_err(LibraryError::Io)?;
+            Ok(self.adopt(&staging, &m.title)?)
+        });
         if result.is_err() {
             let _ = fs::remove_dir_all(&staging);
         }
@@ -251,23 +291,25 @@ impl Library {
     }
 
     /// Import a single file by copying it into a new folder.
-    pub fn import_file(&self, source: &Path, mut manifest: Manifest) -> Result<Entry, LibraryError> {
+    pub fn import_file(&self, source: &Path, mut manifest: Manifest, progress: Progress) -> Result<Entry, LibraryError> {
         let file_name = source
             .file_name()
             .ok_or_else(|| LibraryError::InvalidId(source.display().to_string()))?
             .to_string_lossy()
             .into_owned();
         manifest.entry = file_name;
-        self.install(&manifest, |dir| fs::copy(source, dir.join(&manifest.entry)).map(|_| ()))
+        let mut meter = Meter::new(fs::metadata(source)?.len(), progress);
+        self.install(&manifest, |dir| meter.copy_file(source, &dir.join(&manifest.entry)))
     }
 
     /// Import a folder (e.g. an HTML wallpaper with assets) by copying it recursively.
-    pub fn import_dir(&self, source: &Path, manifest: Manifest) -> Result<Entry, LibraryError> {
+    pub fn import_dir(&self, source: &Path, manifest: Manifest, progress: Progress) -> Result<Entry, LibraryError> {
         fs::create_dir_all(&self.root)?;
         if self.root.canonicalize()?.starts_with(source.canonicalize()?) {
             return Err(LibraryError::ContainsLibrary);
         }
-        self.install(&manifest, |dir| copy_dir(source, dir))
+        let mut meter = Meter::new(dir_size(source)?, progress);
+        self.install(&manifest, |dir| copy_dir(source, dir, &mut meter))
     }
 
     pub fn remove(&self, id: &str) -> Result<(), LibraryError> {
@@ -299,16 +341,30 @@ fn validate_id(id: &str) -> Result<(), LibraryError> {
     }
 }
 
-fn copy_dir(from: &Path, to: &Path) -> io::Result<()> {
+fn dir_size(dir: &Path) -> io::Result<u64> {
+    let mut size = 0;
+    for entry in fs::read_dir(dir)? {
+        let entry = entry?;
+        let ty = entry.file_type()?;
+        if ty.is_dir() {
+            size += dir_size(&entry.path())?;
+        } else if ty.is_file() {
+            size += entry.metadata()?.len();
+        }
+    }
+    Ok(size)
+}
+
+fn copy_dir(from: &Path, to: &Path, meter: &mut Meter) -> io::Result<()> {
     fs::create_dir_all(to)?;
     for entry in fs::read_dir(from)? {
         let entry = entry?;
         let target = to.join(entry.file_name());
         let ty = entry.file_type()?;
         if ty.is_dir() {
-            copy_dir(&entry.path(), &target)?;
+            copy_dir(&entry.path(), &target, meter)?;
         } else if ty.is_file() {
-            fs::copy(entry.path(), target)?;
+            meter.copy_file(&entry.path(), &target)?;
         }
     }
     Ok(())
@@ -326,16 +382,7 @@ mod tests {
     }
 
     fn shader(title: &str) -> Manifest {
-        Manifest {
-            title: title.into(),
-            kind: Kind::Shader,
-            entry: "main.glsl".into(),
-            author: String::new(),
-            description: String::new(),
-            video: None,
-            shader_cost: None,
-            display: Default::default(),
-        }
+        Manifest::new(title, Kind::Shader, "main.glsl")
     }
 
     #[test]
@@ -371,7 +418,7 @@ mod tests {
             Err(io::Error::other("disk full"))
         });
         assert!(half.is_err());
-        assert!(lib.import_file(&root.join("missing.glsl"), shader("Missing")).is_err());
+        assert!(lib.import_file(&root.join("missing.glsl"), shader("Missing"), &mut |_, _| true).is_err());
         assert!(names(&root).is_empty(), "{:?}", names(&root));
         fs::remove_dir_all(root).unwrap();
     }
@@ -420,7 +467,7 @@ mod tests {
         fs::create_dir_all(&root).unwrap();
         fs::write(root.join("index.html"), b"").unwrap();
         let page = Manifest { kind: Kind::Web, entry: "index.html".into(), ..shader("Page") };
-        assert!(matches!(lib.import_dir(&root, page), Err(LibraryError::ContainsLibrary)));
+        assert!(matches!(lib.import_dir(&root, page, &mut |_, _| true), Err(LibraryError::ContainsLibrary)));
         fs::remove_dir_all(root).unwrap();
     }
 
@@ -437,7 +484,7 @@ mod tests {
         };
         let mine = Manifest { author: "someone".into(), ..shader("Mine") };
         let toml = mine.to_toml();
-        assert_eq!(folder("own", &[(MANIFEST_FILE, &toml), ("main.glsl", ""), ("index.html", "")]).unwrap(), FolderContent::Wallpaper(mine));
+        assert_eq!(folder("own", &[(MANIFEST_FILE, &toml), ("main.glsl", ""), ("index.html", "")]).unwrap(), FolderContent::Wallpaper(Box::new(mine)));
         assert!(matches!(folder("no-entry", &[(MANIFEST_FILE, &toml)]), Err(FolderError::EntryMissing(_))));
         let outside = Manifest { entry: "../own/main.glsl".into(), ..shader("Outside") }.to_toml();
         assert!(matches!(folder("outside", &[(MANIFEST_FILE, &outside)]), Err(FolderError::EntryMissing(_))));
@@ -449,6 +496,10 @@ mod tests {
             other => panic!("{other:?}"),
         }
         assert!(matches!(folder("empty", &[("notes.txt", "")]), Err(FolderError::Nothing)));
+        assert_eq!(folder("picture", &[("a.png", "")]).unwrap(), FolderContent::SingleFile(root.join("picture").join("a.png")));
+        assert_eq!(folder("pictures", &[("b10.png", ""), ("b2.jpg", "")]).unwrap(), FolderContent::Pictures("b2.jpg".into()));
+        assert_eq!(folder("textured", &[("a.glsl", ""), ("iChannel0.png", "")]).unwrap(), FolderContent::ShaderWithImages("a.glsl".into()));
+        assert!(matches!(folder("thumbnail", &[("a.mp4", ""), ("a.jpg", "")]).unwrap(), FolderContent::SingleFile(_)));
         fs::remove_dir_all(root).unwrap();
     }
 
@@ -524,8 +575,16 @@ mod tests {
         let lib = Library::new(&root);
         let mut m = shader("Clip");
         m.kind = Kind::Video;
-        let a = lib.import_file(&file, m.clone()).unwrap();
-        let b = lib.import_file(&file, m).unwrap();
+        let mut seen = (0, 0);
+        let mut progress = |done, total| {
+            seen = (done, total);
+            true
+        };
+        let a = lib.import_file(&file, m.clone(), &mut progress).unwrap();
+        let b = lib.import_file(&file, m.clone(), &mut progress).unwrap();
+        assert_eq!(seen, (4, 4));
+        assert!(lib.import_file(&file, m, &mut |_, _| false).is_err(), "cancelled");
+        assert_eq!(names(&root), ["clip", "clip-2"]);
         assert_eq!((a.id.as_str(), b.id.as_str()), ("clip", "clip-2"));
         assert_eq!(fs::read(b.entry_path().unwrap()).unwrap(), b"data");
         fs::remove_dir_all(root).unwrap();

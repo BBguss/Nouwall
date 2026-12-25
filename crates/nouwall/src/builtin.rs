@@ -48,6 +48,60 @@ const SAMPLES: &[Sample] = &[
         cost: Some(1),
     },
     Sample {
+        id: "silk",
+        title: "Silk",
+        kind: Kind::Shader,
+        file: "silk.glsl",
+        bytes: include_bytes!("../assets/shaders/silk.glsl"),
+        description: "Slow folds of cloth in soft light, in two colours of your choice (GLSL).",
+        cost: Some(1),
+    },
+    Sample {
+        id: "dunes",
+        title: "Dunes",
+        kind: Kind::Shader,
+        file: "dunes.glsl",
+        bytes: include_bytes!("../assets/shaders/dunes.glsl"),
+        description: "Layers of sand under a low sun, from dawn to night (GLSL).",
+        cost: Some(1),
+    },
+    Sample {
+        id: "contours",
+        title: "Contours",
+        kind: Kind::Shader,
+        file: "contours.glsl",
+        bytes: include_bytes!("../assets/shaders/contours.glsl"),
+        description: "A map of hills that slowly change shape (GLSL).",
+        cost: Some(1),
+    },
+    Sample {
+        id: "bokeh",
+        title: "Bokeh",
+        kind: Kind::Shader,
+        file: "bokeh.wgsl",
+        bytes: include_bytes!("../assets/shaders/bokeh.wgsl"),
+        description: "City lights far out of focus, drifting by (WGSL).",
+        cost: Some(1),
+    },
+    Sample {
+        id: "day-sky",
+        title: "Day Sky",
+        kind: Kind::Shader,
+        file: "day-sky.glsl",
+        bytes: include_bytes!("../assets/shaders/day-sky.glsl"),
+        description: "A sky that follows the time of day, with sun, moon and clouds (GLSL).",
+        cost: Some(1),
+    },
+    Sample {
+        id: "strings",
+        title: "Strings",
+        kind: Kind::Shader,
+        file: "strings.glsl",
+        bytes: include_bytes!("../assets/shaders/strings.glsl"),
+        description: "Threads of light that swing with the sound of the computer (GLSL).",
+        cost: Some(1),
+    },
+    Sample {
         id: "jam-kaca",
         title: "Jam Kaca",
         kind: Kind::Web,
@@ -78,14 +132,10 @@ pub fn install(lib: &Library, config: &mut Config) -> bool {
             continue;
         }
         let manifest = Manifest {
-            title: s.title.into(),
-            kind: s.kind,
-            entry: s.file.into(),
             author: "nouwall".into(),
             description: s.description.into(),
-            video: None,
             shader_cost: s.cost,
-            display: Default::default(),
+            ..Manifest::new(s.title, s.kind, s.file)
         };
         match lib.create(s.id, &manifest, &[(s.file, s.bytes)]) {
             Ok(_) => log::info!("sample {} installed", s.id),
@@ -103,7 +153,7 @@ pub fn install(lib: &Library, config: &mut Config) -> bool {
                 if seen.contains(&key) {
                     continue;
                 }
-                match commands::import_path(lib, &f.path()) {
+                match commands::import_path(lib, &f.path(), &mut |_, _| true) {
                     Ok(e) => log::info!("sample {} imported from {}", e.id, dir.display()),
                     Err(e) => log::warn!("sample {}: {e}", f.path().display()),
                 }

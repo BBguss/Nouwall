@@ -4,6 +4,7 @@
 use std::fs;
 use std::path::Path;
 
+use nouwall_core::picture::Picture;
 use windows::core::BOOL;
 use windows::Win32::Foundation::{HWND, LPARAM, RECT, TRUE};
 use windows::Win32::Graphics::Gdi::*;
@@ -39,7 +40,8 @@ pub fn host_windows() -> Vec<HWND> {
     out
 }
 
-fn capture_one(hwnd: HWND, path: &Path) -> Result<(u32, u32), String> {
+/// What a window shows: width, height and BGRA rows from bottom to top.
+fn pixels(hwnd: HWND) -> Result<(i32, i32, Vec<u8>), String> {
     unsafe {
         let mut r = RECT::default();
         GetClientRect(hwnd, &mut r).map_err(|e| e.to_string())?;
@@ -70,23 +72,32 @@ fn capture_one(hwnd: HWND, path: &Path) -> Result<(u32, u32), String> {
         if !ok {
             return Err("PrintWindow failed".into());
         }
-        // BMP file: 14-byte file header + 40-byte info header + bottom-up BGRA rows.
-        let mut file = Vec::with_capacity(54 + pixels.len());
-        let size = 54 + pixels.len() as u32;
-        file.extend_from_slice(b"BM");
-        file.extend_from_slice(&size.to_le_bytes());
-        file.extend_from_slice(&0u32.to_le_bytes());
-        file.extend_from_slice(&54u32.to_le_bytes());
-        file.extend_from_slice(&40u32.to_le_bytes());
-        file.extend_from_slice(&w.to_le_bytes());
-        file.extend_from_slice(&h.to_le_bytes());
-        file.extend_from_slice(&1u16.to_le_bytes());
-        file.extend_from_slice(&32u16.to_le_bytes());
-        file.extend_from_slice(&[0u8; 24]);
-        file.extend_from_slice(&pixels);
-        fs::write(path, file).map_err(|e| e.to_string())?;
-        Ok((w as u32, h as u32))
+        Ok((w, h, pixels))
     }
+}
+
+pub fn picture(hwnd: HWND) -> Result<Picture, String> {
+    pixels(hwnd).map(|(w, h, bgra)| Picture::from_bitmap(w as u32, h as u32, &bgra))
+}
+
+fn capture_one(hwnd: HWND, path: &Path) -> Result<(u32, u32), String> {
+    let (w, h, pixels) = pixels(hwnd)?;
+    // BMP file: 14-byte file header + 40-byte info header + bottom-up BGRA rows.
+    let mut file = Vec::with_capacity(54 + pixels.len());
+    let size = 54 + pixels.len() as u32;
+    file.extend_from_slice(b"BM");
+    file.extend_from_slice(&size.to_le_bytes());
+    file.extend_from_slice(&0u32.to_le_bytes());
+    file.extend_from_slice(&54u32.to_le_bytes());
+    file.extend_from_slice(&40u32.to_le_bytes());
+    file.extend_from_slice(&w.to_le_bytes());
+    file.extend_from_slice(&h.to_le_bytes());
+    file.extend_from_slice(&1u16.to_le_bytes());
+    file.extend_from_slice(&32u16.to_le_bytes());
+    file.extend_from_slice(&[0u8; 24]);
+    file.extend_from_slice(&pixels);
+    fs::write(path, file).map_err(|e| e.to_string())?;
+    Ok((w as u32, h as u32))
 }
 
 /// Capture every wallpaper window into `dir\monitor-N.bmp`, plus the

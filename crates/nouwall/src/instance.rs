@@ -37,7 +37,8 @@ pub fn is_running() -> bool {
     unsafe { FindWindowW(CONTROLLER_CLASS, None).is_ok() }
 }
 
-/// Send a command (`reload`, `settings`, `pause`, `resume`, `toggle`, `quit`) to the engine.
+/// Send a command to the engine: `reload`, `settings`, `pause`, `resume`, `toggle`,
+/// `quit`, `next [monitor]`, `previous [monitor]`, `picked [monitor]` or `status <token>`.
 pub fn send(command: &str) -> bool {
     unsafe {
         let Ok(hwnd) = FindWindowW(CONTROLLER_CLASS, None) else { return false };
