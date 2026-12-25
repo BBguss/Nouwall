@@ -20,6 +20,7 @@ pub mod motion;
 pub mod package;
 pub mod params;
 pub mod pause;
+pub mod picture;
 pub mod playback;
 pub mod playlist;
 pub mod policy;
