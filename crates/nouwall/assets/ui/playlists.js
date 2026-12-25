@@ -1,6 +1,6 @@
 // The Playlists screen: what each monitor shows and when it changes.
 import { EVERY, KINDS, bySlot, clamp, dayParts, editable, freeTime, hhmm, kindOf, minutes, moveItem, planOf, withKind } from './logic.js';
-import { $, $$, KIND_ICON, actions, call, chip, dialog, emptyHtml, entry, esc, icon, kindName, monitorName, openMenu, redraw, run, segHtml, settingRow, switchHtml, t, titleOf, toast, tx, ui, wallpaperOptions } from './page.js';
+import { $, $$, KIND_ICON, actions, call, chip, dialog, emptyHtml, entry, esc, icon, kindName, monitorName, openMenu, redraw, run, segHtml, setRangeFill, settingRow, switchHtml, t, titleOf, toast, tx, ui, wallpaperOptions } from './page.js';
 import { backAttr, thumbHtml } from './preview.js';
 
 let shown = 0;                // index of the monitor on the screen
@@ -20,6 +20,8 @@ export function renderPlaylists() {
   for (const i of [...drafts.keys()]) if (!ms[i] || !changed(i)) drafts.delete(i);
   redraw(box, `${ms.length > 1 ? `<div class="pl-bar">${segHtml('data-a="plMonitor"', t('lib.target'), ms.map(m => [m.index, monitorName(m) + (changed(m.index) ? ' *' : '')]), shown)}</div>` : ''}
     <div class="pl-grid"><div class="panel" id="plMain">${mainHtml()}</div><div class="stack pl-side"><div class="panel">${whenHtml()}</div><div class="panel stage">${nowHtml()}</div></div></div>`);
+  const fade = $('[data-pl="fade_seconds"]', box);
+  if (fade) setRangeFill(fade);
 }
 
 // ---------- the list ----------
@@ -59,10 +61,16 @@ function themeHtml(p) {
 function whenHtml() {
   const p = plan(), every = EVERY.includes(p.interval_minutes) ? EVERY : [...EVERY, p.interval_minutes];
   const rows = p.kind === 'interval'
-    ? settingRow(t('pl.every'), '', `<select data-pl="interval_minutes" aria-label="${tx('pl.every')}">${every.map(n => `<option value="${n}"${n === p.interval_minutes ? ' selected' : ''}>${esc(everyText(n))}</option>`).join('')}</select>`) + settingRow(t('order.shuffle'), t('pl.shuffle.sub'), switchHtml('data-pl="shuffle"', t('order.shuffle'), p.order === 'shuffle'))
+    ? settingRow(t('pl.every'), '', `<select data-pl="interval_minutes" aria-label="${tx('pl.every')}">${every.map(n => `<option value="${n}"${n === p.interval_minutes ? ' selected' : ''}>${esc(everyText(n))}</option>`).join('')}</select>`) + settingRow(t('order.shuffle'), t('pl.shuffle.sub'), switchHtml('data-pl="shuffle"', t('order.shuffle'), p.order === 'shuffle')) + fadeHtml(p)
     : p.kind === 'time' ? settingRow(t('pl.times'), t('pl.times.sub'), '')
       : settingRow(t(ui.state.page.windows_theme === 'light' ? 'pl.windowsLight' : 'pl.windowsDark'), t('pl.windows.sub'), '');
   return `<div class="panel-h"><div class="ico">${icon('clock')}</div><div><h2>${tx('pl.when')}</h2><p>${tx('pl.when.sub', { monitor: monitorName({ index: shown }) })}</p></div></div>${segHtml('data-a="plKind"', t('pl.when'), ['interval', 'time', 'theme'].map(k => [k, t('pl.kind.' + k)]), p.kind, 'full')}<div class="rows">${rows}</div>`;
+}
+const fadeText = n => t('unit.s', { n: n.toLocaleString(ui.lang, { minimumFractionDigits: 1 }) });
+function fadeHtml(p) {
+  const s = p.fade_seconds, allowed = ui.state.config.general.crossfade;
+  return settingRow(t('pl.fade'), t(allowed ? 'pl.fade.sub' : 'pl.fade.off'), switchHtml('data-pl="fade"', t('pl.fade'), allowed && s > 0, !allowed))
+    + (allowed && s > 0 ? `<div class="srow"><div class="t"><b>${tx('pl.fadeTime')}</b><span id="fadeLabel">${fadeText(s)}</span></div><div class="ctrl"><input type="range" data-pl="fade_seconds" min="0.5" max="${Math.max(5, s)}" step="0.5" value="${s}" aria-label="${tx('pl.fadeTime')}" aria-valuetext="${fadeText(s)}"></div></div>` : '');
 }
 /** Why the monitor shows what it shows. */
 export function reason(m) {
@@ -174,8 +182,15 @@ box.addEventListener('change', ev => {
   if (!key) return;
   if (key === 'on') edit({ on: el.checked });
   else if (key === 'shuffle') edit({ order: el.checked ? 'shuffle' : 'sequence' });
-  else if (key === 'interval_minutes') edit({ interval_minutes: Number(el.value) });
+  else if (key === 'fade') edit({ fade_seconds: el.checked ? 1 : 0 });
+  else if (key === 'interval_minutes' || key === 'fade_seconds') edit({ [key]: Number(el.value) });
   else if (key !== 'from') edit({ [key]: el.value || null });
+});
+box.addEventListener('input', ev => {
+  if (ev.target.dataset.pl !== 'fade_seconds') return;
+  const text = fadeText(Number(ev.target.value));
+  setRangeFill(ev.target);
+  $('#fadeLabel').textContent = text; ev.target.setAttribute('aria-valuetext', text);
 });
 // The list is sorted by time only when the field is left, so typing is not interrupted.
 box.addEventListener('focusout', ev => {

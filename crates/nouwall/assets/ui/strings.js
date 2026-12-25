@@ -144,6 +144,8 @@ export const STRINGS = {
     'perf.lowered': 'Quality was lowered on {monitor}', 'perf.lowered.text': 'Frames ran late, so the shader is drawn at {size} with up to {fps} fps. nouwall raises it again when there is room.', 'perf.problem': 'Needs attention',
     'perf.fine': 'Nothing holds the wallpapers back', 'perf.fine.auto': 'If shader frames run late, nouwall lowers the render resolution first, then the frame rate.', 'perf.fine.manual': 'Lowering the quality automatically is switched off in Settings.',
     'src.reloaded': 'Reloaded without errors at {time}',
+    'pl.fade': 'Cross-fade', 'pl.fade.sub': 'Blend the old wallpaper into the new one', 'pl.fade.off': 'Switched off in Settings', 'pl.fadeTime': 'Fade time',
+    'set.crossfade': 'Cross-fade between wallpapers', 'set.crossfade.sub': 'Never on battery or on low-tier devices',
   },
   id: {
     'brand.sub': 'Live wallpaper', 'nav.label': 'Navigasi', 'nav.menu': 'Menu', loading: 'Memuat...',
@@ -287,6 +289,8 @@ export const STRINGS = {
     'perf.lowered': 'Kualitas diturunkan di {monitor}', 'perf.lowered.text': 'Frame terlambat, jadi shader digambar pada {size} dengan maksimal {fps} fps. nouwall menaikkannya lagi bila ada ruang.', 'perf.problem': 'Perlu diperhatikan',
     'perf.fine': 'Tidak ada yang menghambat wallpaper', 'perf.fine.auto': 'Bila frame shader terlambat, nouwall menurunkan resolusi render dulu, lalu frame rate.', 'perf.fine.manual': 'Penurunan kualitas otomatis dimatikan di Pengaturan.',
     'src.reloaded': 'Dimuat ulang tanpa kesalahan pukul {time}',
+    'pl.fade': 'Transisi halus', 'pl.fade.sub': 'Wallpaper lama berbaur ke yang baru', 'pl.fade.off': 'Dimatikan di Pengaturan', 'pl.fadeTime': 'Lama transisi',
+    'set.crossfade': 'Transisi halus antar wallpaper', 'set.crossfade.sub': 'Tidak dipakai saat memakai baterai atau di perangkat tier low',
   },
 };
 // Built-in samples ship with English text; show them in the active language.

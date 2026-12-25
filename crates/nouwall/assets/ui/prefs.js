@@ -32,7 +32,7 @@ function generalTab() {
   </div><div class="stack">
     ${panel('sun', t('set.appearance'), t('set.appearance.sub'), segHtml('data-a="setLook"', t('set.appearance'), ['dark', 'light', 'auto'].map(k => [k, t('look.' + k)]), g.appearance, 'full'))}
     ${panel('globe', t('set.language'), t('set.language.sub'), segHtml('data-a="setLang"', t('set.language'), [['auto', t('set.language.auto')], ['en', 'English'], ['id', 'Bahasa Indonesia']], g.language || 'auto', 'full lang-seg'))}
-    ${panel('cog', t('set.behaviour'), '', `<div class="rows">${row('autostart', 'autostart')}${row('suppress_warnings', 'suppress')}${row('check_updates', 'updates')}</div>`)}
+    ${panel('cog', t('set.behaviour'), '', `<div class="rows">${row('autostart', 'autostart')}${row('crossfade', 'crossfade')}${row('suppress_warnings', 'suppress')}${row('check_updates', 'updates')}</div>`)}
     ${panel('image', t('set.still'), t('set.still.sub'), `<div class="rows">${row('still_on_quit', 'stillQuit')}${settingRow(t('set.stillNow'), t('set.stillNow.sub'), `${ui.state.still ? `<button type="button" class="btn ghost sm" data-a="still" data-v="still_restore">${tx('set.stillBack')}</button>` : ''}<button type="button" class="btn sm" data-a="still" data-v="still_save">${tx('set.stillUse')}</button>`)}</div>`)}
   </div></div>`;
 }
