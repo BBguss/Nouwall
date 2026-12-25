@@ -37,6 +37,19 @@ pub fn inside(dir: &Path, path: &str) -> Option<PathBuf> {
     Some(full)
 }
 
+/// Like [`inside`], but only for a file that exists.
+pub fn file_inside(dir: &Path, path: &str) -> Option<PathBuf> {
+    inside(dir, path).filter(|p| p.is_file())
+}
+
+/// Like [`inside`], but only for a folder that exists. `"."` is `dir` itself.
+pub fn folder_inside(dir: &Path, path: &str) -> Option<PathBuf> {
+    if path == "." {
+        return Some(dir.to_path_buf());
+    }
+    inside(dir, path).filter(|p| p.is_dir())
+}
+
 /// One file or folder name without a special meaning to Windows: no `..`, drive
 /// letter, alternate data stream, device name, or trailing dot or space (which
 /// Win32 strips, so `".. "` would turn into `".."`).

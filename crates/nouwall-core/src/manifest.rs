@@ -72,6 +72,20 @@ impl Manifest {
         toml::to_string_pretty(self).expect("manifest serializes")
     }
 
+    /// A manifest with nothing but the required fields.
+    pub fn new(title: impl Into<String>, kind: Kind, entry: impl Into<String>) -> Self {
+        Self {
+            title: title.into(),
+            kind,
+            entry: entry.into(),
+            author: String::new(),
+            description: String::new(),
+            video: None,
+            shader_cost: None,
+            display: Display::default(),
+        }
+    }
+
     /// Only web wallpapers may name a URL; for other kinds it is not a valid entry.
     pub fn is_remote(&self) -> bool {
         self.kind == Kind::Web && (self.entry.starts_with("https://") || self.entry.starts_with("http://"))

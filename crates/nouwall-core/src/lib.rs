@@ -4,6 +4,7 @@
 
 pub mod app_rules;
 pub mod config;
+pub mod director;
 pub mod display;
 pub mod governor;
 pub mod hardware;
@@ -18,7 +19,11 @@ pub mod safe_path;
 pub mod schedule;
 pub mod tier;
 
+#[cfg(test)]
+mod testing;
+
 pub use app_rules::{AppAction, AppRule, AppWhen, Programs};
+pub use director::{Director, Moment, Showing, Source};
 pub use display::{Display, Fit, NormRect, Placement};
 pub use config::{Assignment, Config, GeneralSettings, MonitorTarget};
 pub use governor::Governor;
