@@ -1,6 +1,6 @@
 // The settings page: loads the screens, keeps them up to date and handles navigation.
-import { $, $$, actions, applyStrings, call, esc, icon, on, run, store, t, toast, ui } from './page.js';
-import { replaced } from './logic.js';
+import { $, $$, actions, applyStrings, busy, call, esc, icon, on, onFree, run, store, t, toast, ui } from './page.js';
+import { gate, replaced } from './logic.js';
 import { forgetThumb, refreshPreview } from './preview.js';
 import { renderLibrary, select } from './library.js';
 import { renderHardware } from './hardware.js';
@@ -70,8 +70,10 @@ function take(s) {
   ui.state = s;
   render();
 }
-async function refresh() { take(await call('state')); }
-on('state', take);
+const states = gate(() => !!ui.state && busy(), take, () => refresh().catch(() => {}));
+async function refresh() { states.offer(await call('state')); }
+on('state', states.offer);
+onFree(states.check);
 
 // ---------- navigation ----------
 function showTab(tab) {

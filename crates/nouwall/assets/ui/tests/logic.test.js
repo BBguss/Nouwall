@@ -223,6 +223,19 @@ test('the same on all monitors', () => {
   assert.equal(L.sameEverywhere(state('x', 'x', 'time')), false, 'it changes later');
 });
 
+test('a new state waits while something is held or typed', () => {
+  let busy = false, asked = 0;
+  const used = [], g = L.gate(() => busy, s => used.push(s), () => asked++);
+  g.offer('a'); g.check();
+  assert.deepEqual([used, asked], [['a'], 0]);
+  busy = true; g.offer('b'); g.offer('c'); g.check();
+  assert.deepEqual([used, asked], [['a'], 0], 'nothing is drawn now');
+  busy = false; g.check(); g.check();
+  assert.deepEqual([used, asked], [['a'], 1], 'asked for once, because what was held is old by now');
+  busy = true; g.offer('d'); busy = false; g.offer('e'); g.check();
+  assert.deepEqual([used, asked], [['a', 'e'], 1], 'a newer one came anyway');
+});
+
 test('two readings give frames and frame time', () => {
   const f = (monitor, frames, late) => ({ monitor, frames, late });
   const a = { at: 1000, frames: [f(0, 100, 2), f(1, 900, 9), f(2, 40, 0)] }, b = { at: 2000, frames: [f(0, 150, 3), f(1, 5, 0), f(2, 40, 0), f(3, 7, 0)] };

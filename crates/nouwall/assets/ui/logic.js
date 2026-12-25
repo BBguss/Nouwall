@@ -270,6 +270,16 @@ export function sameEverywhere({ monitors, page }) {
   return monitors.length > 1 && !!monitors[0].wallpaper && monitors.every((m, i) => m.wallpaper === monitors[0].wallpaper && page.monitors[i].plan.mode === 'off');
 }
 
+// ---------- new states ----------
+/** Keeps new states back while `busy()`; `check` asks for a fresh one if there was any. */
+export function gate(busy, use, ask) {
+  let missed = false;
+  return {
+    offer(state) { missed = busy(); if (!missed) use(state); },
+    check() { if (missed && !busy()) { missed = false; ask(); } },
+  };
+}
+
 // ---------- performance ----------
 export const CODECS = { h264: 'H.264', hevc: 'HEVC', vp9: 'VP9', av1: 'AV1' };
 /** What happened between two readings, per monitor: the frames, how many were

@@ -1,7 +1,7 @@
 // The Performance tab: what the engine measures about itself, once a second and
 // only while the tab can be seen.
 import { CODECS, chartScale, kindOf, linePath, measured } from './logic.js';
-import { $, actions, call, chip, entry, esc, icon, kindName, monitorName, redraw, screens, spanned, t, titleOf, tx, ui, warnLine } from './page.js';
+import { $, actions, busy, call, chip, entry, esc, icon, kindName, monitorName, redraw, screens, spanned, t, titleOf, tx, ui, warnLine } from './page.js';
 
 const SECONDS = 60;
 let host = null, timer = 0;
@@ -41,7 +41,7 @@ async function tick() {
       history.set(m.index, list.filter(p => now.at - p.at <= SECONDS * 1000 + 500));
     }
   }
-  draw();
+  if (!busy()) draw();
 }
 document.addEventListener('visibilitychange', () => { if (visible() && !timer) tick(); });
 
