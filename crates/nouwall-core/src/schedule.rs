@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::config::{targets, MonitorTarget};
 use crate::hardware::MonitorInfo;
+use crate::tr;
 
 /// Local wall-clock time as far as schedules care.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -102,6 +103,16 @@ pub enum RuleProblem {
     NoCondition,
     /// Neither a wallpaper nor a playlist is set.
     NothingToShow,
+}
+
+impl std::fmt::Display for RuleProblem {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        f.write_str(&match self {
+            RuleProblem::BadTime => tr!("write times as HH:MM", "tulis jam sebagai HH:MM"),
+            RuleProblem::NoCondition => tr!("it has no time, weekday or theme", "belum ada jam, hari, atau tema"),
+            RuleProblem::NothingToShow => tr!("it names no wallpaper or playlist", "belum menyebut wallpaper atau playlist"),
+        })
+    }
 }
 
 /// Parse `"7:05"` / `"23:59"` into minutes since midnight.

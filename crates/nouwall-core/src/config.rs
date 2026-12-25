@@ -4,13 +4,15 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
-use crate::app_rules::AppRule;
+use crate::app_rules::{AppAction, AppRule};
 use crate::hardware::MonitorInfo;
 use crate::hotkeys::Hotkeys;
 use crate::i18n::Language;
+use crate::manifest::slugify;
 use crate::playlist::Playlist;
 use crate::schedule::ScheduleRule;
 use crate::tier::Tier;
+use crate::tr;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -34,6 +36,9 @@ pub struct GeneralSettings {
     pub language: Language,
     /// Ask GitHub once a day whether there is a newer release.
     pub check_updates: bool,
+    /// Save the frame on screen as the normal Windows wallpaper when nouwall is
+    /// closed from the tray.
+    pub still_on_quit: bool,
 }
 
 impl Default for GeneralSettings {
@@ -52,6 +57,7 @@ impl Default for GeneralSettings {
             tier_override: None,
             language: Language::Auto,
             check_updates: false,
+            still_on_quit: false,
         }
     }
 }
@@ -179,6 +185,38 @@ impl Config {
         self.playlists.iter().find(|p| p.id == id)
     }
 
+    /// Add a playlist, or replace the one with the same id. An empty id becomes a
+    /// free one made from the name. Returns the id.
+    pub fn set_playlist(&mut self, mut p: Playlist) -> String {
+        p.id = if p.id.is_empty() {
+            let base = slugify(if p.name.trim().is_empty() { "playlist" } else { &p.name });
+            let numbered = (2..).map(|n| format!("{base}-{n}"));
+            std::iter::once(base.clone()).chain(numbered).find(|id| self.playlist(id).is_none()).unwrap_or(base)
+        } else {
+            slugify(&p.id)
+        };
+        let id = p.id.clone();
+        match self.playlists.iter_mut().find(|old| old.id == id) {
+            Some(old) => *old = p,
+            None => self.playlists.push(p),
+        }
+        id
+    }
+
+    /// Delete a playlist. Monitors that used it keep one of its wallpapers.
+    pub fn remove_playlist(&mut self, id: &str) -> bool {
+        let before = self.playlists.len();
+        self.playlists.retain(|p| p.id != id);
+        for a in self.assignments.iter_mut().filter(|a| a.playlist.as_deref() == Some(id)) {
+            a.playlist = None;
+        }
+        self.schedule.retain(|r| r.playlist.as_deref() != Some(id) || r.wallpaper.is_some());
+        for r in self.schedule.iter_mut().filter(|r| r.playlist.as_deref() == Some(id)) {
+            r.playlist = None;
+        }
+        self.playlists.len() < before
+    }
+
     /// Rotate through a playlist on all monitors or one of the `connected` ones.
     /// False when it is unknown or empty.
     pub fn assign_playlist(&mut self, target: MonitorTarget, connected: &[MonitorInfo], id: &str) -> bool {
@@ -257,6 +295,25 @@ impl Config {
             }
         }
         self.assignments.retain(|a| a.wallpaper != wallpaper);
+        // Rules that could only show this wallpaper have nothing left to do.
+        self.schedule.retain(|r| r.playlist.is_some() || r.wallpaper.as_deref() != Some(wallpaper));
+        self.app_rules.retain(|r| r.action != AppAction::Switch || r.wallpaper.as_deref() != Some(wallpaper));
+    }
+
+    /// Mistakes in hand-written rules, for the user.
+    pub fn rule_problems(&self) -> Vec<String> {
+        let mut out = Vec::new();
+        for (n, r) in (1..).zip(&self.schedule) {
+            if let Some(p) = r.problem().filter(|_| r.enabled) {
+                out.push(tr!("Schedule rule {n}: {p}", "Aturan jadwal {n}: {p}"));
+            }
+        }
+        for (n, r) in (1..).zip(&self.app_rules) {
+            if r.enabled && !r.is_complete() {
+                out.push(tr!("App rule {n} names no program or no wallpaper", "Aturan aplikasi {n} belum menyebut program atau wallpaper"));
+            }
+        }
+        out
     }
 }
 
@@ -464,6 +521,38 @@ wallpaper = "jam-kaca"
         assert_eq!((shown(&c, &[LAPTOP]), c.assignments[0].playlist.as_deref()), (some(&["b"]), Some("p")));
         c.unassign_wallpaper("b");
         assert!(c.assignments.is_empty());
+    }
+
+    #[test]
+    fn playlists_get_free_ids_and_leave_cleanly() {
+        let mut c = Config::default();
+        let list = |id: &str, name: &str, item: &str| Playlist { id: id.into(), name: name.into(), items: vec![item.into()], ..Default::default() };
+        assert_eq!(c.set_playlist(list("", "Calm nights", "a")), "calm-nights");
+        assert_eq!(c.set_playlist(list("", "Calm Nights", "b")), "calm-nights-2");
+        assert_eq!(c.set_playlist(list("", " ", "b")), "playlist");
+        assert_eq!(c.set_playlist(list("calm-nights", "Calm", "c")), "calm-nights");
+        assert_eq!((c.playlists.len(), c.playlists[0].items[0].as_str()), (3, "c"));
+
+        c.assign_playlist(MonitorTarget::ALL, &[], "calm-nights");
+        let rule = ScheduleRule { playlist: Some("calm-nights".into()), ..Default::default() };
+        c.schedule = vec![rule.clone(), ScheduleRule { wallpaper: Some("a".into()), ..rule }];
+        assert!(c.remove_playlist("calm-nights"));
+        assert!(!c.remove_playlist("calm-nights"));
+        assert_eq!((shown(&c, &[LAPTOP]), &c.assignments[0].playlist), (some(&["c"]), &None));
+        assert_eq!((c.schedule.len(), &c.schedule[0].playlist), (1, &None));
+    }
+
+    #[test]
+    fn mistakes_in_rules_are_named() {
+        let mut c = Config::default();
+        c.schedule.push(ScheduleRule { from: Some("8:00".into()), wallpaper: Some("a".into()), ..Default::default() });
+        c.schedule.push(ScheduleRule { from: Some("8".into()), wallpaper: Some("a".into()), ..Default::default() });
+        c.app_rules.push(AppRule { program: "game".into(), wallpaper: Some("a".into()), ..Default::default() });
+        c.app_rules.push(AppRule { action: AppAction::Switch, ..c.app_rules[0].clone() });
+        c.app_rules.push(AppRule::default());
+        assert_eq!(c.rule_problems(), ["Schedule rule 2: write times as HH:MM", "App rule 3 names no program or no wallpaper"]);
+        c.unassign_wallpaper("a");
+        assert_eq!((c.schedule.len(), c.app_rules.len()), (0, 2));
     }
 
     #[test]

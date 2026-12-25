@@ -128,7 +128,16 @@ pub fn effect(rules: &[AppRule], m: &MonitorInfo, connected: &[MonitorInfo], pro
 
 /// Whether checking the process list is worth it at all.
 pub fn needs_process_list(rules: &[AppRule]) -> bool {
-    rules.iter().any(|r| r.enabled && r.is_complete() && r.when == AppWhen::Running)
+    needs(rules, AppWhen::Running)
+}
+
+/// Whether it matters which program is in front.
+pub fn needs_focus(rules: &[AppRule]) -> bool {
+    needs(rules, AppWhen::Focused)
+}
+
+fn needs(rules: &[AppRule], when: AppWhen) -> bool {
+    rules.iter().any(|r| r.enabled && r.is_complete() && r.when == when)
 }
 
 #[cfg(test)]
