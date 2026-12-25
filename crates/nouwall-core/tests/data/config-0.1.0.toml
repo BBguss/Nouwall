@@ -1,0 +1,21 @@
+[general]
+fps_cap = 30
+pause_on_fullscreen = true
+pause_on_maximized = false
+pause_on_battery = false
+battery_saver = true
+mute = false
+volume = 0.25
+autostart = true
+auto_downgrade = true
+suppress_warnings = false
+tier_override = "mid"
+language = "id"
+
+[[assign]]
+monitor = "all"
+wallpaper = "aurora"
+
+[[assign]]
+monitor = 1
+wallpaper = "starfield"

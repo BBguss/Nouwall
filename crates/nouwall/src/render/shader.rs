@@ -1,422 +1,344 @@
-//! Shader wallpapers on wgpu.
+//! Shader wallpapers: translated by `nouwall_core::shader`, compiled in another
+//! process (`compile`) and drawn straight into the surface of the window (`gpu`).
 //!
-//! GLSL files use the Shadertoy convention (`void mainImage(out vec4 fragColor,
-//! in vec2 fragCoord)` with `iResolution`, `iTime`, `iTimeDelta`, `iFrame`,
-//! `iMouse`, `iDate`). WGSL files define `fn main_image(frag_coord: vec2<f32>) -> vec4<f32>`
-//! and read the same values from the `u` uniform.
-//!
-//! Frames are rendered at the governor's render scale into an offscreen
-//! texture, read back and shown through a blt-model swap chain (see `blt`)
-//! that DXGI stretches to the window. wgpu itself never presents to the
-//! window: its swap chains are flip-model, which DWM may put on an overlay
-//! plane that makes the taskbar blink.
+//! The surface has the governor's render scale; DXGI stretches it.
 
 use std::rc::Rc;
+use std::sync::mpsc::{Receiver, TryRecvError};
 use std::time::{Duration, Instant};
 
-use bytemuck::{Pod, Zeroable};
 use nouwall_core::governor::Change;
-use nouwall_core::{tr, Governor, Kind};
-use windows::Win32::Foundation::POINT;
+use nouwall_core::params::pack;
+use nouwall_core::shader::{Reads, CHANNELS};
+use nouwall_core::shader_job::{Answer, Compiled};
+use nouwall_core::shader_source::{Extras, FrameUniforms, FullShader};
+use nouwall_core::sound::Sound;
+use nouwall_core::stats::{FrameMeter, FrameStats};
+use nouwall_core::timing::{shader_date, ShaderClock};
+use nouwall_core::{tr, Adjust, Display, Governor, Kind, Manifest, Param, Values};
+use windows::Win32::Foundation::{HWND, POINT};
+use windows::Win32::Graphics::Direct3D11::{ID3D11Buffer, ID3D11PixelShader};
+use windows::Win32::System::SystemInformation::GetLocalTime;
 use windows::Win32::UI::WindowsAndMessaging::GetCursorPos;
 
-use super::blt::Presenter;
-use super::{RenderOptions, Renderer};
-use crate::util::Hwnd;
+use super::blur::Blur;
+use super::channels::{self, Channel, Inputs, Loading};
+use super::gpu::{Finished, FrameTimer, Gpu, Pass, Sampler, Surface, Target};
+use super::{compile, Health, RenderOptions, Renderer};
 
-/// Matches the presenter's `DXGI_FORMAT_R8G8B8A8_UNORM` swap chain.
-const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
+/// How often to look whether the shader or its pictures are ready.
+const COMPILE_POLL: Duration = Duration::from_millis(15);
+/// How often to look whether the GPU finished a late frame.
+const LATE_POLL: Duration = Duration::from_millis(2);
+/// How often to look at the cursor when only the cursor changes the picture and
+/// it has not moved for a while.
+const CURSOR_POLL: Duration = Duration::from_millis(100);
 
-/// One wgpu device shared by every shader host.
-pub struct Gpu {
-    pub instance: wgpu::Instance,
-    pub adapter: wgpu::Adapter,
-    pub device: wgpu::Device,
-    pub queue: wgpu::Queue,
+/// A shader wallpaper with the parameters it declares.
+pub struct Source {
+    pub shader: FullShader,
+    pub params: Vec<Param>,
+    pub channels: Inputs,
 }
 
-impl Gpu {
-    pub fn new(probe_surface_hwnd: Hwnd) -> Result<Rc<Gpu>, String> {
-        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
-            backends: wgpu::Backends::DX12 | wgpu::Backends::VULKAN | wgpu::Backends::GL,
-            ..wgpu::InstanceDescriptor::new_without_display_handle()
-        });
-        let surface = instance.create_surface(probe_surface_hwnd).map_err(|e| e.to_string())?;
-        let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
-            power_preference: wgpu::PowerPreference::LowPower,
-            force_fallback_adapter: false,
-            compatible_surface: Some(&surface),
-            apply_limit_buckets: false,
-        }))
-        .map_err(|e| e.to_string())?;
-        let info = adapter.get_info();
-        log::info!("wgpu adapter: {} ({:?})", info.name, info.backend);
-        let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
-            label: Some("nouwall"),
-            required_limits: wgpu::Limits::downlevel_defaults().using_resolution(adapter.limits()),
-            memory_hints: wgpu::MemoryHints::MemoryUsage,
-            ..Default::default()
-        }))
-        .map_err(|e| e.to_string())?;
-        device.on_uncaptured_error(std::sync::Arc::new(|e: wgpu::Error| log::error!("wgpu: {e}")));
-        drop(surface);
-        Ok(Rc::new(Gpu { instance, adapter, device, queue }))
-    }
+struct Ready {
+    shader: ID3D11PixelShader,
+    uniforms: ID3D11Buffer,
+    extras: ID3D11Buffer,
+    reads: Reads,
 }
 
-#[repr(C)]
-#[derive(Clone, Copy, Pod, Zeroable)]
-struct Uniforms {
-    resolution: [f32; 3],
-    time: f32,
-    mouse: [f32; 4],
-    time_delta: f32,
-    frame: i32,
-    _pad: [f32; 2],
-    date: [f32; 4],
-}
-
-const VERTEX_WGSL: &str = r#"
-@vertex
-fn vs_main(@builtin(vertex_index) i: u32) -> @builtin(position) vec4<f32> {
-    let p = vec2<f32>(f32((i << 1u) & 2u), f32(i & 2u));
-    return vec4<f32>(p * 2.0 - 1.0, 0.0, 1.0);
-}
-"#;
-
-const GLSL_PRELUDE: &str = "#version 450
-layout(std140, set = 0, binding = 0) uniform NouwallUniforms {
-    vec3 iResolution;
-    float iTime;
-    vec4 iMouse;
-    float iTimeDelta;
-    int iFrame;
-    vec2 nouwall_pad;
-    vec4 iDate;
-};
-layout(location = 0) out vec4 nouwall_frag_color;
-#define iChannelTime float[4](iTime, iTime, iTime, iTime)
-#define iSampleRate 44100.0
-";
-
-const GLSL_EPILOGUE: &str = "
-void main() {
-    vec2 nouwall_coord = vec2(gl_FragCoord.x, iResolution.y - gl_FragCoord.y);
-    vec4 nouwall_c = vec4(0.0, 0.0, 0.0, 1.0);
-    mainImage(nouwall_c, nouwall_coord);
-    nouwall_frag_color = vec4(nouwall_c.rgb, 1.0);
-}
-";
-
-const WGSL_PRELUDE: &str = "
-struct NouwallUniforms {
-    resolution: vec3<f32>,
-    time: f32,
-    mouse: vec4<f32>,
-    time_delta: f32,
-    frame: i32,
-    _pad: vec2<f32>,
-    date: vec4<f32>,
-};
-@group(0) @binding(0) var<uniform> u: NouwallUniforms;
-";
-
-const WGSL_EPILOGUE: &str = "
-@fragment
-fn nouwall_fs(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
-    let c = main_image(vec2<f32>(pos.x, u.resolution.y - pos.y));
-    return vec4<f32>(c.rgb, 1.0);
-}
-";
-
-pub enum Language {
-    Glsl,
-    Wgsl,
-}
-
-impl Language {
-    pub fn from_path(path: &std::path::Path) -> Language {
-        match path.extension().and_then(|e| e.to_str()).map(str::to_ascii_lowercase).as_deref() {
-            Some("wgsl") => Language::Wgsl,
-            _ => Language::Glsl,
-        }
-    }
-}
-
-/// Compile the fragment shader inside an error scope so a broken shader
-/// becomes an error message instead of a device-lost.
-fn fragment_module(device: &wgpu::Device, lang: &Language, source: &str) -> Result<(wgpu::ShaderModule, &'static str), String> {
-    let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
-    let (module, entry) = match lang {
-        Language::Glsl => {
-            let code = format!("{GLSL_PRELUDE}\n{source}\n{GLSL_EPILOGUE}");
-            let m = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-                label: Some("wallpaper.glsl"),
-                source: wgpu::ShaderSource::Glsl {
-                    shader: code.into(),
-                    stage: wgpu::naga::ShaderStage::Fragment,
-                    defines: Default::default(),
-                },
-            });
-            (m, "main")
-        }
-        Language::Wgsl => {
-            let code = format!("{WGSL_PRELUDE}\n{source}\n{WGSL_EPILOGUE}");
-            let m = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-                label: Some("wallpaper.wgsl"),
-                source: wgpu::ShaderSource::Wgsl(code.into()),
-            });
-            (m, "nouwall_fs")
-        }
-    };
-    match pollster::block_on(scope.pop()) {
-        Some(e) => Err(e.to_string()),
-        None => Ok((module, entry)),
-    }
-}
-
-/// Render target at the current render scale plus its read-back buffer.
-struct Offscreen {
-    texture: wgpu::Texture,
-    view: wgpu::TextureView,
-    readback: wgpu::Buffer,
-    /// Bytes per row in `readback`, padded to wgpu's copy alignment.
-    row_pitch: u32,
-    width: u32,
-    height: u32,
+enum Stage {
+    Compiling(Receiver<Answer>, #[expect(dead_code, reason = "dropping it ends the work")] compile::Job),
+    Ready(Ready),
+    Failed(String),
 }
 
 pub struct ShaderRenderer {
+    surface: Surface,
+    timer: Option<FrameTimer>,
     gpu: Rc<Gpu>,
-    presenter: Presenter,
+    source: Source,
+    stage: Stage,
+    /// The driver refused cached bytecode once already.
+    recompiled: bool,
+    params: Option<ID3D11Buffer>,
+    channels: [Option<Channel>; CHANNELS],
+    /// Pictures for the channels that are still on their way.
+    loading: Option<Loading>,
+    /// Channels that stay black, and why.
+    problems: Vec<String>,
+    /// Textures were given back during a long pause.
+    released: bool,
+    adjust: Adjust,
+    blur: Option<Blur>,
+    audio: [f32; 4],
     /// Window (monitor) size.
     size: (u32, u32),
-    pipeline: wgpu::RenderPipeline,
-    uniform_buf: wgpu::Buffer,
-    uniform_bind: wgpu::BindGroup,
-    offscreen: Option<Offscreen>,
+    monitor_origin: (i32, i32),
     governor: Governor,
     auto_downgrade: bool,
-    start: Instant,
+    /// Something other than time changed since the last frame.
+    dirty: bool,
+    cursor: (i32, i32),
+    cursor_moved: Instant,
+    /// Time the app thread spent on the frame the GPU is working on.
+    cpu_time: Duration,
+    clock: ShaderClock,
     last: Instant,
     next: Instant,
-    paused_at: Option<Instant>,
-    paused_total: Duration,
-    frame: i32,
-    monitor_origin: (i32, i32),
-    last_status: String,
+    meter: FrameMeter,
+}
+
+fn prepare(shader: &FullShader) -> Stage {
+    let (tx, rx) = std::sync::mpsc::channel();
+    let done = move |answer| drop(tx.send(answer));
+    compile::start(shader.clone(), done).map_or_else(Stage::Failed, |job| Stage::Compiling(rx, job))
 }
 
 impl ShaderRenderer {
-    pub fn new(
-        gpu: Rc<Gpu>,
-        hwnd: Hwnd,
-        size: (u32, u32),
-        lang: Language,
-        source: &str,
-        opts: RenderOptions,
-    ) -> Result<Self, String> {
-        let device = &gpu.device;
+    /// Starts compiling and returns at once. A broken shader shows up in
+    /// `health` a moment later.
+    pub fn new(gpu: &Rc<Gpu>, hwnd: HWND, size: (u32, u32), source: Source, opts: RenderOptions) -> windows::core::Result<Self> {
         let size = (size.0.max(1), size.1.max(1));
-        let presenter = Presenter::new(hwnd.0, size).map_err(|e| e.to_string())?;
-
-        let (fragment, entry) = fragment_module(device, &lang, source)?;
-        let vertex = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("fullscreen"),
-            source: wgpu::ShaderSource::Wgsl(VERTEX_WGSL.into()),
-        });
-
-        let uniform_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some("uniforms"),
-            entries: &[wgpu::BindGroupLayoutEntry {
-                binding: 0,
-                visibility: wgpu::ShaderStages::FRAGMENT,
-                ty: wgpu::BindingType::Buffer {
-                    ty: wgpu::BufferBindingType::Uniform,
-                    has_dynamic_offset: false,
-                    min_binding_size: None,
-                },
-                count: None,
-            }],
-        });
-        let uniform_buf = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("uniforms"),
-            size: std::mem::size_of::<Uniforms>() as u64,
-            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
-        let uniform_bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("uniforms"),
-            layout: &uniform_layout,
-            entries: &[wgpu::BindGroupEntry { binding: 0, resource: uniform_buf.as_entire_binding() }],
-        });
-
-        let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
-        let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-            label: Some("wallpaper"),
-            bind_group_layouts: &[Some(&uniform_layout)],
-            ..Default::default()
-        });
-        let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("wallpaper"),
-            layout: Some(&layout),
-            vertex: wgpu::VertexState {
-                module: &vertex,
-                entry_point: Some("vs_main"),
-                compilation_options: Default::default(),
-                buffers: &[],
-            },
-            fragment: Some(wgpu::FragmentState {
-                module: &fragment,
-                entry_point: Some(entry),
-                compilation_options: Default::default(),
-                targets: &[Some(FORMAT.into())],
-            }),
-            primitive: Default::default(),
-            depth_stencil: None,
-            multisample: Default::default(),
-            multiview_mask: None,
-            cache: None,
-        });
-        if let Some(e) = pollster::block_on(scope.pop()) {
-            return Err(e.to_string());
-        }
-
+        let governor = Governor::new(opts.fps, opts.render_scale);
         let now = Instant::now();
-        let mut r = Self {
+        let params = match source.params.is_empty() {
+            true => None,
+            false => {
+                let defaults = pack(&source.params, &Values::default());
+                let buffer = gpu.constants(defaults.len())?;
+                gpu.write(&buffer, &defaults);
+                Some(buffer)
+            }
+        };
+        Ok(Self {
+            surface: Surface::new(gpu, hwnd, scaled(size, governor.quality().render_scale))?,
+            timer: FrameTimer::new(gpu).inspect_err(|e| log::warn!("cannot measure GPU time: {e}")).ok(),
             gpu: gpu.clone(),
-            presenter,
+            stage: prepare(&source.shader),
+            source,
+            recompiled: false,
+            params,
+            channels: Default::default(),
+            loading: None,
+            problems: Vec::new(),
+            released: false,
+            adjust: opts.adjust,
+            blur: None,
+            audio: [0.0; 4],
             size,
-            pipeline,
-            uniform_buf,
-            uniform_bind,
-            offscreen: None,
-            governor: Governor::new(opts.fps, opts.render_scale),
+            monitor_origin: (opts.monitor_x, opts.monitor_y),
+            governor,
             auto_downgrade: opts.auto_downgrade,
-            start: now,
+            dirty: true,
+            cursor: (0, 0),
+            cursor_moved: now,
+            cpu_time: Duration::ZERO,
+            clock: ShaderClock::new(now),
             last: now,
             next: now,
-            paused_at: None,
-            paused_total: Duration::ZERO,
-            frame: 0,
-            monitor_origin: (opts.monitor_x, opts.monitor_y),
-            last_status: String::new(),
-        };
-        r.rebuild_offscreen();
-        Ok(r)
+            meter: FrameMeter::default(),
+        })
     }
 
-    fn rebuild_offscreen(&mut self) {
-        let scale = self.governor.quality().render_scale.clamp(0.25, 1.0);
-        let width = ((self.size.0 as f32 * scale) as u32).max(1);
-        let height = ((self.size.1 as f32 * scale) as u32).max(1);
-        if self.offscreen.as_ref().is_some_and(|o| o.width == width && o.height == height) {
-            return;
+    /// Set the parameters of `Source::params`; the others get their default.
+    /// Call `frame` soon afterwards.
+    pub fn set_params(&mut self, values: &Values) {
+        if let Some(b) = &self.params {
+            self.gpu.write(b, &pack(&self.source.params, values));
+            self.dirty = true;
         }
-        let device = &self.gpu.device;
-        let texture = device.create_texture(&wgpu::TextureDescriptor {
-            label: Some("offscreen"),
-            size: wgpu::Extent3d { width, height, depth_or_array_layers: 1 },
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format: FORMAT,
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
-            view_formats: &[],
-        });
-        let view = texture.create_view(&Default::default());
-        let row_pitch = (width * 4).div_ceil(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT) * wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;
-        let readback = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("readback"),
-            size: u64::from(row_pitch) * u64::from(height),
-            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
-            mapped_at_creation: false,
-        });
-        if let Err(e) = self.presenter.resize((width, height)) {
+    }
+
+    /// The channels with the sound, and whether the shader reads the levels too.
+    fn sound_inputs(&self) -> (Vec<usize>, bool) {
+        let Stage::Ready(r) = &self.stage else { return (Vec::new(), false) };
+        (channels::sounds(&self.source.channels, r.reads.channels).map(|(i, _)| i).collect(), r.reads.audio)
+    }
+
+    /// Take over the pictures that are decoded. False while some are missing.
+    fn load_channels(&mut self) -> bool {
+        while let Some(rx) = &self.loading {
+            let (i, picture) = match rx.try_recv() {
+                Ok(p) => p,
+                Err(TryRecvError::Empty) => return false,
+                Err(TryRecvError::Disconnected) => {
+                    self.loading = None;
+                    break;
+                }
+            };
+            let Some(input) = &self.source.channels[i] else { continue };
+            match picture.and_then(|p| channels::connect(&self.gpu, input, &p).map_err(|e| e.to_string())) {
+                Ok(c) => self.channels[i] = Some(c),
+                Err(e) => {
+                    log::warn!("iChannel{i}: {e}");
+                    self.problems.push(format!("iChannel{i}: {e}"));
+                }
+            }
+        }
+        true
+    }
+
+    /// Get what the shader reads as channels. Pictures arrive a little later.
+    fn connect_channels(&mut self, reads: [bool; CHANNELS]) {
+        self.problems.clear();
+        let loading = channels::load(&self.source.channels, reads, self.size.0.max(self.size.1));
+        self.loading = loading.inspect_err(|e| log::warn!("shader pictures: {e}")).ok();
+        for (i, input) in channels::sounds(&self.source.channels, reads) {
+            self.channels[i] = channels::connect_sound(&self.gpu, input).inspect_err(|e| log::warn!("iChannel{i}: {e}")).ok();
+        }
+    }
+
+    /// Time starts with the first frame.
+    fn begin(&mut self, now: Instant) {
+        self.clock.begin(now);
+        (self.last, self.next) = (now, now);
+    }
+
+    fn apply_scale(&mut self) {
+        if let Err(e) = self.surface.resize(scaled(self.size, self.governor.quality().render_scale)) {
             log::warn!("shader resize: {e}");
         }
-        self.offscreen = Some(Offscreen { texture, view, readback, row_pitch, width, height });
+        self.fit_blur();
+        self.dirty = true;
     }
 
-    fn uniforms(&self, now: Instant, width: u32, height: u32) -> Uniforms {
-        let time = (now - self.start).saturating_sub(self.paused_total).as_secs_f32();
-        let delta = (now - self.last).as_secs_f32();
+    fn fit_blur(&mut self) {
+        if self.released {
+            return;
+        }
+        Blur::fit(&mut self.blur, &self.gpu, self.surface.size(), self.adjust.blur);
+    }
+
+    /// Where the shader draws: into the surface, or a texture to blur.
+    fn target(&self) -> Result<Target, String> {
+        self.blur.as_ref().map_or_else(|| self.surface.target().map_err(|e| e.to_string()), |b| Ok(b.target().clone()))
+    }
+
+    fn uniforms(&mut self, now: Instant, (width, height): (u32, u32)) -> FrameUniforms {
+        let (time, frame) = self.clock.next_frame(now);
         let scale = width as f32 / self.size.0 as f32;
-        let mut p = POINT::default();
-        let (mx, my) = if unsafe { GetCursorPos(&mut p) }.is_ok() {
-            let x = (p.x - self.monitor_origin.0) as f32 * scale;
-            let y = height as f32 - (p.y - self.monitor_origin.1) as f32 * scale;
-            (x, y)
-        } else {
-            (0.0, 0.0)
-        };
-        let secs = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_secs_f64())
-            .unwrap_or(0.0);
-        Uniforms {
+        let mouse_x = (self.cursor.0 - self.monitor_origin.0) as f32 * scale;
+        let mouse_y = height as f32 - (self.cursor.1 - self.monitor_origin.1) as f32 * scale;
+        let t = unsafe { GetLocalTime() };
+        let since_midnight = Duration::from_secs(u64::from(t.wHour) * 3600 + u64::from(t.wMinute) * 60 + u64::from(t.wSecond))
+            + Duration::from_millis(u64::from(t.wMilliseconds));
+        FrameUniforms {
             resolution: [width as f32, height as f32, 1.0],
             time,
-            mouse: [mx, my, 0.0, 0.0],
-            time_delta: delta,
-            frame: self.frame,
-            _pad: [0.0; 2],
-            date: [2026.0, 0.0, 0.0, (secs % 86400.0) as f32],
+            mouse: [mouse_x, mouse_y, 0.0, 0.0],
+            time_delta: (now - self.last).as_secs_f32(),
+            frame,
+            frame_rate: self.governor.quality().fps as f32,
+            pad: 0.0,
+            date: shader_date(t.wYear, t.wMonth, t.wDay, since_midnight),
+        }
+    }
+
+    fn extras(&self) -> Extras {
+        let resolution = |c: &Channel| {
+            let (w, h) = c.texture.size();
+            [w as f32, h as f32, 1.0, 0.0]
+        };
+        Extras {
+            adjust: self.adjust.uniform(),
+            audio: self.audio,
+            channel_resolution: std::array::from_fn(|i| self.channels[i].as_ref().map_or([0.0; 4], resolution)),
         }
     }
 
     fn render(&mut self, now: Instant) -> Result<(), String> {
-        let o = self.offscreen.as_ref().ok_or("no render target")?;
-        let u = self.uniforms(now, o.width, o.height);
-        self.gpu.queue.write_buffer(&self.uniform_buf, 0, bytemuck::bytes_of(&u));
-
-        let mut enc = self.gpu.device.create_command_encoder(&Default::default());
-        {
-            let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("wallpaper"),
-                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: &o.view,
-                    resolve_target: None,
-                    depth_slice: None,
-                    ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::BLACK), store: wgpu::StoreOp::Store },
-                })],
-                ..Default::default()
-            });
-            pass.set_pipeline(&self.pipeline);
-            pass.set_bind_group(0, &self.uniform_bind, &[]);
-            pass.draw(0..3, 0..1);
+        let target = self.target()?;
+        let u = self.uniforms(now, target.size);
+        let Stage::Ready(r) = &self.stage else { return Ok(()) };
+        self.gpu.write(&r.uniforms, u.as_bytes());
+        self.gpu.write(&r.extras, self.extras().as_bytes());
+        let mut samplers = [None, None, None, None];
+        for (slot, c) in samplers.iter_mut().zip(&self.channels) {
+            // A shader may use a channel nothing is connected to: it reads black.
+            let kind = c.as_ref().map_or(Sampler::default(), |c| c.sampler);
+            *slot = Some(self.gpu.sampler(kind).map_err(|e| e.to_string())?);
         }
-        enc.copy_texture_to_buffer(
-            o.texture.as_image_copy(),
-            wgpu::TexelCopyBufferInfo {
-                buffer: &o.readback,
-                layout: wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(o.row_pitch), rows_per_image: None },
-            },
-            wgpu::Extent3d { width: o.width, height: o.height, depth_or_array_layers: 1 },
-        );
-        self.gpu.queue.submit([enc.finish()]);
-
-        let slice = o.readback.slice(..);
-        let (tx, rx) = std::sync::mpsc::channel();
-        slice.map_async(wgpu::MapMode::Read, move |r| {
-            let _ = tx.send(r);
-        });
-        let _ = self.gpu.device.poll(wgpu::PollType::Wait { submission_index: None, timeout: Some(Duration::from_secs(1)) });
-        match rx.try_recv() {
-            Ok(Ok(())) => {}
-            Ok(Err(e)) => return Err(format!("readback: {e}")),
-            Err(_) => return Err("readback timed out".into()),
-        }
-        let shown = match slice.get_mapped_range() {
-            Ok(pixels) => self.presenter.present(&pixels, o.row_pitch).map_err(|e| e.to_string()),
-            Err(e) => Err(format!("readback: {e}")),
+        let pass = Pass {
+            shader: &r.shader,
+            constants: [Some(r.uniforms.clone()), Some(r.extras.clone()), self.params.clone()],
+            textures: std::array::from_fn(|i| self.channels[i].as_ref().map(|c| c.texture.view().clone())),
+            samplers,
         };
-        o.readback.unmap();
-        shown?;
-        self.frame = self.frame.wrapping_add(1);
+        if let Some(t) = &mut self.timer {
+            t.begin(&self.gpu);
+        }
+        let blur = || self.blur.as_ref().map_or(Ok(()), |b| b.finish(&self.gpu, &self.surface));
+        let drawn = self.gpu.draw(&target.view, target.area(), &pass).and_then(|()| blur());
+        if let Some(t) = &mut self.timer {
+            t.end(&self.gpu);
+        }
+        drawn?;
+        self.surface.present().map_err(|e| e.to_string())?;
+        self.meter.frame(now, self.governor.frame_budget());
+        if !r.reads.animated() {
+            self.meter.rest();
+        }
         self.last = now;
+        self.dirty = false;
         Ok(())
     }
+
+    fn start(&mut self, c: Compiled) {
+        let made = self.gpu.pixel_shader(&c.code).and_then(|shader| {
+            let buffer = |size| self.gpu.constants(size).map_err(|e| e.to_string());
+            Ok(Ready { shader, uniforms: buffer(std::mem::size_of::<FrameUniforms>())?, extras: buffer(Extras::SIZE)?, reads: c.reads })
+        });
+        self.stage = match made {
+            Ok(r) => {
+                self.connect_channels(r.reads.channels);
+                Stage::Ready(r)
+            }
+            Err(e) if self.recompiled || self.gpu.is_lost() => Stage::Failed(e),
+            Err(e) => {
+                log::warn!("compiled shader refused, compiling again: {e}");
+                compile::forget(&self.source.shader);
+                self.recompiled = true;
+                prepare(&self.source.shader)
+            }
+        };
+    }
+
+    /// Feed the governor with the frame that was just finished.
+    fn record(&mut self, gpu_time: Option<Duration>) {
+        let took = std::mem::take(&mut self.cpu_time).max(gpu_time.unwrap_or_default());
+        if took.is_zero() {
+            return;
+        }
+        self.meter.work(took);
+        if !self.auto_downgrade {
+            return;
+        }
+        match self.governor.record(took) {
+            Some(Change::RenderScale { from, to }) => {
+                log::info!("governor: render scale {:.0}% -> {:.0}%", from * 100.0, to * 100.0);
+                self.apply_scale();
+            }
+            Some(Change::Fps { from, to }) => log::info!("governor: fps {from} -> {to}"),
+            None => {}
+        }
+    }
+
+    fn watch_cursor(&mut self, now: Instant) -> bool {
+        let mut p = POINT::default();
+        if unsafe { GetCursorPos(&mut p) }.is_err() || (p.x, p.y) == self.cursor {
+            return false;
+        }
+        self.cursor = (p.x, p.y);
+        self.cursor_moved = now;
+        true
+    }
+}
+
+fn scaled(size: (u32, u32), scale: f32) -> (u32, u32) {
+    let scale = scale.clamp(0.25, 1.0);
+    (((size.0 as f32 * scale) as u32).max(1), ((size.1 as f32 * scale) as u32).max(1))
 }
 
 impl Renderer for ShaderRenderer {
@@ -426,60 +348,170 @@ impl Renderer for ShaderRenderer {
 
     fn resize(&mut self, width: u32, height: u32) {
         self.size = (width.max(1), height.max(1));
-        self.offscreen = None;
-        self.rebuild_offscreen();
+        self.apply_scale();
     }
 
     fn set_paused(&mut self, paused: bool) {
         let now = Instant::now();
-        match (paused, self.paused_at) {
-            (true, None) => self.paused_at = Some(now),
-            (false, Some(at)) => {
-                self.paused_total += now - at;
-                self.paused_at = None;
+        match (paused, self.clock.is_paused()) {
+            (true, false) => {
+                self.clock.set_paused(now, true);
+                self.meter.rest();
+            }
+            (false, true) => {
+                self.clock.set_paused(now, false);
                 self.last = now;
                 self.next = now;
+                self.dirty = true;
+                if std::mem::take(&mut self.released) {
+                    self.fit_blur();
+                    if let Stage::Ready(r) = &self.stage {
+                        self.connect_channels(r.reads.channels);
+                    }
+                }
             }
             _ => {}
         }
     }
 
+    fn rest(&mut self) {
+        let has_textures = self.blur.is_some() || self.channels.iter().any(Option::is_some);
+        if self.clock.is_paused() && self.ready() && self.loading.is_none() && has_textures {
+            (self.blur, self.channels) = (None, Default::default());
+            self.released = true;
+        }
+    }
+
+    fn released(&self) -> bool {
+        self.released
+    }
+
     fn frame(&mut self, now: Instant) -> Option<Instant> {
-        if self.paused_at.is_some() {
+        if let Stage::Compiling(rx, _) = &self.stage {
+            match rx.try_recv() {
+                Ok(Ok(c)) => {
+                    self.start(c);
+                    self.fit_blur();
+                    self.begin(now);
+                }
+                Ok(Err(e)) => self.stage = Stage::Failed(self.source.shader.explain(&e)),
+                Err(TryRecvError::Empty) => {}
+                Err(TryRecvError::Disconnected) => self.stage = Stage::Failed("the shader compiler stopped".into()),
+            }
+        }
+        let reads = match &self.stage {
+            Stage::Ready(r) => r.reads,
+            Stage::Compiling(..) => return Some(now + COMPILE_POLL),
+            Stage::Failed(_) => return None,
+        };
+        if self.loading.is_some() {
+            if !self.load_channels() {
+                return Some(now + COMPILE_POLL);
+            }
+            // After a pause it goes on where it was.
+            if self.clock.frames() == 0 {
+                self.begin(now);
+            }
+        }
+        // A wallpaper that starts paused still shows its first frame.
+        if self.gpu.is_lost() || (self.clock.is_paused() && self.ready()) {
             return None;
         }
         if now < self.next {
             return Some(self.next);
         }
+        if let Some(t) = &mut self.timer {
+            match t.finished(&self.gpu) {
+                Finished::NotYet => return Some(now + LATE_POLL),
+                Finished::Yes(time) => self.record(time),
+            }
+        }
+        let moved = reads.mouse && self.watch_cursor(now);
+        let budget = self.governor.frame_budget();
+        if !(reads.animated() || moved || self.dirty) {
+            // Nothing changed, so the picture on the screen is still right.
+            let wait = if now - self.cursor_moved < Duration::from_secs(1) { budget } else { budget.max(CURSOR_POLL) };
+            return reads.mouse.then(|| now + wait);
+        }
         let started = Instant::now();
         if let Err(e) = self.render(now) {
             log::warn!("shader frame: {e}");
         }
-        let took = started.elapsed();
-        if self.auto_downgrade {
-            if let Some(change) = self.governor.record(took) {
-                match change {
-                    Change::RenderScale { from, to } => {
-                        log::info!("governor: render scale {:.0}% -> {:.0}%", from * 100.0, to * 100.0);
-                        self.rebuild_offscreen();
-                    }
-                    Change::Fps { from, to } => log::info!("governor: fps {from} -> {to}"),
-                }
+        self.cpu_time = started.elapsed();
+        // Schedule from the previous deadline to keep a steady cadence.
+        self.next = (self.next + budget).max(now + budget / 4);
+        (reads.animated() || reads.mouse || self.dirty).then_some(self.next)
+    }
+
+    fn update(&mut self, opts: &RenderOptions) {
+        let mut changed = self.governor.set_limits(opts.fps, opts.render_scale);
+        if self.auto_downgrade && !opts.auto_downgrade {
+            changed |= self.governor.reset();
+        }
+        self.auto_downgrade = opts.auto_downgrade;
+        self.monitor_origin = (opts.monitor_x, opts.monitor_y);
+        changed |= self.adjust.blur != opts.adjust.blur;
+        self.dirty |= self.adjust != opts.adjust;
+        self.adjust = opts.adjust;
+        if changed {
+            self.apply_scale();
+        }
+    }
+
+    fn set_display(&mut self, _display: &Display, opts: &RenderOptions) {
+        // Only the resolution matters here, and it is part of the render scale.
+        self.update(opts);
+    }
+
+    fn wants_sound(&self) -> bool {
+        !self.clock.is_paused() && matches!(self.sound_inputs(), (c, levels) if levels || !c.is_empty())
+    }
+
+    fn set_sound(&mut self, sound: &Sound) {
+        let (inputs, levels) = self.sound_inputs();
+        for c in inputs.into_iter().filter_map(|i| self.channels[i].as_ref()) {
+            self.dirty = true;
+            if let Err(e) = channels::write_sound(&self.gpu, c, sound) {
+                log::warn!("sound: {e}");
             }
         }
-        let q = self.governor.quality();
-        self.last_status = tr!("{} fps, scale {:.0}%", "{} fps, skala {:.0}%", q.fps, q.render_scale * 100.0);
-        // Schedule from the previous deadline to keep a steady cadence.
-        let budget = self.governor.frame_budget();
-        self.next = (self.next + budget).max(now + budget / 4);
-        Some(self.next)
+        self.dirty |= levels && self.audio != sound.levels;
+        self.audio = sound.levels;
+    }
+
+    fn set_manifest(&mut self, manifest: &Manifest) {
+        self.set_params(&manifest.values);
+    }
+
+    fn health(&self) -> Health {
+        match &self.stage {
+            _ if self.gpu.is_lost() => Health::DeviceLost,
+            Stage::Failed(e) => Health::Failed(e.clone()),
+            _ => Health::Ok,
+        }
+    }
+
+    fn stats(&self, monitor: usize) -> Option<FrameStats> {
+        Some(self.meter.stats(monitor, self.surface.size(), Instant::now()))
+    }
+
+    fn ready(&self) -> bool {
+        self.meter.count() != 0
+    }
+
+    fn show_again(&self) {
+        let _ = self.surface.present();
     }
 
     fn status(&self) -> String {
-        if self.paused_at.is_some() {
-            tr!("paused", "dijeda")
-        } else {
-            self.last_status.clone()
+        let q = self.governor.quality();
+        match &self.stage {
+            Stage::Failed(e) => tr!("error: {e}", "galat: {e}"),
+            Stage::Ready(_) if !self.problems.is_empty() => self.problems.join("; "),
+            _ if self.clock.is_paused() => tr!("paused", "dijeda"),
+            Stage::Compiling(..) => tr!("preparing the shader", "menyiapkan shader"),
+            Stage::Ready(r) if !r.reads.animated() => tr!("still picture, scale {:.0}%", "gambar diam, skala {:.0}%", q.render_scale * 100.0),
+            Stage::Ready(_) => tr!("{} fps, scale {:.0}%", "{} fps, skala {:.0}%", q.fps, q.render_scale * 100.0),
         }
     }
 }

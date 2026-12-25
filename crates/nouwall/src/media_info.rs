@@ -1,17 +1,53 @@
 //! Read resolution, frame rate and codec of a video file through Media Foundation.
 
 use std::path::Path;
+use std::sync::Once;
 
 use nouwall_core::{Codec, VideoMeta};
 use windows::core::GUID;
 use windows::Win32::Media::MediaFoundation::*;
+use windows::Win32::System::Com::CoTaskMemFree;
 
 use crate::util::hstring;
 
+/// Start Media Foundation when the first video needs it.
 pub fn startup() {
+    static ONCE: Once = Once::new();
+    ONCE.call_once(|| {
+        if let Err(e) = unsafe { MFStartup(MF_VERSION, MFSTARTUP_FULL) } {
+            log::error!("Media Foundation: {e}");
+        }
+    });
+}
+
+fn has_decoder(codec: Codec) -> bool {
+    let subtype = match codec {
+        Codec::H264 => MFVideoFormat_H264,
+        Codec::Hevc => MFVideoFormat_HEVC,
+        Codec::Vp9 => MFVideoFormat_VP90,
+        Codec::Av1 => MFVideoFormat_AV1,
+    };
+    let input = MFT_REGISTER_TYPE_INFO { guidMajorType: MFMediaType_Video, guidSubtype: subtype };
+    let flags = MFT_ENUM_FLAG_SYNCMFT | MFT_ENUM_FLAG_ASYNCMFT | MFT_ENUM_FLAG_HARDWARE;
+    let (mut list, mut count) = (std::ptr::null_mut::<Option<IMFActivate>>(), 0);
+    // SAFETY: the call fills in an array of `count` interfaces that belongs to
+    // us; each is released once, then the array itself.
     unsafe {
-        let _ = MFStartup(MF_VERSION, MFSTARTUP_FULL);
+        let found = MFTEnumEx(MFT_CATEGORY_VIDEO_DECODER, flags, Some(&input), None, &mut list, &mut count);
+        if !list.is_null() {
+            for i in 0..count as usize {
+                drop(list.add(i).read());
+            }
+            CoTaskMemFree(Some(list.cast()));
+        }
+        // Not knowing is no reason to warn.
+        found.is_err() || count > 0
     }
+}
+
+/// Codecs that need an extension from the Store, or a different video.
+pub fn missing_decoders() -> Vec<Codec> {
+    Codec::ALL.into_iter().filter(|c| !has_decoder(*c)).collect()
 }
 
 fn codec_from_subtype(g: GUID) -> Option<Codec> {
@@ -42,6 +78,7 @@ fn aperture(ty: &IMFMediaType) -> Option<(u32, u32)> {
 }
 
 pub fn read(path: &Path) -> windows::core::Result<VideoMeta> {
+    startup();
     unsafe {
         let reader = MFCreateSourceReaderFromURL(&hstring(&path.to_string_lossy()), None)?;
         let ty = reader.GetNativeMediaType(MF_SOURCE_READER_FIRST_VIDEO_STREAM.0 as u32, 0)?;

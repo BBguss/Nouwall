@@ -1,4 +1,5 @@
-//! Embed `assets/icon/nouwall.ico` as icon group 1 in the Windows binaries.
+//! Embed `assets/icon/nouwall.ico` as icon group 1 and a manifest in the Windows
+//! binaries.
 //!
 //! The `.res` file is written directly (no rc.exe / llvm-rc needed), so the
 //! same build works with MSVC link.exe and with lld-link under cargo-xwin.
@@ -10,15 +11,32 @@ use std::path::PathBuf;
 const ICON: &str = "assets/icon/nouwall.ico";
 const RT_ICON: u16 = 3;
 const RT_GROUP_ICON: u16 = 14;
+const RT_MANIFEST: u16 = 24;
 const LANG_EN_US: u16 = 0x0409;
+/// Windows 8 and later let child windows be see-through (`WS_EX_LAYERED`), but only
+/// for programs that say they know these versions. The GUIDs are Windows 10 and 11,
+/// 8.1, and 8.
+const MANIFEST: &str = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
+  <compatibility xmlns="urn:schemas-microsoft-com:compatibility.v1">
+    <application>
+      <supportedOS Id="{8e0f7a12-bfb3-4fe8-b9a5-48fd50a15a9a}"/>
+      <supportedOS Id="{1f676c76-80e1-4239-95bb-83d0f6d0da78}"/>
+      <supportedOS Id="{4a2f28e3-53b9-4441-ba9c-d69d4a4a6e38}"/>
+    </application>
+  </compatibility>
+</assembly>
+"#;
 
 fn main() {
     println!("cargo:rerun-if-changed={ICON}");
+    println!("cargo:rerun-if-changed=build.rs");
     if env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("windows") {
         return;
     }
     let ico = fs::read(ICON).expect("read icon");
-    let res = icon_res(&ico);
+    let mut res = icon_res(&ico);
+    entry(&mut res, RT_MANIFEST, 1, 0x1030, MANIFEST.as_bytes());
     let out = PathBuf::from(env::var("OUT_DIR").unwrap()).join("nouwall-icon.res");
     fs::write(&out, res).expect("write .res");
     println!("cargo:rustc-link-arg-bins={}", out.display());

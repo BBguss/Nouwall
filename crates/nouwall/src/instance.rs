@@ -5,7 +5,9 @@ use windows::core::w;
 use windows::Win32::Foundation::{CloseHandle, GetLastError, ERROR_ALREADY_EXISTS, HANDLE, LPARAM, WPARAM};
 use windows::Win32::System::DataExchange::COPYDATASTRUCT;
 use windows::Win32::System::Threading::CreateMutexW;
-use windows::Win32::UI::WindowsAndMessaging::{FindWindowW, SendMessageTimeoutW, SMTO_ABORTIFHUNG, WM_COPYDATA};
+use windows::Win32::UI::WindowsAndMessaging::{
+    AllowSetForegroundWindow, FindWindowW, GetWindowThreadProcessId, SendMessageTimeoutW, SMTO_ABORTIFHUNG, WM_COPYDATA,
+};
 
 pub const CONTROLLER_CLASS: windows::core::PCWSTR = w!("nouwall-controller");
 pub const COPYDATA_TAG: usize = 0x4E57_0001;
@@ -37,7 +39,8 @@ pub fn is_running() -> bool {
     unsafe { FindWindowW(CONTROLLER_CLASS, None).is_ok() }
 }
 
-/// Send a command (`reload`, `settings`, `pause`, `resume`, `toggle`, `quit`) to the engine.
+/// Send a command to the engine: `reload`, `settings [place]`, `pause`, `resume`, `toggle`,
+/// `quit`, `next [monitor]`, `previous [monitor]`, `picked [monitor]` or `status <token>`.
 pub fn send(command: &str) -> bool {
     unsafe {
         let Ok(hwnd) = FindWindowW(CONTROLLER_CLASS, None) else { return false };
@@ -46,6 +49,12 @@ pub fn send(command: &str) -> bool {
             cbData: command.len() as u32,
             lpData: command.as_ptr() as *mut _,
         };
+        if command.starts_with("settings") {
+            // Windows only lets a program take the front that the user just started.
+            let mut engine = 0;
+            GetWindowThreadProcessId(hwnd, Some(&mut engine));
+            let _ = AllowSetForegroundWindow(engine);
+        }
         let mut result = 0usize;
         SendMessageTimeoutW(
             hwnd,

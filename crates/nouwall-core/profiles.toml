@@ -69,6 +69,6 @@ max_shader_cost = 3
 max_video_width = 3840
 max_video_height = 2160
 max_video_fps = 60
-shader_fps = 60
+shader_fps = 144
 render_scale = 1.0
 max_shader_cost = 5

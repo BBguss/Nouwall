@@ -51,6 +51,19 @@ berganti (swapchain DXGI terikat ke HWND). Tick 500 ms memeriksa pause policy; `
 dipantau via mtime (~2 s), sehingga `nouwallctl apply` dari sesi lain (mis. SSH) tetap
 termuat.
 
+### Urutan jendela di desktop 24H2 (sejak 0.2.0)
+
+Sejak Windows 11 24H2 semua ada di dalam Progman ("raised desktop"). Urutan dari atas ke
+bawah: `SHELLDLL_DefView` (ikon), wallpaper nouwall (child layered), `WorkerW` (wallpaper
+statis Windows). Keputusannya ada di fungsi murni `nouwall_core::layers`: `is_raised` (ada
+`WorkerW` di dalam Progman, atau Progman punya `WS_EX_NOREDIRECTIONBITMAP` dan memuat ikon),
+`place` (tempat jendela baru) dan `repairs` (yang harus dipindah kalau urutannya salah).
+Urutan diperiksa lagi saat Explorer melaporkan `EVENT_OBJECT_REORDER` untuk Progman dan pada
+setiap tick, dan diperbaiki paling sering sekali per detik.
+
+Belum diuji: tidak ada komputer dengan 24H2 di proyek ini. Microsoft tidak
+mendokumentasikan urutan ini; sumbernya deskripsi publik beberapa proyek wallpaper open source.
+
 ## Tier & peringatan (F)
 
 Tier dihitung dari `profiles.toml` (data, bisa ditambah kontributor) + heuristik:

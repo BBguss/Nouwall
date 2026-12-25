@@ -20,6 +20,10 @@ pub mod commands;
 #[cfg(windows)]
 pub mod desktop;
 #[cfg(windows)]
+pub mod environment;
+#[cfg(windows)]
+pub mod hotkeys;
+#[cfg(windows)]
 pub mod instance;
 #[cfg(windows)]
 pub mod logging;
@@ -28,14 +32,26 @@ pub mod media_info;
 #[cfg(windows)]
 pub mod paths;
 #[cfg(windows)]
+pub mod picture;
+#[cfg(windows)]
 pub mod probe;
+#[cfg(windows)]
+pub mod quit;
 #[cfg(windows)]
 pub mod render;
 #[cfg(windows)]
 pub mod settings;
 #[cfg(windows)]
+pub mod stills;
+#[cfg(windows)]
 pub mod tray;
 #[cfg(windows)]
 pub mod ui_server;
 #[cfg(windows)]
+pub mod update;
+#[cfg(windows)]
+pub mod usage;
+#[cfg(windows)]
 pub mod util;
+#[cfg(windows)]
+pub mod watch;

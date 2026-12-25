@@ -7,6 +7,8 @@ use raw_window_handle::{
 };
 use windows::core::{HSTRING, PCWSTR};
 use windows::Win32::Foundation::{HWND, RECT};
+use windows::Win32::System::Threading::{GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_BELOW_NORMAL};
+use windows::Win32::UI::WindowsAndMessaging::DestroyWindow;
 
 /// NUL-terminated UTF-16 for Win32 calls.
 pub fn wide(s: &str) -> Vec<u16> {
@@ -30,11 +32,38 @@ pub fn rect_size(r: &RECT) -> (u32, u32) {
     ((r.right - r.left).max(1) as u32, (r.bottom - r.top).max(1) as u32)
 }
 
-/// HWND wrapper so wgpu and wry can target our own Win32 windows.
+/// Let the programs the user works with go before this thread.
+pub fn lower_priority() {
+    // SAFETY: the pseudo handle always means the calling thread.
+    let _ = unsafe { SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL) };
+}
+
+/// Run something slow on its own thread, at a low priority.
+pub fn spawn_worker(name: &str, work: impl FnOnce() + Send + 'static) -> std::io::Result<()> {
+    let run = move || {
+        lower_priority();
+        work();
+    };
+    std::thread::Builder::new().name(name.into()).spawn(run).map(drop)
+}
+
+/// A window of ours that goes with its owner.
+pub struct Window(pub HWND);
+
+impl Drop for Window {
+    fn drop(&mut self) {
+        unsafe {
+            let _ = DestroyWindow(self.0);
+        }
+    }
+}
+
+/// HWND wrapper so wry can target our own Win32 windows.
 #[derive(Clone, Copy, Debug)]
 pub struct Hwnd(pub HWND);
 
-// SAFETY: an HWND is a plain handle value; every use stays on the UI thread.
+// SAFETY: an HWND is a plain handle value. Other threads only post messages to it
+// or name it as the owner of a dialog, which Windows allows from any thread.
 unsafe impl Send for Hwnd {}
 unsafe impl Sync for Hwnd {}
 

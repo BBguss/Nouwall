@@ -9,32 +9,33 @@ use windows::Win32::Graphics::Direct3D::{
     D3D_FEATURE_LEVEL_12_1,
 };
 use windows::Win32::Graphics::Direct3D11::*;
-use windows::Win32::Graphics::Direct3D12::{
-    D3D12CreateDevice, ID3D12Device, D3D12_FEATURE_ARCHITECTURE, D3D12_FEATURE_DATA_ARCHITECTURE,
-};
 use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_NV12;
-use windows::Win32::Graphics::Dxgi::{CreateDXGIFactory1, IDXGIAdapter1, IDXGIFactory1, DXGI_ADAPTER_FLAG_SOFTWARE};
+use windows::Win32::Graphics::Dxgi::{CreateDXGIFactory1, IDXGIAdapter1, IDXGIDevice, IDXGIFactory1, DXGI_ADAPTER_FLAG_SOFTWARE};
 use windows::Win32::Graphics::Gdi::{
-    EnumDisplayMonitors, EnumDisplaySettingsW, GetMonitorInfoW, DEVMODEW, ENUM_CURRENT_SETTINGS, HDC, HMONITOR,
-    MONITORINFOEXW,
+    EnumDisplayDevicesW, EnumDisplayMonitors, EnumDisplaySettingsW, GetMonitorInfoW, DEVMODEW, DISPLAY_DEVICEW,
+    DISPLAY_DEVICE_ACTIVE, ENUM_CURRENT_SETTINGS, HDC, HMONITOR, MONITORINFOEXW,
 };
 use windows::Win32::System::Power::{GetSystemPowerStatus, SYSTEM_POWER_STATUS};
 use windows::Win32::System::Registry::{RegGetValueW, HKEY_LOCAL_MACHINE, RRF_RT_REG_SZ};
 use windows::Win32::System::SystemInformation::{GetSystemInfo, GlobalMemoryStatusEx, MEMORYSTATUSEX, SYSTEM_INFO};
-use windows::Win32::UI::WindowsAndMessaging::MONITORINFOF_PRIMARY;
+use windows::Win32::UI::WindowsAndMessaging::{EDD_GET_DEVICE_INTERFACE_NAME, MONITORINFOF_PRIMARY};
 
-use crate::util::{from_wide, wide};
+use crate::media_info;
+use crate::util::{from_wide, pcwstr, wide};
 
 const VENDOR_INTEL: u32 = 0x8086;
 const VENDOR_MICROSOFT: u32 = 0x1414;
 
+/// Everything but `missing_decoders`, which needs Media Foundation; the engine
+/// asks for it when there is a video in the library.
 pub fn probe() -> HardwareInfo {
-    let (gpu, adapter) = probe_gpu();
-    let decode = adapter.as_ref().map(probe_decode).unwrap_or_default();
+    let (gpu, device) = probe_gpu();
+    let decode = device.as_ref().map(probe_decode).unwrap_or_default();
     let (power, battery_percent) = power_status();
     HardwareInfo {
         gpu,
         decode,
+        missing_decoders: Vec::new(),
         monitors: monitors(),
         logical_cpus: logical_cpus(),
         ram_mb: ram_mb(),
@@ -44,13 +45,18 @@ pub fn probe() -> HardwareInfo {
     }
 }
 
-fn probe_gpu() -> (GpuInfo, Option<IDXGIAdapter1>) {
+pub fn probe_all() -> HardwareInfo {
+    HardwareInfo { missing_decoders: media_info::missing_decoders(), ..probe() }
+}
+
+fn probe_gpu() -> (GpuInfo, Option<ID3D11Device>) {
     let unknown = GpuInfo {
         name: "Unknown".into(),
         vendor_id: 0,
         kind: GpuKind::Software,
         dedicated_vram_mb: 0,
         feature_level: 0,
+        driver: String::new(),
     };
     let Ok(factory) = (unsafe { CreateDXGIFactory1::<IDXGIFactory1>() }) else {
         return (unknown, None);
@@ -73,10 +79,12 @@ fn probe_gpu() -> (GpuInfo, Option<IDXGIAdapter1>) {
     let name = from_wide(&desc.Description);
     let vendor_id = desc.VendorId;
     let dedicated_vram_mb = (desc.DedicatedVideoMemory / (1024 * 1024)) as u64;
+    let driver = driver_version(&adapter).unwrap_or_default();
+    let (device, feature_level) = create_d3d11(&adapter).unzip();
     let kind = if software || vendor_id == VENDOR_MICROSOFT {
         GpuKind::Software
     } else {
-        match is_uma(&adapter) {
+        match device.as_ref().and_then(is_uma) {
             Some(true) => GpuKind::Integrated,
             Some(false) => GpuKind::Discrete,
             None if vendor_id == VENDOR_INTEL && !name.contains("Arc(TM) A") => GpuKind::Integrated,
@@ -84,33 +92,31 @@ fn probe_gpu() -> (GpuInfo, Option<IDXGIAdapter1>) {
             None => GpuKind::Integrated,
         }
     };
-    let feature_level = d3d11_feature_level(&adapter);
-    (GpuInfo { name, vendor_id, kind, dedicated_vram_mb, feature_level }, Some(adapter))
+    let feature_level = feature_level.map_or(0, |l| l.0 as u32);
+    (GpuInfo { name, vendor_id, kind, dedicated_vram_mb, feature_level, driver }, device)
 }
 
-/// D3D12 reports unified memory architecture for integrated GPUs.
-fn is_uma(adapter: &IDXGIAdapter1) -> Option<bool> {
-    unsafe {
-        let mut device: Option<ID3D12Device> = None;
-        D3D12CreateDevice(adapter, D3D_FEATURE_LEVEL_11_0, &mut device).ok()?;
-        let device = device?;
-        let mut arch = D3D12_FEATURE_DATA_ARCHITECTURE::default();
-        device
-            .CheckFeatureSupport(
-                D3D12_FEATURE_ARCHITECTURE,
-                &mut arch as *mut _ as *mut _,
-                std::mem::size_of::<D3D12_FEATURE_DATA_ARCHITECTURE>() as u32,
-            )
-            .ok()?;
-        Some(arch.UMA.as_bool())
-    }
+fn driver_version(adapter: &IDXGIAdapter1) -> windows::core::Result<String> {
+    // SAFETY: the interface id is valid for the call.
+    let version = unsafe { adapter.CheckInterfaceSupport(&IDXGIDevice::IID) }?;
+    Ok([48, 32, 16, 0].map(|shift| (version >> shift & 0xffff).to_string()).join("."))
+}
+
+/// Integrated GPUs share their memory with the processor.
+fn is_uma(device: &ID3D11Device) -> Option<bool> {
+    let mut options = D3D11_FEATURE_DATA_D3D11_OPTIONS2::default();
+    let size = std::mem::size_of_val(&options) as u32;
+    // SAFETY: the structure belongs to this feature, and the size is its own.
+    unsafe { device.CheckFeatureSupport(D3D11_FEATURE_D3D11_OPTIONS2, (&raw mut options).cast(), size) }.ok()?;
+    Some(options.UnifiedMemoryArchitecture.as_bool())
 }
 
 const LEVELS: [D3D_FEATURE_LEVEL; 4] =
     [D3D_FEATURE_LEVEL_12_1, D3D_FEATURE_LEVEL_12_0, D3D_FEATURE_LEVEL_11_1, D3D_FEATURE_LEVEL_11_0];
 
-fn create_d3d11(adapter: &IDXGIAdapter1, flags: D3D11_CREATE_DEVICE_FLAG) -> Option<(ID3D11Device, D3D_FEATURE_LEVEL)> {
-    unsafe {
+/// With video support when the driver has it.
+fn create_d3d11(adapter: &IDXGIAdapter1) -> Option<(ID3D11Device, D3D_FEATURE_LEVEL)> {
+    let create = |flags| unsafe {
         let mut device = None;
         let mut level = D3D_FEATURE_LEVEL::default();
         D3D11CreateDevice(
@@ -126,11 +132,8 @@ fn create_d3d11(adapter: &IDXGIAdapter1, flags: D3D11_CREATE_DEVICE_FLAG) -> Opt
         )
         .ok()?;
         Some((device?, level))
-    }
-}
-
-fn d3d11_feature_level(adapter: &IDXGIAdapter1) -> u32 {
-    create_d3d11(adapter, D3D11_CREATE_DEVICE_FLAG(0)).map(|(_, l)| l.0 as u32).unwrap_or(0)
+    };
+    create(D3D11_CREATE_DEVICE_VIDEO_SUPPORT).or_else(|| create(D3D11_CREATE_DEVICE_FLAG(0)))
 }
 
 const PROFILES: [(Codec, GUID); 4] = [
@@ -143,8 +146,7 @@ const PROFILES: [(Codec, GUID); 4] = [
 const SIZES: [(u32, u32); 6] = [(8192, 4320), (7680, 4320), (4096, 2304), (3840, 2160), (2560, 1440), (1920, 1080)];
 
 /// Ask the driver which decode profiles exist and the largest size each accepts.
-fn probe_decode(adapter: &IDXGIAdapter1) -> Vec<DecodeCaps> {
-    let Some((device, _)) = create_d3d11(adapter, D3D11_CREATE_DEVICE_VIDEO_SUPPORT) else { return Vec::new() };
+fn probe_decode(device: &ID3D11Device) -> Vec<DecodeCaps> {
     let Ok(video) = device.cast::<ID3D11VideoDevice>() else { return Vec::new() };
     let available: Vec<GUID> = unsafe {
         (0..video.GetVideoDecoderProfileCount()).filter_map(|i| video.GetVideoDecoderProfile(i).ok()).collect()
@@ -168,6 +170,27 @@ fn probe_decode(adapter: &IDXGIAdapter1) -> Vec<DecodeCaps> {
     caps
 }
 
+/// Device interface path of the monitor shown on a display (`\\.\DISPLAY1`).
+fn monitor_id(display: &str) -> Option<String> {
+    let display = wide(display);
+    let mut first = None;
+    for i in 0.. {
+        let mut d = DISPLAY_DEVICEW { cb: std::mem::size_of::<DISPLAY_DEVICEW>() as u32, ..Default::default() };
+        if !unsafe { EnumDisplayDevicesW(pcwstr(&display), i, &mut d, EDD_GET_DEVICE_INTERFACE_NAME) }.as_bool() {
+            break;
+        }
+        let id = from_wide(&d.DeviceID);
+        if id.is_empty() {
+            continue;
+        }
+        if d.StateFlags.contains(DISPLAY_DEVICE_ACTIVE) {
+            return Some(id);
+        }
+        first.get_or_insert(id);
+    }
+    first
+}
+
 pub fn monitors() -> Vec<MonitorInfo> {
     unsafe extern "system" fn collect(h: HMONITOR, _: HDC, _: *mut RECT, data: LPARAM) -> BOOL {
         let list = &mut *(data.0 as *mut Vec<HMONITOR>);
@@ -188,6 +211,7 @@ pub fn monitors() -> Vec<MonitorInfo> {
             }
             let r = info.monitorInfo.rcMonitor;
             let device = from_wide(&info.szDevice);
+            let id = monitor_id(&device).unwrap_or_default();
             let mut mode = DEVMODEW { dmSize: std::mem::size_of::<DEVMODEW>() as u16, ..Default::default() };
             let dev = wide(&device);
             let refresh = if EnumDisplaySettingsW(windows::core::PCWSTR(dev.as_ptr()), ENUM_CURRENT_SETTINGS, &mut mode).as_bool() {
@@ -198,6 +222,7 @@ pub fn monitors() -> Vec<MonitorInfo> {
             Some(MonitorInfo {
                 index: 0,
                 device,
+                id,
                 x: r.left,
                 y: r.top,
                 width: (r.right - r.left) as u32,

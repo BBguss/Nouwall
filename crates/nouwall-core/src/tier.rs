@@ -256,4 +256,12 @@ mod tests {
         assert_eq!(effective_shader_fps(&r, 60, PowerSource::Battery, false), 60);
         assert_eq!(effective_shader_fps(&r, 24, PowerSource::Ac, true), 24);
     }
+
+    #[test]
+    fn high_tier_allows_every_frame_rate_on_offer() {
+        let high = classify(&fixtures::rtx(), &Profiles::builtin(), None);
+        assert_eq!(effective_shader_fps(&high, 144, PowerSource::Ac, true), 144);
+        let low = classify(&fixtures::hd620(), &Profiles::builtin(), None);
+        assert_eq!(effective_shader_fps(&low, 144, PowerSource::Ac, true), 30);
+    }
 }
