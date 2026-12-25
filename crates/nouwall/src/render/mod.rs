@@ -67,6 +67,8 @@ pub struct RenderOptions {
     pub volume: f32,
     pub monitor_x: i32,
     pub monitor_y: i32,
+    /// Main memory is short: do without what can be loaded again.
+    pub save_memory: bool,
     /// Colour adjustment of the finished picture, see `Extras::adjust`.
     pub adjust: [f32; 4],
 }

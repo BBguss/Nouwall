@@ -54,6 +54,8 @@ pub struct PauseInputs {
     pub display_off: bool,
     /// User paused from the tray.
     pub user_paused: bool,
+    /// Windows runs out of main memory.
+    pub memory_low: bool,
 }
 
 impl PauseInputs {
@@ -75,9 +77,10 @@ pub enum PauseReason {
 }
 
 /// How long a paused wallpaper keeps what it needs to go on at once, such as a
-/// video decoder. Nobody waits in front of a locked or dark screen.
+/// video decoder. Nobody waits in front of a locked or dark screen, and somebody
+/// else needs the memory when it is short.
 pub fn rest_after(inputs: &PauseInputs) -> Duration {
-    if inputs.session_locked || inputs.display_off {
+    if inputs.session_locked || inputs.display_off || inputs.memory_low {
         Duration::ZERO
     } else {
         Duration::from_secs(60)
@@ -153,7 +156,8 @@ mod tests {
         let covered = PauseInputs { coverage: Coverage::Fullscreen, ..Default::default() };
         assert_eq!(rest_after(&covered), Duration::from_secs(60));
         // Also when the user had paused before.
-        for i in [PauseInputs { session_locked: true, user_paused: true, ..covered }, PauseInputs { display_off: true, ..covered }] {
+        let locked = PauseInputs { session_locked: true, user_paused: true, ..covered };
+        for i in [locked, PauseInputs { display_off: true, ..covered }, PauseInputs { memory_low: true, ..covered }] {
             assert_eq!(rest_after(&i), Duration::ZERO);
         }
     }

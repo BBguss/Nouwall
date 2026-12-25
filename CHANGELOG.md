@@ -27,6 +27,7 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - A paused web page goes to sleep behind a picture of itself and gives back most of its memory. It wakes up behind that picture, so nothing flashes.
 - Mute silences everything on a web page and works at once. The volume setting now says that it is for videos only; a page sets its own volume.
 - Nouwall wakes up less often. Windows reports when other windows and the power source change, so there is one check per second instead of two, one in five seconds while you paused the wallpapers, and one per minute while the session is locked or the display is off. While every wallpaper is paused and the settings window is closed, it runs in the efficiency mode of Windows.
+- When video memory or main memory runs short, Nouwall draws shaders with fewer pixels, releases the decoders of paused videos at once and lets web pages use less.
 - Importing a folder uses its own `wallpaper.toml` when it has one. A folder with a single video or shader can be imported too.
 
 ### Fixed

@@ -8,6 +8,7 @@ use std::sync::mpsc;
 use std::time::{Duration, Instant, SystemTime};
 
 use nouwall_core::hardware::unchanged_monitors;
+use nouwall_core::memory::MemoryGuard;
 use nouwall_core::pause::{self, PauseInputs};
 use nouwall_core::shader_source::NO_ADJUST;
 use nouwall_core::tier::effective_shader_fps;
@@ -43,6 +44,7 @@ use crate::render::web::WebRenderer;
 use crate::render::{Health, RenderOptions, Renderer};
 use crate::settings::{self, SettingsWindow};
 use crate::tray::{Tray, TrayAction};
+use crate::usage::LowMemory;
 use crate::util::{hstring, Hwnd};
 use crate::watch::{self, WindowEvents};
 use crate::{autostart, builtin, commands, desktop, instance, paths, probe, update};
@@ -51,6 +53,7 @@ use crate::{autostart, builtin, commands, desktop, instance, paths, probe, updat
 const WINDOW_DELAY: Duration = Duration::from_millis(100);
 /// Up to here a frame could be late by a visible amount with a normal timeout.
 const PRECISE_WAIT: Duration = Duration::from_millis(50);
+const MEMORY_CHECK: Duration = Duration::from_secs(5);
 /// Unfinished imports older than this are not running any more.
 const LEFTOVER_AGE: Duration = Duration::from_secs(3600);
 /// After sign-in the network needs a moment.
@@ -253,6 +256,11 @@ pub struct App {
     entries: Vec<Entry>,
     gpus: GpuPool,
     videos: VideoPool,
+    memory: MemoryGuard,
+    low_memory: LowMemory,
+    /// What `low_memory` said at the last check.
+    memory_low: bool,
+    next_memory_check: Instant,
     device_loss: DeviceLoss,
     /// When to start wallpapers again that stopped with the graphics device.
     retry_at: Option<Instant>,
@@ -360,6 +368,10 @@ impl App {
             entries: Vec::new(),
             gpus: GpuPool::default(),
             videos: VideoPool::default(),
+            memory: MemoryGuard::default(),
+            low_memory: LowMemory::new(),
+            memory_low: false,
+            next_memory_check: Instant::now(),
             device_loss: DeviceLoss::default(),
             retry_at: None,
             web_ctx,
@@ -484,14 +496,16 @@ impl App {
             fps: effective_shader_fps(&self.report, g.fps_cap.min(m.refresh_hz.max(1)), self.power, g.battery_saver),
             // An explicit resolution replaces the tier's default render scale;
             // the governor may still lower it when frames run late.
-            render_scale: display
-                .resolution
-                .map_or(self.report.budget.render_scale, |r| (r as f32 / m.height.max(1) as f32).clamp(0.25, 1.0)),
+            render_scale: self.memory.scale()
+                * display
+                    .resolution
+                    .map_or(self.report.budget.render_scale, |r| (r as f32 / m.height.max(1) as f32).clamp(0.25, 1.0)),
             auto_downgrade: g.auto_downgrade,
             mute: g.mute,
             volume: g.volume,
             monitor_x: m.x,
             monitor_y: m.y,
+            save_memory: self.memory_low,
             adjust: NO_ADJUST,
         }
     }
@@ -655,6 +669,7 @@ impl App {
                 session_locked: self.locked,
                 display_off: self.display_off,
                 user_paused: self.user_paused,
+                memory_low: self.memory_low,
             };
             let reason = pause::decide(&inputs, &g);
             states.push((inputs, reason));
@@ -730,8 +745,29 @@ impl App {
         if mtime(&paths::config_file()) != self.config_mtime {
             self.reload_config();
         }
+        self.check_memory();
         self.update_pause();
         self.check_for_update();
+    }
+
+    /// Use less before Windows has to move memory to the disk.
+    fn check_memory(&mut self) {
+        let now = Instant::now();
+        if now < self.next_memory_check {
+            return;
+        }
+        self.next_memory_check = now + MEMORY_CHECK;
+        let (low, scale) = (self.low_memory.is_low(), self.memory.scale());
+        let rescaled = self.memory.check(now, self.gpus.iter().filter_map(|g| g.memory()));
+        if !rescaled && low == self.memory_low {
+            return;
+        }
+        log::info!("memory: main memory low {} -> {low}, render scale x{scale} -> x{}", self.memory_low, self.memory.scale());
+        if low || self.memory.scale() < scale {
+            self.gpus.iter().for_each(|g| g.trim());
+        }
+        self.memory_low = low;
+        self.update_renderers();
     }
 
     fn check_for_update(&mut self) {

@@ -42,6 +42,8 @@ pub mod ui_server;
 #[cfg(windows)]
 pub mod update;
 #[cfg(windows)]
+pub mod usage;
+#[cfg(windows)]
 pub mod util;
 #[cfg(windows)]
 pub mod watch;

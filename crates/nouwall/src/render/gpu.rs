@@ -8,6 +8,7 @@ use std::cell::{Cell, OnceCell};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
+use nouwall_core::memory::VideoMemory;
 use nouwall_core::tr;
 use windows::core::{Interface, Result, HRESULT};
 use windows::Win32::Foundation::{E_FAIL, E_INVALIDARG, HMODULE, HWND, S_FALSE};
@@ -178,6 +179,15 @@ impl Gpu {
 
     fn removed_reason(&self) -> Option<HRESULT> {
         unsafe { self.device.GetDeviceRemovedReason() }.err().map(|e| e.code())
+    }
+
+    /// Video memory of this process on this card, `None` before Windows 10.
+    pub fn memory(&self) -> Option<VideoMemory> {
+        let adapter = self.adapter.cast::<IDXGIAdapter3>().ok()?;
+        let mut info = DXGI_QUERY_VIDEO_MEMORY_INFO::default();
+        // SAFETY: fills in one structure of this type.
+        unsafe { adapter.QueryVideoMemoryInfo(0, DXGI_MEMORY_SEGMENT_GROUP_LOCAL, &mut info) }.ok()?;
+        Some(VideoMemory { used: info.CurrentUsage, budget: info.Budget })
     }
 
     /// Release what the driver keeps for later.

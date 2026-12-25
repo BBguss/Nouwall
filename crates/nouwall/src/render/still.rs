@@ -58,7 +58,7 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
             let dc = BeginPaint(hwnd, &mut ps);
             // SAFETY: set in `show` to an image that lives as long as the window.
             let image = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *const IStream;
-            if let Some(p) = image.as_ref().and_then(|i| picture::decode(i, None).ok()) {
+            if let Some(p) = image.as_ref().and_then(|i| picture::decode(i).ok()) {
                 paint(hwnd, dc, &p);
             }
             let _ = EndPaint(hwnd, &ps);
@@ -73,7 +73,7 @@ impl Still {
     pub fn show(parent: HWND, size: (u32, u32), image: IStream) -> Result<Self> {
         static REGISTER: Once = Once::new();
         // Before the window appears, so it never shows anything else.
-        let picture = picture::decode(&image, None)?;
+        let picture = picture::decode(&image)?;
         let image = Box::new(image);
         unsafe {
             let instance: HINSTANCE = GetModuleHandleW(None)?.into();
