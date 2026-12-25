@@ -6,13 +6,13 @@ use std::path::{Path, PathBuf};
 use nouwall_core::still::{frame_file, outdated, shared_picture, Journal, Picture};
 use nouwall_core::{tr, MonitorInfo};
 use windows::core::PWSTR;
-use windows::Win32::Foundation::{HWND, RECT};
+use windows::Win32::Foundation::RECT;
 use windows::Win32::System::Com::{CoCreateInstance, CoTaskMemFree, CLSCTX_ALL};
 use windows::Win32::UI::Shell::{DesktopWallpaper, IDesktopWallpaper, DESKTOP_WALLPAPER_POSITION, DSS_SLIDESHOW, DWPOS_FILL, DWPOS_SPAN, DWPOS_TILE};
 use windows::Win32::UI::WindowsAndMessaging::GetWindowRect;
 
 use crate::commands::unix_now;
-use crate::util::{hstring, Hwnd};
+use crate::util::hstring;
 use crate::{capture, desktop, paths, probe};
 
 fn folder() -> PathBuf {
@@ -75,16 +75,12 @@ fn place_in(window: &RECT, m: &MonitorInfo) -> Option<(u32, u32)> {
 /// Make what every wallpaper window shows now the Windows wallpaper of its
 /// monitor. Returns the number of monitors. Works from any process; needs COM.
 pub fn save() -> Result<usize, String> {
-    save_frames(capture::host_windows()).map(|monitors| monitors.len())
+    save_on(|_| true).map(|monitors| monitors.len())
 }
 
-/// The same for some of the wallpaper windows; the other monitors keep their
-/// Windows wallpaper. Returns the monitors that got a new one. Needs COM.
-pub fn save_of(windows: &[Hwnd]) -> Result<Vec<usize>, String> {
-    save_frames(windows.iter().map(|w| w.0).collect())
-}
-
-fn save_frames(windows: Vec<HWND>) -> Result<Vec<usize>, String> {
+/// The same for some monitors, by index; the others keep their Windows wallpaper.
+/// Returns the monitors that got a new one. Needs COM.
+pub fn save_on(wanted: impl Fn(usize) -> bool) -> Result<Vec<usize>, String> {
     let d = connect().map_err(|e| e.to_string())?;
     // Setting a picture would end the slideshow, and it could not be put back.
     if slideshow(&d) {
@@ -97,14 +93,14 @@ fn save_frames(windows: Vec<HWND>) -> Result<Vec<usize>, String> {
     let connected = probe::monitors();
     let mut frames: Vec<(String, PathBuf)> = Vec::new();
     let mut monitors = Vec::new();
-    for window in windows {
+    for window in capture::host_windows() {
         let mut r = RECT::default();
         if unsafe { GetWindowRect(window, &mut r) }.is_err() {
             continue;
         }
         let whole = capture::picture(window)?;
         // One window can cover every monitor.
-        for m in &connected {
+        for m in connected.iter().filter(|m| wanted(m.index)) {
             let Some((x, y)) = place_in(&r, m) else { continue };
             let Some(name) = names.iter().find(|n| n.eq_ignore_ascii_case(&m.id)) else { continue };
             let frame = whole.crop(x, y, m.width, m.height);

@@ -6,7 +6,6 @@ use nouwall_core::{Plan, Source, Tune};
 
 use super::*;
 use crate::ui_server;
-use crate::util::Hwnd;
 
 /// Shader files that may be handed to the program Windows opens them with.
 /// Anything else could be something Windows runs.
@@ -60,11 +59,17 @@ impl App {
     fn still_of(&mut self, id: u64, args: &Value) -> Result<(), String> {
         let wallpaper: String = arg(args, "id")?;
         let shows = |h: &&Host| h.wallpaper.as_ref() == Some(&wallpaper) && h.failure.is_none() && h.renderer.as_ref().is_some_and(|r| r.ready());
-        let windows: Vec<Hwnd> = self.hosts.iter().filter(shows).map(|h| Hwnd(h.hwnd)).collect();
-        if windows.is_empty() {
+        let mut monitors: Vec<usize> = self.hosts.iter().filter(shows).map(|h| h.monitor.index).collect();
+        if monitors.is_empty() {
             return Err(tr!("This wallpaper is not on a monitor right now", "Wallpaper ini sedang tidak ada di monitor"));
         }
-        self.in_background("still", move || Done::then(move |app: &mut App, monitors| app.answer(id, monitors), stills::save_of(&windows)))
+        // The wallpaper it replaces must not be in the picture.
+        self.hosts.iter_mut().filter(|h| monitors.contains(&h.monitor.index)).for_each(Host::finish_change);
+        if self.spanned {
+            monitors = self.hw.monitors.iter().map(|m| m.index).collect();
+        }
+        let save = move || stills::save_on(|i| monitors.contains(&i));
+        self.in_background("still", move || Done::then(move |app: &mut App, got| app.answer(id, got), save()))
     }
 
     /// What the engine measures, and per wallpaper whether it lowered the quality
