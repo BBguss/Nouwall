@@ -21,7 +21,7 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Shader parameters: a shader can declare numbers, colours, switches and choices. `nouwallctl params` and `set` show and change them.
 - Live reload: after you save a shader that is on screen, the desktop shows the new version. The last good version stays on the screen until the new one works; if it does not, Nouwall names the line.
 - Import from a `.zip` file, and export of any wallpaper as a `.zip` that others can import. Files can also be dropped on the settings window.
-- Tags, favourites, search and sorting for the library in `nouwallctl list`.
+- Tags, favourites, search and sorting for the library in `nouwallctl list`, also by last use.
 - The current frame can be kept as the normal Windows wallpaper, by hand (`nouwallctl still save`) or each time Nouwall is closed. The earlier wallpaper is remembered and can be put back.
 - `nouwallctl status [--json]`: what every monitor shows, where that comes from and why it is paused, with frame rate and frame times, what decodes a video, and the processor time and memory of the engine.
 - Six new built-in wallpapers: Silk, Dunes, Contours, Bokeh, Day Sky and Strings. All are light enough for low-tier devices and have parameters.

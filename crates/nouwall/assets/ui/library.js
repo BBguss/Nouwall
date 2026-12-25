@@ -5,7 +5,8 @@ import { forgetThumb, thumbHtml } from './preview.js';
 import { addToPlaylist } from './playlists.js';
 import { hasEdits, openTab, renderStage, saveDraft } from './tune.js';
 
-const view = { text: '', kind: 'all', tags: [], favourites: false, sort: ['added', 'title', 'kind'].includes(store.get('nouwall.sort')) ? store.get('nouwall.sort') : 'added' };
+const SORTS = ['added', 'used', 'title', 'kind'];
+const view = { text: '', kind: 'all', tags: [], favourites: false, sort: SORTS.includes(store.get('nouwall.sort')) ? store.get('nouwall.sort') : 'added' };
 const textOf = e => ({ title: titleOf(e), description: descOf(e) || '' });
 
 export function renderLibrary() {
@@ -29,7 +30,7 @@ function renderList() {
   view.tags = view.tags.filter(x => tags.some(([name]) => name === x));
   const kinds = KINDS.filter(k => k === view.kind || lib.some(e => kindOf(e) === k));
   redraw($('#filterSeg'), [['all', t('filter.all')], ...kinds.map(k => [k, kindName(k)])].map(([k, x]) => `<button type="button" data-a="kind" data-v="${k}" aria-pressed="${view.kind === k}">${esc(x)}</button>`).join(''));
-  $('#sort').innerHTML = ['added', 'title', 'kind'].map(k => `<option value="${k}"${k === view.sort ? ' selected' : ''}>${tx('sort.' + k)}</option>`).join('');
+  $('#sort').innerHTML = SORTS.map(k => `<option value="${k}"${k === view.sort ? ' selected' : ''}>${tx('sort.' + k)}</option>`).join('');
   $('#favOnly').setAttribute('aria-pressed', String(view.favourites));
   $('#tagBtn').hidden = !tags.length;
   $('#tagline').hidden = !view.tags.length;

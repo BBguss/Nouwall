@@ -830,6 +830,7 @@ impl App {
                 }
             }
         }
+        self.note_used();
         self.update_pause();
         self.watch_shaders();
     }

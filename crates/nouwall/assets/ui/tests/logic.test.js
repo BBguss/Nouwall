@@ -57,6 +57,8 @@ test('search, filters and order', () => {
   assert.deepEqual(ids({ sort: 'added' }), ['city', 'lines', 'trip']);
   assert.deepEqual(ids({ sort: 'title' }), ['trip', 'city', 'lines'], 'City 9 comes before City 10');
   assert.deepEqual(ids({ sort: 'kind' }), ['lines', 'city', 'trip']);
+  const used = { city: 5, trip: 9 }, names = L.find(lib.map(e => ({ ...e, used: used[e.id] })), { sort: 'used' }, text).map(e => e.id);
+  assert.deepEqual(names, ['trip', 'city', 'lines'], 'one that was never used comes last');
   assert.deepEqual(ids({ text: 'CITY 1' }), ['city']);
   assert.deepEqual(ids({ tags: ['calm', 'blue'] }), ['lines']);
   assert.deepEqual(ids({ kind: 'image' }), [], 'a slideshow has its own type');
