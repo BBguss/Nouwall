@@ -90,6 +90,7 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Shaders stay smooth when they run for days: `iTime` starts over now and then, see the README.
 - Wallpapers keep moving while the settings window loads pictures and videos from a slow drive.
 - The settings window fits small and scaled screens, and keeps its size when it moves to a monitor with another scale.
+- The preview of a web wallpaper has the same layout as on the desktop when Windows scales the monitor, and a page that asks for the pixel ratio draws only as many pixels as are shown.
 - Dialogs in the settings window work with the keyboard: focus stays inside and starts on the safe choice, Escape cancels, Enter adds a web page.
 - Closing Nouwall leaves the Windows background as you set it: it no longer replaces a plain colour or a picture whose file is gone, and no longer ends a slideshow.
 - Closing Nouwall no longer waits for other programs that hang. The log says how long each step of closing took.

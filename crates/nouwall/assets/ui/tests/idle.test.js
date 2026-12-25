@@ -3,6 +3,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
 import { test } from 'node:test';
+import vm from 'node:vm';
 import { display, forget, happen, pass, seen, state, tell } from './stub.js';
 await import('../settings.js');
 const { actions } = await import('../page.js');
@@ -157,6 +158,62 @@ test('an edited shader is shown although its editor is in front', async () => {
   forget();
   await pass(MINUTE);
   assert.equal(seen.draws, 0);
+});
+
+test('a web page has the size it has on its monitor and is drawn as small as it is shown', async () => {
+  await rested(kind('web'));
+  const f = moving();
+  // 1920 pixels at 125 %, shown 800 pixels wide.
+  assert.deepEqual([f.style.width, f.style.height, f.style.transform], ['1536px', '864px', `scale(${800 / 1536})`]);
+  assert.equal(f.name, `nouwall-preview ${(800 / 1536).toFixed(3)}`);
+  assert.equal(f.getAttribute('sandbox'), 'allow-scripts');
+});
+
+// ---------- inside the preview of a web page ----------
+const guard = readFileSync(new URL('../frame.js', import.meta.url), 'utf8');
+/** A window with its own clock, 144 frames a second, that the page in the preview runs in. */
+function inside(name, top) {
+  let now = 0, id = 0;
+  const frames = new Map(), timers = [];
+  const w = { name, devicePixelRatio: 1.25, performance: { now: () => now }, frames: 0, reportError() {} };
+  w.window = w; w.top = top ? w : {};
+  w.requestAnimationFrame = f => { frames.set(++id, f); return id; };
+  w.cancelAnimationFrame = n => { frames.delete(n); };
+  w.setTimeout = (f, ms) => { timers.push([now + ms, f]); return ++id; };
+  const own = w.requestAnimationFrame;
+  vm.runInNewContext(guard, w);
+  return {
+    w, own,
+    pass(ms) {
+      for (const end = now + ms; now < end;) {
+        now += 1000 / 144;
+        for (const x of timers.splice(0)) if (x[0] <= now) x[1](); else timers.push(x);
+        if (frames.size) { const batch = [...frames.values()]; frames.clear(); w.frames++; batch.forEach(f => f(now)); }
+      }
+    },
+  };
+}
+test('a web page in the preview gets 30 frames a second', () => {
+  const p = inside('nouwall-preview 0.417');
+  let drawn = 0, wrong = 0, last = 0;
+  const loop = ts => { drawn++; assert.ok(ts > last); last = ts; p.w.requestAnimationFrame(loop); p.w.cancelAnimationFrame(p.w.requestAnimationFrame(() => wrong++)); };
+  p.w.requestAnimationFrame(loop);
+  // An error in one of them does not stop the others.
+  p.w.requestAnimationFrame(() => { throw new Error('x'); });
+  let other = 0;
+  p.w.requestAnimationFrame(() => other++);
+  p.pass(10 * SECOND);
+  assert.ok(drawn > 240 && drawn <= 300, String(drawn));
+  assert.ok(p.w.frames <= 300, 'the browser is not asked for more either');
+  assert.deepEqual([wrong, other, p.w.devicePixelRatio], [0, 1, 0.417]);
+  // A page inside the page.
+  assert.equal(inside('advert').w.devicePixelRatio, 1.25);
+  assert.notEqual(inside('advert').w.requestAnimationFrame, inside('advert').own);
+});
+test('the settings page itself is left alone', () => {
+  const p = inside('nouwall-preview 0.4', true);
+  assert.equal(p.w.requestAnimationFrame, p.own);
+  assert.equal(p.w.devicePixelRatio, 1.25);
 });
 
 test('no effect that is worked out again for every frame', () => {

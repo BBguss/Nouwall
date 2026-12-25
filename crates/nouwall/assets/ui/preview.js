@@ -269,7 +269,10 @@ function start(e) {
     // Nothing can hold a page still from outside, so it is taken away.
     box.innerHTML = message('pause', t('lib.resting')) + badges();
   } else {
-    const f = l.el = document.createElement('iframe');
+    update();
+    const f = l.el = document.createElement('iframe'), size = pageSize();
+    // Tells frame.js how many pixels there are for one of the page.
+    f.name = `nouwall-preview ${(size.scale * devicePixelRatio).toFixed(3)}`;
     // Opaque origin: a wallpaper page must not reach window.ipc of the settings UI.
     f.setAttribute('sandbox', 'allow-scripts');
     f.setAttribute('referrerpolicy', 'no-referrer');
@@ -320,6 +323,11 @@ function position(l) {
   el.style.willChange = moves ? 'transform' : '';
   el.style.transform = moves ? `translate(${(now.x - r.x) * k}px, ${(now.y - r.y) * k}px) scale(${now.w / r.w}, ${now.h / r.h})` : '';
 }
+/** Size of a web page on its monitor, in its own pixels, and how much smaller it is shown here. */
+function pageSize() {
+  const { draft, monitor: m } = wanted, of = (ui.state.page.monitors[m.index] || {}).scale || 1, w = m.width / of / draft.display.zoom;
+  return { w, h: m.height / of / draft.display.zoom, scale: vp().clientWidth / w };
+}
 
 /** Take over the settings that changed. */
 function update() {
@@ -345,8 +353,8 @@ function update() {
   if (!l || !l.el || !l.el.isConnected) return;
   if (e.can_adjust) l.el.style.filter = cssFilter(shownAdjust(e, draft.adjust), box.clientHeight);
   if (l.kind === 'web') {
-    const lw = m.width / draft.display.zoom;
-    Object.assign(l.el.style, { left: 0, top: 0, width: lw + 'px', height: m.height / draft.display.zoom + 'px', transform: `scale(${box.clientWidth / lw})` });
+    const { w, h, scale } = pageSize();
+    Object.assign(l.el.style, { left: 0, top: 0, width: w + 'px', height: h + 'px', transform: `scale(${scale})` });
   } else if (l.kind === 'shader') {
     if (l.view && JSON.stringify(draft.values) !== l.values) {
       clearTimeout(l.wait);

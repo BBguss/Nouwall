@@ -30,6 +30,8 @@ use crate::util::{rect_size, Hwnd, Window};
 const CLASS: PCWSTR = w!("nouwall-settings");
 /// Files were read for the page.
 const WM_FILES: u32 = WM_APP + 1;
+/// Runs in the frames of the page, before the web wallpaper in the preview.
+const FRAME: &str = include_str!("../assets/ui/frame.js");
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum WindowEvent {
@@ -109,6 +111,11 @@ fn dpi_of(monitor: HMONITOR) -> u32 {
     let (mut dpi, mut dpi_y) = (96, 96);
     let _ = unsafe { GetDpiForMonitor(monitor, MDT_EFFECTIVE_DPI, &mut dpi, &mut dpi_y) };
     dpi
+}
+
+/// The scale Windows uses on the monitor with this pixel, 1.25 for 125 %.
+pub fn scale_at(x: i32, y: i32) -> f64 {
+    f64::from(dpi_of(unsafe { MonitorFromPoint(POINT { x, y }, MONITOR_DEFAULTTONEAREST) })) / 96.0
 }
 
 /// Where to open: on the primary monitor, at its scale.
@@ -252,6 +259,7 @@ impl SettingsWindow {
             web::builder(&mut ctx)
                 .with_asynchronous_custom_protocol(ui_server::SCHEME.into(), move |_id, req, responder| ui_server::handle(&reading, req, responder))
                 .with_url(ui_server::ORIGIN)
+                .with_initialization_script_for_main_only(FRAME, false)
                 .with_bounds(web::bounds(cw, ch))
                 // The page can control the engine, so nothing else may take its place.
                 .with_navigation_handler(|url| url.starts_with(ui_server::ORIGIN))

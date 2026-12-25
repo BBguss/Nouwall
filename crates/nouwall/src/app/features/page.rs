@@ -5,7 +5,7 @@ use nouwall_core::slideshow::list_images;
 use nouwall_core::{Plan, Source, Tune};
 
 use super::*;
-use crate::settings::View;
+use crate::settings::{self, View};
 use crate::ui_server;
 
 /// Shader files that may be handed to the program Windows opens them with.
@@ -31,6 +31,7 @@ impl App {
             json!({
                 "plan": self.config.plan(m, all),
                 "other_rules": self.config.rules_beside_plan(m, all),
+                "scale": settings::scale_at(m.x, m.y),
             })
         };
         json!({
