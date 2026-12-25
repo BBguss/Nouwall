@@ -162,7 +162,10 @@ function gpuPass(device, p, view) {
 }
 
 
-/** Draws a shader on a canvas. `load` swaps the source and keeps the old one when the new one fails. */
+/**
+ * Draws a shader on a canvas, and nothing before the first one is loaded. `load` swaps the source and
+ * keeps the old one when the new one fails, or when `old()` says that a newer one was asked for.
+ */
 async function shaderView(canvas, e) {
   if (isWgsl(e)) {
     const device = await webgpu(), format = navigator.gpu.getPreferredCanvasFormat();
@@ -170,8 +173,13 @@ async function shaderView(canvas, e) {
     ctx.configure({ device, format, alphaMode: 'opaque' });
     let p = null, channels = null, inputs = null;
     return {
-      async load(src) { inputs = await (channels ||= channelsOf(e, src).then(c => gpuTextures(device, c))); const next = await gpuPipeline(device, src, format, inputs); p?.buf.destroy(); p = next; },
-      draw(w, h, time, frame) { gpuUniforms(device, p, w, h, time, frame); device.queue.submit([gpuPass(device, p, ctx.getCurrentTexture().createView()).finish()]); },
+      async load(src, old) {
+        inputs = await (channels ||= channelsOf(e, src).then(c => gpuTextures(device, c)));
+        const next = await gpuPipeline(device, src, format, inputs);
+        if (old()) return next.buf.destroy();
+        p?.buf.destroy(); p = next;
+      },
+      draw(w, h, time, frame) { if (!p) return; gpuUniforms(device, p, w, h, time, frame); device.queue.submit([gpuPass(device, p, ctx.getCurrentTexture().createView()).finish()]); },
       free() { p?.buf.destroy(); inputs?.free(); ctx.unconfigure(); },
     };
   }
@@ -179,8 +187,14 @@ async function shaderView(canvas, e) {
   if (!gl) throw new Error('WebGL2 is not available');
   let prog = null, channels = null, inputs = null;
   return {
-    async load(src) { inputs = await (channels ||= channelsOf(e, src).then(c => glTextures(gl, c))); const next = glProgram(gl, src); if (prog) gl.deleteProgram(prog.p); prog = next; },
-    draw(w, h, time, frame) { glDraw(gl, prog, w, h, time, frame, inputs.sizes); },
+    async load(src, old) {
+      inputs = await (channels ||= channelsOf(e, src).then(c => glTextures(gl, c)));
+      if (old()) return;
+      const next = glProgram(gl, src);
+      if (prog) gl.deleteProgram(prog.p);
+      prog = next;
+    },
+    draw(w, h, time, frame) { if (prog) glDraw(gl, prog, w, h, time, frame, inputs.sizes); },
     free() { gl.getExtension('WEBGL_lose_context')?.loseContext(); },
   };
 }
@@ -284,10 +298,13 @@ function start(e) {
   update();
 }
 
+/** Answers may come in another order than they were asked for; the last values count. */
 async function loadShader(l) {
-  const values = JSON.stringify(wanted.draft.values);
-  l.values = values;
-  await l.view.load(await shaderSource(l.e, JSON.parse(values)));
+  const values = l.values = JSON.stringify(wanted.draft.values), old = () => l.over || !l.view || l.values !== values;
+  try {
+    const src = await shaderSource(l.e, JSON.parse(values));
+    if (!old()) await l.view.load(src, old);
+  } catch (err) { if (!old()) throw err; }
 }
 /** Whether this kind of wallpaper moves at all. */
 const canMove = l => !quiet.matches && (l.e.kind !== 'image' || wanted.draft.motion.style !== 'none');
