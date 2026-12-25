@@ -4,6 +4,13 @@ use crate::shader_source::{assemble, Extras, FrameUniforms, ShaderLang};
 
 mod examples;
 
+const VARIANTS: [Variant; 4] = [
+    Variant { bound_loops: false, top_mip: false },
+    Variant { bound_loops: true, top_mip: false },
+    Variant { bound_loops: false, top_mip: true },
+    Variant { bound_loops: true, top_mip: true },
+];
+
 const AURORA: &str = include_str!("../../../nouwall/assets/shaders/aurora.glsl");
 const BLOBS: &str = include_str!("../../../nouwall/assets/shaders/glass-blobs.glsl");
 const STARFIELD: &str = include_str!("../../../nouwall/assets/shaders/starfield.wgsl");
@@ -65,14 +72,31 @@ fn channels_become_textures_with_their_own_registers() {
 }
 
 #[test]
-fn lookups_in_loops_can_use_the_top_mip() {
+fn lookups_in_loops_use_the_top_mip() {
     let p = glsl(examples::TEXTURE_IN_LOOP);
+    // The compiler of Windows took 33 s to refuse the forms without it.
+    assert!(p.variants().iter().all(|v| v.top_mip) && !p.variants()[0].bound_loops);
     let auto = first(&p);
     assert!(auto.contains(".Sample(") && auto.contains(".SampleBias("), "{auto}");
     let top = p.hlsl(Variant { bound_loops: false, top_mip: true }).unwrap().code;
     assert!(!top.contains(".Sample(") && !top.contains(".SampleBias("), "{top}");
     assert!(top.contains(".SampleLevel(") && !top.contains("SampleLevelZero"), "{top}");
     assert_eq!(level_zero("x = t.SampleLevelZero(s, f(a, b[1])); y = t.SampleLevelZero(s, uv, int2(1, 2));"), "x = t.SampleLevel(s, f(a, b[1]), 0.0); y = t.SampleLevel(s, uv, 0.0, int2(1, 2));");
+}
+
+#[test]
+fn only_lookups_in_loops_lose_their_mips() {
+    // One before the loop, one in a function that a loop calls through another.
+    let p = glsl("vec4 far(vec2 p) { return texture(iChannel1, p); }
+vec4 near(vec2 p) { return far(p) * 2.0; }
+void mainImage(out vec4 c, in vec2 f) { c = texture(iChannel0, f); for (int i = 0; i < int(f.x); i++) { if (c.x > 1.0) c += near(f); } }");
+    assert!(p.variants()[0].top_mip);
+    let code = p.hlsl(p.variants()[0]).unwrap().code;
+    assert_eq!((code.matches(".Sample(").count(), code.matches(".SampleLevel(").count()), (1, 1), "{code}");
+    // Loops and lookups that have nothing to do with each other.
+    let p = glsl("void mainImage(out vec4 c, in vec2 f) { float s = 0.0; for (int i = 0; i < int(f.x); i++) s += 0.1; c = texture(iChannel0, f) * s; }");
+    assert!(p.variants().iter().all(|v| !v.top_mip));
+    assert!(!glsl(examples::TEXTURES).variants()[0].top_mip);
 }
 
 #[test]
