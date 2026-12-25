@@ -487,7 +487,7 @@ impl App {
         for e in errors {
             log::warn!("library: {e}");
         }
-        self.features.read_params(&entries);
+        self.features.read_shaders(&entries);
         self.entries = entries;
         self.read_videos();
     }

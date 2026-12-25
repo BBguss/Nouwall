@@ -6,15 +6,23 @@ import { $, $$, KIND_ICON, call, chip, entry, esc, icon, libUrl, quiet, t, title
 // ---------- shaders (WebGL2 for GLSL, WebGPU for WGSL) ----------
 const GLSL_HEAD = `#version 300 es
 precision highp float; precision highp int;
-uniform vec3 iResolution; uniform float iTime; uniform float iTimeDelta; uniform int iFrame; uniform vec4 iMouse; uniform vec4 iDate;
+uniform vec3 iResolution; uniform float iTime; uniform float iTimeDelta; uniform int iFrame; uniform float iFrameRate; uniform vec4 iMouse; uniform vec4 iDate;
 uniform sampler2D iChannel0; uniform sampler2D iChannel1; uniform sampler2D iChannel2; uniform sampler2D iChannel3; uniform vec3 iChannelResolution[4];
 out vec4 nouwall_frag_color;
+#define iChannelTime float[4](iTime, iTime, iTime, iTime)
+#define iSampleRate 44100.0
+#define texture2D texture
+#define texture2DLod textureLod
 `;
 const GLSL_TAIL = `
 void main() { vec4 c = vec4(0.0, 0.0, 0.0, 1.0); mainImage(c, gl_FragCoord.xy); nouwall_frag_color = vec4(c.rgb, 1.0); }`;
 const WGSL_HEAD = `
-struct NouwallUniforms { resolution: vec3<f32>, time: f32, mouse: vec4<f32>, time_delta: f32, frame: i32, _pad: vec2<f32>, date: vec4<f32>, };
+struct NouwallUniforms { resolution: vec3<f32>, time: f32, mouse: vec4<f32>, time_delta: f32, frame: i32, frame_rate: f32, _pad: f32, date: vec4<f32>, };
 @group(0) @binding(0) var<uniform> u: NouwallUniforms;
+@group(1) @binding(2) var channel0: texture_2d<f32>; @group(1) @binding(6) var channel0_sampler: sampler;
+@group(1) @binding(3) var channel1: texture_2d<f32>; @group(1) @binding(7) var channel1_sampler: sampler;
+@group(1) @binding(4) var channel2: texture_2d<f32>; @group(1) @binding(8) var channel2_sampler: sampler;
+@group(1) @binding(5) var channel3: texture_2d<f32>; @group(1) @binding(9) var channel3_sampler: sampler;
 @vertex fn nouwall_vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4<f32> {
 let p = vec2<f32>(f32((i << 1u) & 2u), f32(i & 2u));
 return vec4<f32>(p * 2.0 - 1.0, 0.0, 1.0);
@@ -28,6 +36,30 @@ return vec4<f32>(c.rgb, 1.0);
 const isWgsl = e => /\.wgsl$/i.test(e.entry);
 /** The app fills in the parameter values: the saved ones, or `values`. */
 const shaderSource = (e, values) => call('shader', values ? { id: e.id, values } : { id: e.id });
+/** Pictures larger than this are made smaller; the preview does not need more. */
+const LONGEST = 2048;
+/** What the shader reads as `iChannel0`..`3`: pictures, or the sound, which is silent here. */
+function channelsOf(e, src) {
+  return Promise.all([0, 1, 2, 3].map(async i => {
+    const c = (e.channels || [])[i];
+    if (!c || !new RegExp(`\\b(iC|c)hannel${i}(_sampler)?\\b`).test(src)) return null;
+    // The middle of a waveform is silence.
+    if (!c.file) return { ...c, wrap: 'clamp', width: 512, height: 2, bytes: new Uint8Array(1024).fill(128, 512) };
+    try {
+      const r = await fetch(libUrl(e, c.file));
+      if (!r.ok) return null;
+      const file = await r.blob(), how = { ...(c.flip && { imageOrientation: 'flipY' }), premultiplyAlpha: 'none', colorSpaceConversion: 'none' };
+      let bitmap = await createImageBitmap(file, how);
+      const s = LONGEST / Math.max(bitmap.width, bitmap.height);
+      if (s < 1) {
+        const [w, h] = [bitmap.width, bitmap.height].map(n => Math.max(1, Math.round(n * s)));
+        bitmap.close();
+        bitmap = await createImageBitmap(file, { ...how, resizeWidth: w, resizeHeight: h });
+      }
+      return { ...c, width: bitmap.width, height: bitmap.height, bitmap };
+    } catch (_) { return null; }  // Black, as on the desktop.
+  }));
+}
 function dateVec() { const d = new Date(); return [d.getFullYear(), d.getMonth(), d.getDate(), d.getHours() * 3600 + d.getMinutes() * 60 + d.getSeconds() + d.getMilliseconds() / 1000]; }
 
 function glProgram(gl, src) {
@@ -42,11 +74,35 @@ function glProgram(gl, src) {
   gl.attachShader(p, vs); gl.attachShader(p, fs); gl.linkProgram(p);
   if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p) || 'link error');
   const loc = n => gl.getUniformLocation(p, n);
-  return { p, u: { res: loc('iResolution'), time: loc('iTime'), dt: loc('iTimeDelta'), frame: loc('iFrame'), mouse: loc('iMouse'), date: loc('iDate') } };
+  gl.useProgram(p);
+  gl.uniform1f(loc('iFrameRate'), 60);
+  for (let i = 0; i < 4; i++) gl.uniform1i(loc('iChannel' + i), i);
+  return { p, u: { res: loc('iResolution'), time: loc('iTime'), dt: loc('iTimeDelta'), frame: loc('iFrame'), mouse: loc('iMouse'), date: loc('iDate'), sizes: loc('iChannelResolution') } };
 }
-function glDraw(gl, prog, w, h, time, frame) {
+/** Put the channels on texture units 0 to 3. */
+function glTextures(gl, channels) {
+  const sizes = new Float32Array(12), wraps = { repeat: gl.REPEAT, clamp: gl.CLAMP_TO_EDGE, mirror: gl.MIRRORED_REPEAT };
+  const textures = channels.map((c, i) => {
+    if (!c) return null;
+    const x = gl.createTexture(), smooth = c.filter !== 'nearest', set = (k, v) => gl.texParameteri(gl.TEXTURE_2D, k, v);
+    gl.activeTexture(gl.TEXTURE0 + i);
+    gl.bindTexture(gl.TEXTURE_2D, x);
+    if (c.bitmap) { gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, c.bitmap); c.bitmap.close(); }
+    else gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, c.width, c.height, 0, gl.RED, gl.UNSIGNED_BYTE, c.bytes);
+    const mips = smooth && c.bitmap;
+    if (mips) gl.generateMipmap(gl.TEXTURE_2D);
+    set(gl.TEXTURE_MIN_FILTER, mips ? gl.LINEAR_MIPMAP_LINEAR : smooth ? gl.LINEAR : gl.NEAREST);
+    set(gl.TEXTURE_MAG_FILTER, smooth ? gl.LINEAR : gl.NEAREST);
+    set(gl.TEXTURE_WRAP_S, wraps[c.wrap]); set(gl.TEXTURE_WRAP_T, wraps[c.wrap]);
+    sizes.set([c.width, c.height, 1], i * 3);
+    return x;
+  });
+  return { sizes, free() { textures.forEach(x => gl.deleteTexture(x)); } };
+}
+function glDraw(gl, prog, w, h, time, frame, sizes) {
   gl.viewport(0, 0, w, h);
   gl.useProgram(prog.p);
+  if (prog.u.sizes) gl.uniform3fv(prog.u.sizes, sizes);
   gl.uniform3f(prog.u.res, w, h, 1); gl.uniform1f(prog.u.time, time); gl.uniform1f(prog.u.dt, 1 / 60);
   gl.uniform1i(prog.u.frame, frame); gl.uniform4f(prog.u.mouse, 0, 0, 0, 0); gl.uniform4fv(prog.u.date, dateVec());
   gl.drawArrays(gl.TRIANGLES, 0, 3);
@@ -62,25 +118,45 @@ async function webgpu() {
   gpuDevice.lost.then(() => { gpuDevice = null; });
   return gpuDevice;
 }
-async function gpuPipeline(device, src, format) {
+/** Textures and samplers of the four channels, as bind group 1. A channel without input is black. */
+function gpuTextures(device, channels) {
+  const both = [0, 1, 2, 3], visibility = GPUShaderStage.FRAGMENT, wraps = { repeat: 'repeat', clamp: 'clamp-to-edge', mirror: 'mirror-repeat' };
+  const layout = device.createBindGroupLayout({ entries: [...both.map(i => ({ binding: 2 + i, visibility, texture: {} })), ...both.map(i => ({ binding: 6 + i, visibility, sampler: {} }))] });
+  const textures = channels.map(c => {
+    const size = c ? [c.width, c.height] : [1, 1];
+    const x = device.createTexture({ size, format: c && !c.bitmap ? 'r8unorm' : 'rgba8unorm', usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST | GPUTextureUsage.RENDER_ATTACHMENT });
+    if (c?.bitmap) { device.queue.copyExternalImageToTexture({ source: c.bitmap }, { texture: x }, size); c.bitmap.close(); }
+    else if (c) device.queue.writeTexture({ texture: x }, c.bytes, { bytesPerRow: c.width }, size);
+    return x;
+  });
+  const samplers = channels.map(c => {
+    const filter = c?.filter === 'nearest' ? 'nearest' : 'linear', edge = wraps[c?.wrap || 'repeat'];
+    return device.createSampler({ magFilter: filter, minFilter: filter, addressModeU: edge, addressModeV: edge });
+  });
+  const group = device.createBindGroup({ layout, entries: [...textures.map((x, i) => ({ binding: 2 + i, resource: x.createView() })), ...samplers.map((x, i) => ({ binding: 6 + i, resource: x }))] });
+  return { layout, group, free() { textures.forEach(x => x.destroy()); } };
+}
+async function gpuPipeline(device, src, format, inputs) {
   const module = device.createShaderModule({ code: WGSL_HEAD + src + WGSL_TAIL });
   const info = await module.getCompilationInfo();
   const err = info.messages.find(m => m.type === 'error');
   if (err) throw new Error(err.message);
-  const pipeline = device.createRenderPipeline({ layout: 'auto', vertex: { module, entryPoint: 'nouwall_vs' }, fragment: { module, entryPoint: 'nouwall_fs', targets: [{ format }] }, primitive: { topology: 'triangle-list' } });
+  const uniforms = device.createBindGroupLayout({ entries: [{ binding: 0, visibility: GPUShaderStage.FRAGMENT, buffer: {} }] });
+  const layout = device.createPipelineLayout({ bindGroupLayouts: [uniforms, inputs.layout] });
+  const pipeline = device.createRenderPipeline({ layout, vertex: { module, entryPoint: 'nouwall_vs' }, fragment: { module, entryPoint: 'nouwall_fs', targets: [{ format }] }, primitive: { topology: 'triangle-list' } });
   const buf = device.createBuffer({ size: 64, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
-  const group = device.createBindGroup({ layout: pipeline.getBindGroupLayout(0), entries: [{ binding: 0, resource: { buffer: buf } }] });
-  return { pipeline, buf, group };
+  const group = device.createBindGroup({ layout: uniforms, entries: [{ binding: 0, resource: { buffer: buf } }] });
+  return { pipeline, buf, group, inputs: inputs.group };
 }
 function gpuUniforms(device, p, w, h, time, frame) {
   const data = new ArrayBuffer(64), f = new Float32Array(data), i = new Int32Array(data);
-  f[0] = w; f[1] = h; f[2] = 1; f[3] = time; f[8] = 1 / 60; i[9] = frame; f.set(dateVec(), 12);
+  f[0] = w; f[1] = h; f[2] = 1; f[3] = time; f[8] = 1 / 60; i[9] = frame; f[10] = 60; f.set(dateVec(), 12);
   device.queue.writeBuffer(p.buf, 0, data);
 }
 function gpuPass(device, p, view) {
   const enc = device.createCommandEncoder();
   const pass = enc.beginRenderPass({ colorAttachments: [{ view, loadOp: 'clear', storeOp: 'store', clearValue: { r: 0, g: 0, b: 0, a: 1 } }] });
-  pass.setPipeline(p.pipeline); pass.setBindGroup(0, p.group); pass.draw(3); pass.end();
+  pass.setPipeline(p.pipeline); pass.setBindGroup(0, p.group); pass.setBindGroup(1, p.inputs); pass.draw(3); pass.end();
   return enc;
 }
 
@@ -91,19 +167,19 @@ async function shaderView(canvas, e) {
     const device = await webgpu(), format = navigator.gpu.getPreferredCanvasFormat();
     const ctx = canvas.getContext('webgpu');
     ctx.configure({ device, format, alphaMode: 'opaque' });
-    let p = null;
+    let p = null, channels = null, inputs = null;
     return {
-      async load(src) { const next = await gpuPipeline(device, src, format); p?.buf.destroy(); p = next; },
+      async load(src) { inputs = await (channels ||= channelsOf(e, src).then(c => gpuTextures(device, c))); const next = await gpuPipeline(device, src, format, inputs); p?.buf.destroy(); p = next; },
       draw(w, h, time, frame) { gpuUniforms(device, p, w, h, time, frame); device.queue.submit([gpuPass(device, p, ctx.getCurrentTexture().createView()).finish()]); },
-      free() { p?.buf.destroy(); ctx.unconfigure(); },
+      free() { p?.buf.destroy(); inputs?.free(); ctx.unconfigure(); },
     };
   }
   const gl = canvas.getContext('webgl2', { antialias: false, powerPreference: 'low-power', preserveDrawingBuffer: true });
   if (!gl) throw new Error('WebGL2 is not available');
-  let prog = null;
+  let prog = null, channels = null, inputs = null;
   return {
-    async load(src) { const next = glProgram(gl, src); if (prog) gl.deleteProgram(prog.p); prog = next; },
-    draw(w, h, time, frame) { glDraw(gl, prog, w, h, time, frame); },
+    async load(src) { inputs = await (channels ||= channelsOf(e, src).then(c => glTextures(gl, c))); const next = glProgram(gl, src); if (prog) gl.deleteProgram(prog.p); prog = next; },
+    draw(w, h, time, frame) { glDraw(gl, prog, w, h, time, frame, inputs.sizes); },
     free() { gl.getExtension('WEBGL_lose_context')?.loseContext(); },
   };
 }
@@ -131,9 +207,12 @@ function stop() {
   vp().innerHTML = '';
 }
 
+const filesOf = e => JSON.stringify([e.channels, e.reloaded]);
 /** Show a wallpaper with these settings; the picture only starts again when it is another one. */
 export function showPreview(e, draft, monitor) {
-  const again = live && live.id === e.id && live.entry === e.entry && live.kind === kindOf(e);
+  const same = live && live.id === e.id && live.entry === e.entry && live.kind === kindOf(e), again = same && live.files === filesOf(e);
+  // The shader was edited.
+  if (same && !again) forgetThumb(e.id);
   wanted = { e, draft, monitor };
   if (again) { live.e = e; update(); } else restart();
 }
@@ -155,7 +234,7 @@ function fail(l, ic, text) {
 }
 
 function start(e) {
-  const l = live = { e, id: e.id, entry: e.entry, kind: kindOf(e), raf: 0, t0: performance.now(), over: false, picture: 0, values: '' };
+  const l = live = { e, id: e.id, entry: e.entry, kind: kindOf(e), files: filesOf(e), raf: 0, t0: performance.now(), over: false, picture: 0, values: '' };
   const box = vp();
   box.innerHTML = badges();
   if (e.kind === 'video') {
@@ -373,8 +452,8 @@ let thumbGl = null;
 async function shaderThumb(e) {
   const src = await shaderSource(e), time = 6;
   if (isWgsl(e)) {
-    const device = await webgpu();
-    const p = await gpuPipeline(device, src, 'rgba8unorm');
+    const device = await webgpu(), inputs = gpuTextures(device, await channelsOf(e, src));
+    const p = await gpuPipeline(device, src, 'rgba8unorm', inputs);
     const tex = device.createTexture({ size: [TW, TH], format: 'rgba8unorm', usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_SRC });
     const out = device.createBuffer({ size: TW * TH * 4, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
     gpuUniforms(device, p, TW, TH, time, 0);
@@ -383,16 +462,16 @@ async function shaderThumb(e) {
     device.queue.submit([enc.finish()]);
     await out.mapAsync(GPUMapMode.READ);
     const px = new Uint8ClampedArray(out.getMappedRange().slice(0));
-    out.unmap(); tex.destroy(); out.destroy(); p.buf.destroy();
+    out.unmap(); tex.destroy(); out.destroy(); p.buf.destroy(); inputs.free();
     const c = document.createElement('canvas'); c.width = TW; c.height = TH;
     c.getContext('2d').putImageData(new ImageData(px, TW, TH), 0, 0);
     return c.toDataURL('image/jpeg', 0.85);
   }
   if (!thumbGl) { const c = document.createElement('canvas'); c.width = TW; c.height = TH; thumbGl = c.getContext('webgl2', { preserveDrawingBuffer: true }); }
-  const gl = thumbGl, prog = glProgram(gl, src);
-  glDraw(gl, prog, TW, TH, time, 0);
+  const gl = thumbGl, prog = glProgram(gl, src), inputs = glTextures(gl, await channelsOf(e, src));
+  glDraw(gl, prog, TW, TH, time, 0, inputs.sizes);
   const url = gl.canvas.toDataURL('image/jpeg', 0.85);
-  gl.deleteProgram(prog.p);
+  inputs.free(); gl.deleteProgram(prog.p);
   return url;
 }
 const picture = id => { const url = thumbs.get(id); return url ? `<img alt="" src="${url}">` : ''; };

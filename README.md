@@ -304,8 +304,8 @@ source = "audio"         # the sound the computer plays
 
 **Sound:** `iAudio` holds bass, mid, treble and the overall level, each from 0 to 1. A channel with
 `source = "audio"` is 512 pixels wide with two rows: the spectrum up to 12 kHz, and a flat line where Shadertoy has the waveform.
-Both stay silent until `sound_reaction` is on in `config.toml`. nouwall listens only while such a shader
-is visible, and neither stores nor sends what it hears.
+Both stay silent until **Settings > General > Let shaders react to sound** is on (`sound_reaction`).
+nouwall listens only while such a shader is visible, and neither stores nor sends what it hears.
 
 **Live reload:** apply a shader, open its file in the library folder and save. The desktop shows the new version
 a moment later. If it does not compile, the last good version stays and the settings window names the line.

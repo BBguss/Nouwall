@@ -7,7 +7,7 @@ const FPS = [15, 24, 30, 60, 120, 144];
 const box = $('#tab-settings');
 
 /** The next time the screen is drawn it shows the app rules. */
-export function openRules() { tab = 'rules'; }
+export function openSettings(name) { tab = name; }
 
 export function renderSettings() {
   redraw(box, segHtml('data-a="setTab"', t('set.tabs'), [['general', t('set.general')], ['rules', t('set.rules')]], tab, 'page-seg') + (tab === 'rules' ? rulesTab() : generalTab()));
@@ -26,7 +26,7 @@ function generalTab() {
   const limit = ui.state.tier.budget.shader_fps, used = Math.max(FPS[0], ...FPS.filter(r => r <= Math.min(g.fps_cap, limit)));
   const over = FPS.some(r => r > limit);
   return `<div class="settings-grid"><div class="stack">
-    ${panel('volume', t('set.audio'), t('set.audio.sub'), `<div class="rows">${row('mute', 'mute')}<div class="srow"><div class="t"><b>${tx('set.volume')}</b><span id="volLabel">${volume}%</span></div><div class="ctrl"><input type="range" min="0" max="1" step="0.05" value="${g.volume}" data-set="volume" aria-label="${tx('set.volume')}"></div></div></div>`)}
+    ${panel('volume', t('set.audio'), t('set.audio.sub'), `<div class="rows">${row('mute', 'mute')}<div class="srow"><div class="t"><b>${tx('set.volume')}</b><span id="volLabel">${volume}%</span></div><div class="ctrl"><input type="range" min="0" max="1" step="0.05" value="${g.volume}" data-set="volume" aria-label="${tx('set.volume')}"></div></div>${row('sound_reaction', 'sound')}</div>`)}
     ${hotkeysPanel()}
     ${panel('sparkles', t('set.fps'), over ? t('set.fps.limit', { tier: ui.state.tier.tier.toUpperCase(), n: limit }) : t('set.fps.sub'), segHtml('data-a="setFps"', t('set.fps'), FPS.map(r => [r, String(r), r > limit && r !== FPS[0]]), used, 'full'))}
   </div><div class="stack">

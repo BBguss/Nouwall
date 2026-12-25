@@ -5,7 +5,7 @@ import { renderLibrary, select } from './library.js';
 import { renderHardware } from './hardware.js';
 import { renderMonitors } from './monitors.js';
 import { renderPlaylists } from './playlists.js';
-import { openRules, renderSettings } from './prefs.js';
+import { openSettings, renderSettings } from './prefs.js';
 
 const TABS = ['library', 'playlists', 'monitors', 'hardware', 'settings', 'about'];
 
@@ -86,7 +86,8 @@ Object.assign(actions, {
   openRepo() { run('open_url', { url: 'https://github.com/BBguss/Nouwall' }); },
   openRelease() { run('open_url', { url: ui.state.latest.url }); },
   quit() { run('quit'); },
-  toRules() { openRules(); showTab('settings'); },
+  toRules() { openSettings('rules'); showTab('settings'); },
+  toGeneral() { openSettings('general'); showTab('settings'); },
   openWallpaper(b) { showTab('library'); select(b.dataset.v); },
 });
 document.addEventListener('click', ev => {

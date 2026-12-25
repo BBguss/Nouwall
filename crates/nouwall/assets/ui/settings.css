@@ -155,6 +155,7 @@ input[type=range]:focus-visible::-webkit-slider-thumb { box-shadow: 0 0 0 3px va
 .warn-line.info > svg { color: var(--accent); }
 .warn-line > div { min-width: 0; }
 .controls { display: grid; gap: 18px; }
+.ctl-grid > .wide { grid-column: 1 / -1; }
 .ctl-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 18px 22px; }
 .ctl { display: grid; gap: 8px; min-width: 0; }
 .ctl-h { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
