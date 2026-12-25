@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::tr;
 
-use crate::hardware::{GpuKind, HardwareInfo, MonitorInfo};
+use crate::hardware::{Codec, GpuKind, HardwareInfo, MonitorInfo};
 use crate::manifest::{Kind, Manifest};
 use crate::tier::TierReport;
 
@@ -20,6 +20,7 @@ pub enum Severity {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum WarningCode {
+    MissingDecoder,
     NoHardwareDecode,
     UnknownCodec,
     ExceedsTier,
@@ -42,6 +43,15 @@ impl Warning {
     fn new(code: WarningCode, severity: Severity, title: impl Into<String>, message: impl Into<String>) -> Self {
         Self { code, severity, title: title.into(), message: message.into() }
     }
+}
+
+/// What to do when Windows has no decoder for a video.
+pub fn missing_decoder(codec: Codec) -> String {
+    tr!(
+        "Windows has no decoder for {} videos. Install the {} extension from the Microsoft Store, or convert the video to H.264.",
+        "Windows tidak punya decoder untuk video {}. Pasang ekstensi {} dari Microsoft Store, atau ubah video ke H.264.",
+        codec.label(), codec.label()
+    )
 }
 
 fn res_label(w: u32, h: u32) -> String {
@@ -80,6 +90,12 @@ pub fn evaluate(manifest: &Manifest, hw: &HardwareInfo, report: &TierReport, mon
             if let Some(v) = &manifest.video {
                 let label = res_label(v.width, v.height);
                 match v.codec {
+                    Some(codec) if hw.missing_decoders.contains(&codec) => out.push(Warning::new(
+                        WarningCode::MissingDecoder,
+                        Severity::Critical,
+                        tr!("Windows cannot play {} videos yet", "Windows belum bisa memutar video {}", codec.label()),
+                        missing_decoder(codec),
+                    )),
                     Some(codec) if !hw.can_hw_decode(codec, v.width, v.height) => out.push(Warning::new(
                         WarningCode::NoHardwareDecode,
                         Severity::Critical,
@@ -189,7 +205,7 @@ pub fn evaluate(manifest: &Manifest, hw: &HardwareInfo, report: &TierReport, mon
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::hardware::{fixtures, Codec};
+    use crate::hardware::fixtures;
     use crate::manifest::VideoMeta;
     use crate::tier::{classify, Profiles};
 
@@ -216,6 +232,16 @@ mod tests {
         let hw = fixtures::hd620();
         let c = codes(&video(1920, 1080, 30, Some(Codec::Av1)), &hw);
         assert_eq!(c, vec![WarningCode::NoHardwareDecode]);
+    }
+
+    #[test]
+    fn a_codec_windows_lacks_is_the_main_problem() {
+        let mut hw = fixtures::hd620();
+        hw.missing_decoders = vec![Codec::Hevc, Codec::Av1];
+        // The GPU could do it, but Windows does not get that far.
+        assert_eq!(codes(&video(1920, 1080, 30, Some(Codec::Hevc)), &hw), vec![WarningCode::MissingDecoder]);
+        assert_eq!(codes(&video(1920, 1080, 30, Some(Codec::Av1)), &hw), vec![WarningCode::MissingDecoder]);
+        assert!(codes(&video(1920, 1080, 30, Some(Codec::H264)), &hw).is_empty());
     }
 
     #[test]

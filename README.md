@@ -26,7 +26,7 @@ English · [Bahasa Indonesia](README.id.md)
 ## Features
 
 - **Three wallpaper kinds, one small engine**
-  - **Shader:** Shadertoy-style GLSL or WGSL, rendered with wgpu (DirectX 12, with Vulkan/OpenGL fallback).
+  - **Shader:** Shadertoy-style GLSL or WGSL, rendered with Direct3D 11.
   - **Video:** `.mp4`, `.mkv`, `.webm`, `.mov` and more, decoded in hardware through Media Foundation.
   - **Web:** an HTML file, a folder with `index.html`, or any URL, shown through WebView2.
 - **Knows your hardware.**
@@ -249,8 +249,8 @@ Changed values are saved in the `[values]` table of `wallpaper.toml`.
 **Live reload:** apply a shader, open its file in the library folder and save. The desktop shows the new version
 a moment later. If it does not compile, the last good version stays and the settings window names the line.
 
-**Web** wallpapers are ordinary pages. Audio follows the mute setting.
-While the wallpaper is paused, the page receives `nouwall:pause` and `nouwall:resume` events.
+**Web** wallpapers are ordinary pages. The mute setting silences them; the volume setting is for videos only.
+The page receives `nouwall:pause` and `nouwall:resume` events. While it is paused, a picture of the page is shown and the page itself, including its timers, is suspended.
 Use `requestAnimationFrame` instead of timers that run forever.
 
 ## Building from source

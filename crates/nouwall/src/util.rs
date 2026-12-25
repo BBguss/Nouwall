@@ -7,6 +7,7 @@ use raw_window_handle::{
 };
 use windows::core::{HSTRING, PCWSTR};
 use windows::Win32::Foundation::{HWND, RECT};
+use windows::Win32::System::Threading::{GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_BELOW_NORMAL};
 
 /// NUL-terminated UTF-16 for Win32 calls.
 pub fn wide(s: &str) -> Vec<u16> {
@@ -30,7 +31,18 @@ pub fn rect_size(r: &RECT) -> (u32, u32) {
     ((r.right - r.left).max(1) as u32, (r.bottom - r.top).max(1) as u32)
 }
 
-/// HWND wrapper so wgpu and wry can target our own Win32 windows.
+/// Run something slow on its own thread, without taking time from the programs
+/// the user works with.
+pub fn spawn_worker(name: &str, work: impl FnOnce() + Send + 'static) -> std::io::Result<()> {
+    let run = move || {
+        // SAFETY: the pseudo handle always means the calling thread.
+        let _ = unsafe { SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL) };
+        work();
+    };
+    std::thread::Builder::new().name(name.into()).spawn(run).map(drop)
+}
+
+/// HWND wrapper so wry can target our own Win32 windows.
 #[derive(Clone, Copy, Debug)]
 pub struct Hwnd(pub HWND);
 

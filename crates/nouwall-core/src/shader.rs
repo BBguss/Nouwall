@@ -1,0 +1,233 @@
+//! From a checked shader to HLSL for Direct3D 11 (shader model 5.0), and what
+//! the shader reads. Compiling the HLSL needs Windows and lives in the app crate.
+//!
+//! Registers: `b0` values of the frame, `b1` extras, `b2` parameters, `t0`-`t3`
+//! and `s0`-`s3` channels.
+
+use std::borrow::Cow;
+use std::fmt;
+
+use naga::back::hlsl;
+use naga::valid::{Capabilities, ModuleInfo, ValidationFlags, Validator};
+use naga::{Expression, Handle, Module, ResourceBinding, SampleLevel};
+
+use crate::shader_source::{FullShader, ShaderError};
+use crate::tr;
+
+/// Textures a shader can read (`iChannel0` to `iChannel3`).
+pub const CHANNELS: usize = 4;
+
+const fn slot(group: u32, binding: u32) -> ResourceBinding {
+    ResourceBinding { group, binding }
+}
+
+/// Where `shader_source` puts things. The position is the register.
+const BUFFERS: [ResourceBinding; 3] = [slot(0, 0), slot(1, 0), slot(1, 1)];
+const TEXTURES: [ResourceBinding; CHANNELS] = [slot(1, 2), slot(1, 3), slot(1, 4), slot(1, 5)];
+const SAMPLERS: [ResourceBinding; CHANNELS] = [slot(1, 6), slot(1, 7), slot(1, 8), slot(1, 9)];
+
+/// What a shader actually reads. Decides when a new frame is needed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Reads {
+    /// Time, frame counter or frame rate.
+    pub time: bool,
+    pub date: bool,
+    pub mouse: bool,
+    /// The sound levels (`iAudio`), not the spectrum texture.
+    pub audio: bool,
+    pub params: bool,
+    pub channels: [bool; CHANNELS],
+}
+
+impl Reads {
+    /// The picture changes by itself, without any input.
+    pub fn animated(&self) -> bool {
+        self.time || self.date
+    }
+}
+
+/// How to work around limits of the HLSL compiler, tried in this order.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Variant {
+    /// Count iterations so the compiler does not try to prove that a loop ends.
+    pub bound_loops: bool,
+    /// Sample textures at full size: automatic mip levels are not allowed in
+    /// loops the compiler cannot unroll.
+    pub top_mip: bool,
+}
+
+pub const VARIANTS: [Variant; 4] = [
+    Variant { bound_loops: false, top_mip: false },
+    Variant { bound_loops: true, top_mip: false },
+    Variant { bound_loops: false, top_mip: true },
+    Variant { bound_loops: true, top_mip: true },
+];
+
+pub(crate) fn validator() -> Validator {
+    Validator::new(ValidationFlags::all(), Capabilities::empty())
+}
+
+/// A checked shader, ready to be written as HLSL.
+pub struct Program {
+    module: Module,
+    info: ModuleInfo,
+    reads: Reads,
+}
+
+/// Look up which inputs are left in a compacted module.
+fn reads(module: &Module) -> Reads {
+    let bound = |b: ResourceBinding| module.global_variables.iter().find(|(_, v)| v.binding == Some(b)).map(|(h, _)| h);
+    let mut r = Reads {
+        params: bound(BUFFERS[2]).is_some(),
+        channels: TEXTURES.map(|t| bound(t).is_some()),
+        ..Default::default()
+    };
+    let mut read = |name: &str| match name {
+        "iTime" | "iTimeDelta" | "iFrame" | "iFrameRate" | "time" | "time_delta" | "frame" | "frame_rate" => r.time = true,
+        "iDate" | "date" => r.date = true,
+        "iMouse" | "mouse" => r.mouse = true,
+        "iAudio" | "audio" => r.audio = true,
+        _ => {}
+    };
+    for block in BUFFERS[..2].iter().filter_map(|b| bound(*b)) {
+        let members: Vec<&str> = match &module.types[module.global_variables[block].ty].inner {
+            naga::TypeInner::Struct { members, .. } => members.iter().map(|m| m.name.as_deref().unwrap_or("")).collect(),
+            _ => Vec::new(),
+        };
+        let functions = module.functions.iter().map(|(_, f)| f).chain(module.entry_points.iter().map(|e| &e.function));
+        for f in functions {
+            let is_block = |h: Handle<Expression>| matches!(f.expressions[h], Expression::GlobalVariable(g) if g == block);
+            for (_, e) in f.expressions.iter() {
+                match *e {
+                    Expression::AccessIndex { base, index } if is_block(base) => read(members.get(index as usize).copied().unwrap_or("")),
+                    // The whole block at once.
+                    Expression::Load { pointer } if is_block(pointer) => members.iter().for_each(|m| read(m)),
+                    _ => {}
+                }
+            }
+        }
+    }
+    r
+}
+
+/// HLSL text and the name of its entry function.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Hlsl {
+    pub code: String,
+    pub entry: String,
+}
+
+impl Program {
+    pub(crate) fn new(source: &FullShader, mut module: Module) -> Result<Self, Vec<ShaderError>> {
+        source.validate(&module)?;
+        // What is left afterwards is really used, which is what `reads` needs.
+        naga::compact::compact(&mut module, naga::compact::KeepUnused::No);
+        let info = source.validate(&module)?;
+        let reads = reads(&module);
+        Ok(Self { module, info, reads })
+    }
+
+    pub fn reads(&self) -> Reads {
+        self.reads
+    }
+
+    /// Write the shader for `ps_5_0`.
+    pub fn hlsl(&self, variant: Variant) -> Result<Hlsl, String> {
+        let internal = |e: &dyn fmt::Display| tr!("cannot translate the shader: {e}", "shader tidak bisa diterjemahkan: {e}");
+        let (module, info) = if variant.top_mip {
+            let module = with_top_mip(self.module.clone());
+            let info = validator().validate(&module).map_err(|e| internal(e.as_inner()))?;
+            (Cow::Owned(module), Cow::Owned(info))
+        } else {
+            (Cow::Borrowed(&self.module), Cow::Borrowed(&self.info))
+        };
+        let mut options = hlsl::Options {
+            shader_model: hlsl::ShaderModel::V5_0,
+            fake_missing_bindings: false,
+            restrict_indexing: true,
+            force_loop_bounding: variant.bound_loops,
+            ..Default::default()
+        };
+        for list in [&BUFFERS[..], &TEXTURES, &SAMPLERS] {
+            for (register, binding) in (0..).zip(list) {
+                let target = hlsl::BindTarget { space: 0, register, ..Default::default() };
+                options.binding_map.insert(*binding, target);
+            }
+        }
+        options.sampler_buffer_binding_map.insert(hlsl::SamplerIndexBufferKey { group: 1 }, hlsl::BindTarget::default());
+        let mut code = String::new();
+        let pipeline = hlsl::PipelineOptions::default();
+        let written = hlsl::Writer::new(&mut code, &options, &pipeline).write(&module, &info, None).map_err(|e| internal(&e))?;
+        let entry = match written.entry_point_names.into_iter().next() {
+            Some(Ok(name)) => name,
+            Some(Err(e)) => return Err(internal(&e)),
+            None => return Err(internal(&"no entry point")),
+        };
+        let code = plain_samplers(&code);
+        Ok(Hlsl { code: if variant.top_mip { level_zero(&code) } else { code }, entry })
+    }
+}
+
+/// Replace automatic mip selection by the full-size level everywhere.
+fn with_top_mip(mut module: Module) -> Module {
+    let fix = |f: &mut naga::Function| {
+        for (_, e) in f.expressions.iter_mut() {
+            if let Expression::ImageSample { level, .. } = e {
+                if matches!(level, SampleLevel::Auto | SampleLevel::Bias(_)) {
+                    *level = SampleLevel::Zero;
+                }
+            }
+        }
+    };
+    module.functions.iter_mut().for_each(|(_, f)| fix(f));
+    module.entry_points.iter_mut().for_each(|e| fix(&mut e.function));
+    module
+}
+
+/// naga looks samplers up in a Direct3D 12 heap. Shader model 5.0 has neither
+/// heaps nor register spaces, so bind each sampler to its own register.
+fn plain_samplers(code: &str) -> String {
+    let mut out = String::with_capacity(code.len());
+    for line in code.lines() {
+        let heap = ["SamplerState nagaSamplerHeap[", "SamplerComparisonState nagaComparisonSamplerHeap[", "StructuredBuffer<uint> nagaGroup"];
+        if heap.iter().any(|h| line.starts_with(h)) {
+            continue;
+        }
+        let sampler = line.strip_prefix("static const SamplerState ").and_then(|rest| {
+            let (name, value) = rest.split_once(" = nagaSamplerHeap[")?;
+            let register = value.trim_end_matches([']', ';']).rsplit('[').next()?;
+            Some(format!("SamplerState {name} : register(s{register});"))
+        });
+        out.push_str(sampler.as_deref().unwrap_or(line));
+        out.push('\n');
+    }
+    out
+}
+
+/// naga writes `SampleLevelZero(s, uv)`, which only exists for comparisons.
+/// Make it `SampleLevel(s, uv, 0.0)`, with an offset staying the last argument.
+fn level_zero(code: &str) -> String {
+    let mut parts = code.split(".SampleLevelZero(");
+    let mut out = parts.next().unwrap_or("").to_string();
+    for part in parts {
+        let (mut depth, mut commas) = (0, 0);
+        let end = part.find(|c| {
+            match c {
+                '(' | '[' => depth += 1,
+                ')' | ']' => depth -= 1,
+                ',' if depth == 0 => commas += 1,
+                _ => {}
+            }
+            depth < 0 || commas == 2
+        });
+        let end = end.unwrap_or(part.len());
+        out += ".SampleLevel(";
+        out += &part[..end];
+        out += ", 0.0";
+        out += &part[end..];
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests;

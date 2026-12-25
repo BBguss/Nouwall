@@ -32,6 +32,8 @@ pub mod media_info;
 #[cfg(windows)]
 pub mod paths;
 #[cfg(windows)]
+pub mod picture;
+#[cfg(windows)]
 pub mod probe;
 #[cfg(windows)]
 pub mod render;
@@ -47,3 +49,5 @@ pub mod ui_server;
 pub mod update;
 #[cfg(windows)]
 pub mod util;
+#[cfg(windows)]
+pub mod watch;

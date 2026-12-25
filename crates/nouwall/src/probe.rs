@@ -23,6 +23,7 @@ use windows::Win32::System::Registry::{RegGetValueW, HKEY_LOCAL_MACHINE, RRF_RT_
 use windows::Win32::System::SystemInformation::{GetSystemInfo, GlobalMemoryStatusEx, MEMORYSTATUSEX, SYSTEM_INFO};
 use windows::Win32::UI::WindowsAndMessaging::{EDD_GET_DEVICE_INTERFACE_NAME, MONITORINFOF_PRIMARY};
 
+use crate::media_info;
 use crate::util::{from_wide, pcwstr, wide};
 
 const VENDOR_INTEL: u32 = 0x8086;
@@ -35,6 +36,7 @@ pub fn probe() -> HardwareInfo {
     HardwareInfo {
         gpu,
         decode,
+        missing_decoders: media_info::missing_decoders(),
         monitors: monitors(),
         logical_cpus: logical_cpus(),
         ram_mb: ram_mb(),

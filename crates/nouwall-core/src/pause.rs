@@ -1,5 +1,7 @@
 //! When a wallpaper on one monitor should stop rendering.
 
+use std::time::Duration;
+
 use serde::{Deserialize, Serialize};
 
 use crate::config::GeneralSettings;
@@ -56,6 +58,13 @@ pub struct PauseInputs {
     pub app: bool,
 }
 
+impl PauseInputs {
+    /// Nobody can see this wallpaper right now, whether it is paused or not.
+    pub fn is_hidden(&self) -> bool {
+        self.session_locked || self.display_off || self.coverage != Coverage::None
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PauseReason {
@@ -67,6 +76,36 @@ pub enum PauseReason {
     Battery,
     /// A program with a per-app rule is running.
     App,
+}
+
+/// How long a paused wallpaper keeps what it needs to go on at once, such as a
+/// video decoder. Nobody waits in front of a locked or dark screen.
+pub fn rest_after(inputs: &PauseInputs) -> Duration {
+    if inputs.session_locked || inputs.display_off {
+        Duration::ZERO
+    } else {
+        Duration::from_secs(60)
+    }
+}
+
+/// How often to look at what sends no event: a window that went fullscreen without
+/// moving to the front, or an edited settings file. `inputs` and the pause reason
+/// come from each monitor. `events` says that Windows reports other changes.
+pub fn check_every(monitors: &[(PauseInputs, Option<PauseReason>)], events: bool) -> Duration {
+    let all = |f: fn(&PauseInputs, PauseReason) -> bool| monitors.iter().all(|(i, r)| r.is_some_and(|r| f(i, r)));
+    if monitors.is_empty() {
+        // The desktop is not there yet.
+        Duration::from_secs(2)
+    } else if all(|i, _| i.session_locked || i.display_off) {
+        // Coming back is an event.
+        Duration::from_secs(60)
+    } else if all(|_, r| matches!(r, PauseReason::User | PauseReason::Battery)) {
+        Duration::from_secs(5)
+    } else if events {
+        Duration::from_secs(1)
+    } else {
+        Duration::from_millis(500)
+    }
 }
 
 pub fn decide(inputs: &PauseInputs, settings: &GeneralSettings) -> Option<PauseReason> {
@@ -114,6 +153,39 @@ mod tests {
         let wide = [window(0, 0, 4480, 1440)];
         assert_eq!((coverage(&first, &wide), coverage(&second, &wide)), (Coverage::Fullscreen, Coverage::Fullscreen));
         assert_eq!(coverage(&first, &[]), Coverage::None);
+    }
+
+    #[test]
+    fn decoders_go_at_once_when_nobody_can_look() {
+        let covered = PauseInputs { coverage: Coverage::Fullscreen, ..Default::default() };
+        assert_eq!(rest_after(&covered), Duration::from_secs(60));
+        // Also when the user had paused before.
+        for i in [PauseInputs { session_locked: true, user_paused: true, ..covered }, PauseInputs { display_off: true, ..covered }] {
+            assert_eq!(rest_after(&i), Duration::ZERO);
+        }
+    }
+
+    #[test]
+    fn hidden_is_about_the_screen_not_the_reason() {
+        let user = PauseInputs { user_paused: true, power: Some(PowerSource::Battery), ..Default::default() };
+        assert!(!user.is_hidden());
+        assert!(PauseInputs { session_locked: true, ..user }.is_hidden());
+        assert!(PauseInputs { display_off: true, ..user }.is_hidden());
+        assert!(PauseInputs { coverage: Coverage::Maximized, ..Default::default() }.is_hidden());
+    }
+
+    #[test]
+    fn looks_less_often_when_little_can_change() {
+        let run = (PauseInputs::default(), None);
+        let user = (PauseInputs { user_paused: true, ..Default::default() }, Some(PauseReason::User));
+        let film = (PauseInputs { coverage: Coverage::Fullscreen, ..Default::default() }, Some(PauseReason::Fullscreen));
+        let away = (PauseInputs { session_locked: true, ..user.0 }, Some(PauseReason::User));
+        let secs = |m: &[_]| check_every(m, true).as_secs();
+        assert_eq!((secs(&[run]), secs(&[film]), secs(&[user, film])), (1, 1, 1));
+        assert_eq!((secs(&[user, user]), secs(&[away, away]), secs(&[])), (5, 60, 2));
+        assert_eq!(check_every(&[run], false), Duration::from_millis(500));
+        // The settings may say to go on behind a locked screen some day.
+        assert_eq!(secs(&[(away.0, None)]), 1);
     }
 
     #[test]

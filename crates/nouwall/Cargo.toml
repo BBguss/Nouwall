@@ -26,10 +26,10 @@ serde_json = "1"
 log = { version = "0.4", features = ["std"] }
 
 [target.'cfg(windows)'.dependencies]
-wgpu = { version = "30", features = ["glsl"] }
-pollster = "1.0"
 bytemuck = { version = "1", features = ["derive"] }
 wry = "0.57"
+# The WebView2 calls wry has no method for (mute, suspend, picture of the page).
+webview2-com = "0.39"
 tray-icon = "0.26"
 rfd = "0.17"
 raw-window-handle = "0.6"
@@ -41,14 +41,17 @@ features = [
     "Win32_Foundation",
     "Win32_Globalization",
     "Win32_Graphics_Direct3D",
+    "Win32_Graphics_Direct3D_Fxc",
     "Win32_Graphics_Direct3D11",
     "Win32_Graphics_Direct3D12",
     "Win32_Graphics_Dwm",
     "Win32_Graphics_Dxgi",
     "Win32_Graphics_Dxgi_Common",
     "Win32_Graphics_Gdi",
+    "Win32_Graphics_Imaging",
     "Win32_Media_MediaFoundation",
     "Win32_Networking_WinHttp",
+    "Win32_Security",
     "Win32_System_Com",
     "Win32_System_Console",
     "Win32_System_DataExchange",
@@ -62,6 +65,7 @@ features = [
     "Win32_System_Threading",
     "Win32_Storage_Xps",
     "Win32_System_Variant",
+    "Win32_UI_Accessibility",
     "Win32_UI_HiDpi",
     "Win32_UI_Input_KeyboardAndMouse",
     "Win32_UI_Shell",

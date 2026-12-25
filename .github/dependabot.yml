@@ -5,7 +5,7 @@ updates:
     schedule:
       interval: weekly
     ignore:
-      # windows and windows-core must move together with wgpu/wry/webview2-com;
+      # windows and windows-core must move together with wry/webview2-com;
       # bump them by hand.
       - dependency-name: "windows"
         update-types: ["version-update:semver-minor", "version-update:semver-major"]

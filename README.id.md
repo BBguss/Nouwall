@@ -25,7 +25,7 @@ ketika wallpaper melebihi kemampuan perangkat Anda.
 ## Fitur
 
 - **Tiga jenis wallpaper, satu engine kecil**
-  - **Shader:** GLSL gaya Shadertoy atau WGSL, dirender dengan wgpu (DirectX 12, cadangan Vulkan/OpenGL).
+  - **Shader:** GLSL gaya Shadertoy atau WGSL, dirender dengan Direct3D 11.
   - **Video:** `.mp4`, `.mkv`, `.webm`, `.mov`, dan lainnya, di-decode hardware lewat Media Foundation.
   - **Web:** file HTML, folder dengan `index.html`, atau URL apa pun, ditampilkan lewat WebView2.
 - **Mengenali hardware Anda.**

@@ -10,17 +10,17 @@ use std::time::{Duration, Instant, SystemTime};
 use nouwall_core::hardware::unchanged_monitors;
 use nouwall_core::pause::{self, PauseInputs};
 use nouwall_core::tier::effective_shader_fps;
-use nouwall_core::timing::Debounce;
+use nouwall_core::timing::{Debounce, DeviceLoss, Recovery};
 use nouwall_core::update::Version;
 use nouwall_core::{
-    Config, ConfigError, Display, Entry, GeneralSettings, HardwareInfo, Kind, Library, MonitorInfo, MonitorTarget, PauseReason,
+    Adjust, Config, ConfigError, Display, Entry, GeneralSettings, HardwareInfo, Kind, Library, MonitorInfo, MonitorTarget, PauseReason,
     PowerSource, Profiles, Severity, TierReport,
 };
 use nouwall_core::{i18n, tr};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use windows::core::w;
-use windows::Win32::Foundation::{HANDLE, HINSTANCE, HWND, LPARAM, LRESULT, WPARAM};
+use windows::Win32::Foundation::{HANDLE, HINSTANCE, HWND, LPARAM, LRESULT, WAIT_OBJECT_0, WPARAM};
 use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED};
 use windows::Win32::System::DataExchange::COPYDATASTRUCT;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
@@ -28,26 +28,31 @@ use windows::Win32::System::Power::{RegisterPowerSettingNotification, POWERBROAD
 use windows::Win32::System::RemoteDesktop::{WTSRegisterSessionNotification, NOTIFY_FOR_THIS_SESSION};
 use windows::Win32::System::SystemServices::GUID_CONSOLE_DISPLAY_STATE;
 use windows::Win32::System::Threading::{
-    CreateWaitableTimerExW, SetWaitableTimer, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, INFINITE, TIMER_ALL_ACCESS,
+    CancelWaitableTimer, CreateWaitableTimerExW, SetWaitableTimer, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, INFINITE, TIMER_ALL_ACCESS,
 };
 use windows::Win32::UI::Shell::ShellExecuteW;
 use windows::Win32::UI::WindowsAndMessaging::*;
 use wry::WebContext;
 
-use crate::render::shader::{Gpu, Language, ShaderRenderer};
+use crate::render::gpu::GpuPool;
+use crate::render::shader::{ShaderRenderer, Source};
 use crate::render::solid::Solid;
-use crate::render::video::VideoRenderer;
+use crate::render::video::{VideoPool, VideoRenderer};
 use crate::render::web::WebRenderer;
-use crate::render::{RenderOptions, Renderer};
+use crate::render::{Health, RenderOptions, Renderer};
 use crate::settings::{self, SettingsWindow};
 use crate::tray::{Tray, TrayAction};
 use crate::util::{hstring, Hwnd};
+use crate::watch::{self, WindowEvents};
 use crate::{autostart, builtin, commands, desktop, hotkeys, instance, paths, probe, stills, update};
 
 mod features;
 use features::Features;
 
-const TICK: Duration = Duration::from_millis(500);
+/// A window that comes to the front or is minimized needs a moment to get there.
+const WINDOW_DELAY: Duration = Duration::from_millis(100);
+/// Up to here a frame could be late by a visible amount with a normal timeout.
+const PRECISE_WAIT: Duration = Duration::from_millis(50);
 /// Unfinished imports older than this are not running any more.
 const LEFTOVER_AGE: Duration = Duration::from_secs(3600);
 /// After sign-in the network needs a moment.
@@ -64,6 +69,7 @@ enum ControllerEvent {
     ExplorerRestarted,
     Locked(bool),
     DisplayOn(bool),
+    PowerChanged,
 }
 
 thread_local! {
@@ -106,6 +112,9 @@ unsafe extern "system" fn controller_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LP
             LRESULT(0)
         }
         WM_POWERBROADCAST => {
+            if w.0 == PBT_APMPOWERSTATUSCHANGE as usize {
+                push(ControllerEvent::PowerChanged);
+            }
             if w.0 == PBT_POWERSETTINGCHANGE as usize {
                 let s = &*(l.0 as *const POWERBROADCAST_SETTING);
                 if s.PowerSetting == GUID_CONSOLE_DISPLAY_STATE {
@@ -166,14 +175,38 @@ struct Host {
     monitor: MonitorInfo,
     wallpaper: Option<String>,
     renderer: Option<Box<dyn Renderer>>,
-    paused: Option<PauseReason>,
+    paused: Option<Pause>,
     next: Option<Instant>,
+    failure: Option<Failure>,
+}
+
+struct Pause {
+    reason: PauseReason,
+    /// Nobody can see the wallpaper.
+    hidden: bool,
+    since: Instant,
+    /// The renderer gave back what it does not need for a while.
+    resting: bool,
+}
+
+/// Why a window shows a plain colour instead of its wallpaper.
+struct Failure {
+    text: String,
+    /// The graphics device was the problem, not the wallpaper.
+    device: bool,
+}
+
+/// Why a renderer could not be made.
+enum LoadError {
+    /// The graphics device does not work right now; worth another try.
+    Device(windows::core::Error),
+    Wallpaper(String),
 }
 
 impl Host {
     fn new(desk: &desktop::Desktop, monitor: MonitorInfo) -> Option<Host> {
         match desktop::create_host(desk, &monitor) {
-            Ok(hwnd) => Some(Host { hwnd, monitor, wallpaper: None, renderer: None, paused: None, next: None }),
+            Ok(hwnd) => Some(Host { hwnd, monitor, wallpaper: None, renderer: None, paused: None, next: None, failure: None }),
             Err(e) => {
                 log::error!("host monitor {}: {e}", monitor.index);
                 None
@@ -234,7 +267,11 @@ pub struct App {
     config_error: Option<String>,
     library: Library,
     entries: Vec<Entry>,
-    gpu: Option<Rc<Gpu>>,
+    gpus: GpuPool,
+    videos: VideoPool,
+    device_loss: DeviceLoss,
+    /// When to start wallpapers again that stopped with the graphics device.
+    retry_at: Option<Instant>,
     web_ctx: Rc<RefCell<WebContext>>,
     settings: Option<SettingsWindow>,
     ipc: Rc<RefCell<Vec<String>>>,
@@ -252,8 +289,12 @@ pub struct App {
     quit: bool,
     /// Windows is signing out or shutting down.
     ending: bool,
+    windows: WindowEvents,
+    /// Efficiency mode is on.
+    efficient: bool,
+    /// How often `periodic` runs right now.
+    tick: Duration,
     next_tick: Instant,
-    ticks: u64,
 }
 
 fn mtime(path: &Path) -> Option<SystemTime> {
@@ -335,7 +376,10 @@ impl App {
             config_error,
             library,
             entries: Vec::new(),
-            gpu: None,
+            gpus: GpuPool::default(),
+            videos: VideoPool::default(),
+            device_loss: DeviceLoss::default(),
+            retry_at: None,
             web_ctx,
             settings: None,
             ipc: Rc::new(RefCell::new(Vec::new())),
@@ -351,9 +395,14 @@ impl App {
             power,
             quit: false,
             ending: false,
+            windows: WindowEvents::new(),
+            efficient: false,
+            tick: Duration::from_secs(1),
             next_tick: Instant::now(),
-            ticks: 0,
         };
+        if !app.windows.is_complete() {
+            log::warn!("Windows does not report changes of other windows, checking more often");
+        }
         app.rescan_library();
         app.apply_rules();
         app.tray = match Tray::new(&app.entries, app.current_all(), false, autostart::is_enabled()) {
@@ -440,15 +489,17 @@ impl App {
         for i in 0..self.hosts.len() {
             let host = &self.hosts[i];
             let entry = host.wallpaper.as_ref().and_then(|id| self.entries.iter().find(|e| e.id == *id));
-            let display = entry.map(|e| e.manifest.display.sanitized()).unwrap_or_default();
-            let opts = self.options(&host.monitor, &display);
-            if let Some(r) = self.hosts[i].renderer.as_mut() {
+            let (display, adjust) = entry.map(|e| (e.manifest.display.sanitized(), e.manifest.adjust)).unwrap_or_default();
+            let opts = self.options(&host.monitor, &display, adjust);
+            let host = &mut self.hosts[i];
+            if let Some(r) = host.renderer.as_mut() {
                 r.update(&opts);
+                host.next = Some(Instant::now());
             }
         }
     }
 
-    fn options(&self, m: &MonitorInfo, display: &Display) -> RenderOptions {
+    fn options(&self, m: &MonitorInfo, display: &Display, adjust: Adjust) -> RenderOptions {
         let g = &self.config.general;
         RenderOptions {
             fps: effective_shader_fps(&self.report, g.fps_cap.min(m.refresh_hz.max(1)), self.power, g.battery_saver),
@@ -462,66 +513,112 @@ impl App {
             volume: g.volume,
             monitor_x: m.x,
             monitor_y: m.y,
+            adjust: adjust.uniform(),
         }
     }
 
-    fn make_renderer(&mut self, idx: usize, id: &str) -> Box<dyn Renderer> {
+    fn make_renderer(&mut self, idx: usize, id: &str) -> Result<Box<dyn Renderer>, LoadError> {
         let hwnd = self.hosts[idx].hwnd;
         let size = self.hosts[idx].size();
-        let entry = match self.library.get(id) {
-            Ok(e) => e,
-            Err(e) => return Box::new(Solid::new(hwnd, tr!("error: {e}", "galat: {e}"))),
-        };
+        let entry = self.library.get(id).map_err(|e| LoadError::Wallpaper(e.to_string()))?;
         let path = match entry.entry_path() {
             Ok(p) => p,
             Err(_) if entry.manifest.is_remote() => PathBuf::new(),
-            Err(e) => {
-                log::error!("monitor {idx}: {e}");
-                return Box::new(Solid::new(hwnd, tr!("error: {e}", "galat: {e}")));
-            }
+            Err(e) => return Err(LoadError::Wallpaper(e.to_string())),
         };
         let display = entry.manifest.display.sanitized();
-        let opts = self.options(&self.hosts[idx].monitor, &display);
-        let result: Result<Box<dyn Renderer>, String> = match entry.manifest.kind {
+        let opts = self.options(&self.hosts[idx].monitor, &display, entry.manifest.adjust);
+        let device = &self.hosts[idx].monitor.device;
+        let renderer: Box<dyn Renderer> = match entry.manifest.kind {
             Kind::Shader => {
-                if self.gpu.is_none() {
-                    match Gpu::new(Hwnd(hwnd)) {
-                        Ok(g) => self.gpu = Some(g),
-                        Err(e) => log::error!("wgpu: {e}"),
-                    }
-                }
-                match (&self.gpu, commands::Shader::read(&entry).map(|s| s.with_values(&entry.manifest.values))) {
-                    (Some(gpu), Ok(src)) => {
-                        ShaderRenderer::new(gpu.clone(), Hwnd(hwnd), size, Language::from_path(&path), &src, opts)
-                            .map(|r| Box::new(r) as Box<dyn Renderer>)
-                    }
-                    (None, _) => Err(tr!("no GPU available for shaders", "GPU tidak tersedia untuk shader")),
-                    (_, Err(e)) => Err(e),
-                }
+                let shader = commands::Shader::read(&entry).map_err(LoadError::Wallpaper)?;
+                let source = Source { lang: shader.lang, text: shader.source, params: shader.params };
+                let gpu = self.gpus.get(device).map_err(LoadError::Device)?;
+                let mut r = ShaderRenderer::new(&gpu, hwnd, size, source, opts).map_err(LoadError::Device)?;
+                r.set_params(&entry.manifest.values);
+                Box::new(r)
             }
             Kind::Video => {
-                let fps = entry.manifest.video.as_ref().map(|v| v.fps).unwrap_or(0);
-                VideoRenderer::new(hwnd, size, &path, fps, display, opts)
-                    .map(|r| Box::new(r) as Box<dyn Renderer>)
-                    .map_err(|e| e.to_string())
+                let gpu = self.gpus.get(device).map_err(LoadError::Device)?;
+                let stream = self.videos.open(&gpu, &path, entry.manifest.video.as_ref());
+                Box::new(VideoRenderer::new(stream, hwnd, size, display, opts).map_err(LoadError::Device)?)
             }
-            // Drawn by the new shader backend, see .plan (perf round).
-            Kind::Image => Err(tr!("pictures cannot be shown yet", "gambar belum bisa ditampilkan")),
+            Kind::Image => return Err(LoadError::Wallpaper(tr!("pictures cannot be shown yet", "gambar belum bisa ditampilkan"))),
             Kind::Web => {
                 let url = if entry.manifest.is_remote() { entry.manifest.entry.clone() } else { file_url(&path) };
-                WebRenderer::new(&self.web_ctx, Hwnd(hwnd), size, &url, display.zoom, opts)
-                    .map(|r| Box::new(r) as Box<dyn Renderer>)
+                Box::new(WebRenderer::new(&self.web_ctx, Hwnd(hwnd), size, &url, display.zoom, opts).map_err(LoadError::Wallpaper)?)
             }
         };
-        match result {
-            Ok(r) => {
-                log::info!("monitor {}: {} ({})", idx, entry.manifest.title, entry.manifest.kind.label());
-                r
+        log::info!("monitor {}: {} ({})", idx, entry.manifest.title, entry.manifest.kind.label());
+        Ok(renderer)
+    }
+
+    /// Show a plain colour instead of a wallpaper that does not work.
+    fn show_failure(&mut self, idx: usize, text: String, device: bool) {
+        let host = &mut self.hosts[idx];
+        log::error!("monitor {idx}: cannot show {}: {text}", host.wallpaper.as_deref().unwrap_or("-"));
+        host.renderer = None;
+        host.renderer = Some(Box::new(Solid::new(host.hwnd, tr!("error: {text}", "galat: {text}"))));
+        host.next = None;
+        host.failure = Some(Failure { text, device });
+    }
+
+    /// Replace renderers that cannot go on. When the graphics device or the
+    /// browser was lost their wallpapers start again a little later.
+    fn check_health(&mut self) {
+        let hang = self.gpus.take_lost();
+        let mut stopped = Vec::new();
+        let (mut failed, mut crash) = (false, false);
+        for i in 0..self.hosts.len() {
+            match self.hosts[i].renderer.as_ref().map_or(Health::Ok, |r| r.health()) {
+                Health::Ok => {}
+                h @ (Health::DeviceLost | Health::Crashed) => {
+                    crash |= h == Health::Crashed;
+                    self.hosts[i].renderer = None;
+                    self.hosts[i].next = None;
+                    stopped.push(i);
+                }
+                Health::Failed(e) => {
+                    self.show_failure(i, e, false);
+                    failed = true;
+                }
             }
-            Err(e) => {
-                log::error!("monitor {}: cannot load {}: {e}", idx, entry.id);
-                Box::new(Solid::new(hwnd, tr!("error: {e}", "galat: {e}")))
+        }
+        if !stopped.is_empty() || hang.is_some() {
+            failed |= self.device_lost(&stopped, crash || hang.unwrap_or(false));
+        }
+        if failed {
+            self.push_state();
+        }
+    }
+
+    /// Plan the next attempt. Returns true when there will not be one.
+    fn device_lost(&mut self, stopped: &[usize], hang: bool) -> bool {
+        match self.device_loss.lost(Instant::now(), hang) {
+            Recovery::RetryAt(t) => {
+                self.retry_at = Some(t);
+                false
             }
+            Recovery::GiveUp => {
+                for i in stopped {
+                    let text = tr!("it keeps stopping, so it was not started again", "terus berhenti, jadi tidak dimulai lagi");
+                    self.show_failure(*i, text, true);
+                }
+                true
+            }
+        }
+    }
+
+    /// The device may work again after the screen or the session came back.
+    fn retry_failed_devices(&mut self) {
+        let mut again = false;
+        for h in self.hosts.iter_mut().filter(|h| h.failure.as_ref().is_some_and(|f| f.device)) {
+            h.renderer = None;
+            again = true;
+        }
+        if again {
+            self.device_loss.reset();
+            self.load_wallpapers(false);
         }
     }
 
@@ -534,12 +631,10 @@ impl App {
             if !force && want == self.hosts[i].wallpaper && self.hosts[i].renderer.is_some() {
                 continue;
             }
-            // A window keeps its swap chain (and wgpu its probe surface, which it
-            // frees lazily) until destroyed, so every renderer gets a fresh window.
+            // Swap chains, WebView2 and GDI do not mix well in one window, so
+            // every renderer gets a fresh one.
             self.hosts[i].renderer = None;
-            if let Some(gpu) = &self.gpu {
-                let _ = gpu.device.poll(wgpu::PollType::Wait { submission_index: None, timeout: Some(Duration::from_secs(1)) });
-            }
+            self.hosts[i].failure = None;
             if let Some(desk) = self.desktop {
                 match desktop::create_host(&desk, &self.hosts[i].monitor) {
                     Ok(hwnd) => {
@@ -551,15 +646,23 @@ impl App {
                     Err(e) => log::error!("host monitor {}: {e}", self.hosts[i].monitor.index),
                 }
             }
-            let renderer = match &want {
+            let made = match &want {
                 Some(id) => self.make_renderer(i, id),
-                None => Box::new(Solid::new(self.hosts[i].hwnd, tr!("no wallpaper", "tidak ada wallpaper"))),
+                None => Ok(Box::new(Solid::new(self.hosts[i].hwnd, tr!("no wallpaper", "tidak ada wallpaper"))) as Box<dyn Renderer>),
             };
             let host = &mut self.hosts[i];
-            host.renderer = Some(renderer);
             host.wallpaper = want;
             host.paused = None;
             host.next = Some(Instant::now());
+            match made {
+                Ok(r) => host.renderer = Some(r),
+                Err(LoadError::Wallpaper(e)) => self.show_failure(i, e, false),
+                Err(LoadError::Device(e)) => {
+                    log::error!("monitor {i}: graphics device: {e}");
+                    host.next = None;
+                    self.device_lost(&[i], false);
+                }
+            }
         }
         self.update_pause();
         self.watch_shaders();
@@ -568,6 +671,9 @@ impl App {
     fn update_pause(&mut self) {
         let g = self.config.general.clone();
         let windows = if g.pause_on_fullscreen || g.pause_on_maximized { desktop::app_windows() } else { Vec::new() };
+        let now = Instant::now();
+        let mut rested = false;
+        let mut states = Vec::with_capacity(self.hosts.len());
         for host in self.hosts.iter_mut() {
             let inputs = PauseInputs {
                 coverage: pause::coverage(&host.monitor, &windows),
@@ -578,14 +684,44 @@ impl App {
                 app: self.features.showing(host.monitor.index).is_some_and(|s| s.paused_by.is_some()),
             };
             let reason = pause::decide(&inputs, &g);
-            if reason != host.paused {
+            states.push((inputs, reason));
+            let hidden = inputs.is_hidden();
+            if reason.map(|r| (r, hidden)) != host.paused.as_ref().map(|p| (p.reason, p.hidden)) {
                 log::info!("monitor {} pause: {:?}", host.monitor.index, reason);
-                host.paused = reason;
+                let before = host.paused.take();
+                host.paused = reason.map(|reason| match before {
+                    Some(p) => Pause { reason, hidden, ..p },
+                    None => Pause { reason, hidden, since: now, resting: false },
+                });
                 if let Some(r) = host.renderer.as_mut() {
+                    r.set_hidden(hidden);
                     r.set_paused(reason.is_some());
                 }
-                host.next = if reason.is_some() { None } else { Some(Instant::now()) };
+                host.next = Some(now);
             }
+            if let (Some(p), Some(r)) = (&mut host.paused, host.renderer.as_mut()) {
+                if !p.resting && now - p.since >= pause::rest_after(&inputs) {
+                    (p.resting, rested) = (true, true);
+                    r.rest();
+                    host.next = Some(now);
+                }
+            }
+        }
+        if rested && self.hosts.iter().all(|h| h.paused.as_ref().is_some_and(|p| p.resting)) {
+            self.gpus.iter().for_each(|g| g.trim());
+        }
+        self.tick = pause::check_every(&states, self.windows.is_complete());
+        self.next_tick = self.next_tick.min(now + self.tick);
+        self.update_efficiency();
+    }
+
+    /// Be modest while there is nothing to see of us.
+    fn update_efficiency(&mut self) {
+        let idle = !self.hosts.is_empty() && self.hosts.iter().all(|h| h.paused.is_some());
+        let on = idle && self.settings.is_none() && !self.features.busy();
+        if on != self.efficient {
+            self.efficient = on;
+            watch::set_efficient(on);
         }
     }
 
@@ -600,7 +736,6 @@ impl App {
     }
 
     fn periodic(&mut self) {
-        self.ticks += 1;
         // Power source: shader fps depends on it.
         let (power, percent) = probe::power_status();
         self.hw.battery_percent = percent;
@@ -610,20 +745,16 @@ impl App {
             self.hw.power = power;
             self.update_renderers();
         }
-        if self.display_changed.take(Instant::now()) {
-            self.sync_hosts();
-            self.push_state();
-        }
+        self.gpus.tidy(Instant::now());
+        self.check_health();
         if self.desktop.is_none() || self.hosts.is_empty() {
-            if self.ticks.is_multiple_of(4) {
-                self.attach();
-            }
+            self.attach();
         } else if self.desktop.is_some_and(|d| !d.is_alive()) {
             log::warn!("desktop window gone, attaching again");
             self.attach();
         }
         // Config edited by hand or by `nouwallctl`.
-        if self.ticks.is_multiple_of(4) && mtime(&paths::config_file()) != self.config_mtime {
+        if mtime(&paths::config_file()) != self.config_mtime {
             self.reload_config();
         }
         self.features_tick();
@@ -716,6 +847,7 @@ impl App {
             Ok(s) => self.settings = Some(s),
             Err(e) => log::error!("settings window: {e}"),
         }
+        self.update_efficiency();
     }
 
     fn open_path(&self, path: &Path) {
@@ -769,7 +901,7 @@ impl App {
                     "wallpaper": self.features.wallpaper(m.index).or_else(|| self.config.wallpaper_for(m, &self.hw.monitors)),
                     "showing": self.features.showing(m.index),
                     "status": host.and_then(|h| h.renderer.as_ref()).map(|r| r.status()).unwrap_or_default(),
-                    "paused": host.and_then(|h| h.paused),
+                    "paused": host.and_then(|h| h.paused.as_ref()).map(|p| p.reason),
                 })
             })
             .collect();
@@ -797,7 +929,13 @@ impl App {
 
     /// What the user should know about; the settings window shows each once.
     fn problems(&self) -> Vec<String> {
-        self.config_error.iter().cloned().chain(self.feature_problems()).collect()
+        let failures = self.hosts.iter().filter_map(|h| {
+            let f = h.failure.as_ref()?;
+            let id = h.wallpaper.as_deref().unwrap_or_default();
+            let title = self.entries.iter().find(|e| e.id == id).map_or(id, |e| e.manifest.title.as_str());
+            Some(format!("{title}: {}", f.text))
+        });
+        self.config_error.iter().cloned().chain(failures).chain(self.feature_problems()).collect()
     }
 
     fn push_state(&self) {
@@ -1041,15 +1179,25 @@ impl App {
                     log::info!("Explorer restarted, attaching again");
                     self.attach();
                 }
+                ControllerEvent::PowerChanged => self.next_tick = Instant::now(),
                 ControllerEvent::Locked(l) => {
                     self.locked = l;
                     self.update_pause();
+                    if !l {
+                        self.retry_failed_devices();
+                    }
                 }
                 ControllerEvent::DisplayOn(on) => {
                     self.display_off = !on;
                     self.update_pause();
+                    if on {
+                        self.retry_failed_devices();
+                    }
                 }
             }
+        }
+        if self.windows.take_changed() {
+            self.next_tick = self.next_tick.min(Instant::now() + WINDOW_DELAY);
         }
         for ev in settings::take_events() {
             match ev {
@@ -1058,7 +1206,10 @@ impl App {
                         s.fit();
                     }
                 }
-                settings::WindowEvent::Closed => self.settings = None,
+                settings::WindowEvent::Closed => {
+                    self.settings = None;
+                    self.update_efficiency();
+                }
                 settings::WindowEvent::Dragging(over) => self.emit("drag", &json!(over)),
                 settings::WindowEvent::Dropped(files) => {
                     self.emit("drag", &json!(false));
@@ -1080,17 +1231,27 @@ impl App {
     }
 
     fn render_due(&mut self, now: Instant) {
+        if self.retry_at.is_some_and(|t| t <= now) {
+            self.retry_at = None;
+            self.load_wallpapers(false);
+        }
+        let mut trouble = false;
         for host in self.hosts.iter_mut() {
             if let (Some(next), Some(r)) = (host.next, host.renderer.as_mut()) {
                 if next <= now {
                     host.next = r.frame(now);
+                    trouble |= r.health() != Health::Ok;
                 }
             }
+        }
+        if trouble {
+            self.check_health();
         }
     }
 
     fn next_deadline(&self) -> Instant {
-        self.hosts.iter().filter_map(|h| h.next).fold(self.next_tick, Instant::min)
+        let others = self.retry_at.into_iter().chain(self.display_changed.due());
+        self.hosts.iter().filter_map(|h| h.next).chain(others).fold(self.next_tick, Instant::min)
     }
 
     fn wait_until(&self, deadline: Instant) {
@@ -1099,14 +1260,19 @@ impl App {
             return;
         }
         let wait = deadline - now;
+        // Negative = relative time in 100 ns units.
+        let due = -((wait.as_nanos() / 100) as i64).max(1);
         unsafe {
-            // Negative = relative time in 100 ns units.
-            let due = -((wait.as_nanos() / 100) as i64).max(1);
-            let handles = [self.timer];
-            if SetWaitableTimer(self.timer, &due, 0, None, None, false).is_ok() {
-                MsgWaitForMultipleObjectsEx(Some(&handles), INFINITE, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
+            // The precise timer costs power, so only frames use it.
+            if wait <= PRECISE_WAIT && SetWaitableTimer(self.timer, &due, 0, None, None, false).is_ok() {
+                let woken = MsgWaitForMultipleObjectsEx(Some(&[self.timer]), INFINITE, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
+                if woken != WAIT_OBJECT_0 {
+                    let _ = CancelWaitableTimer(self.timer);
+                }
             } else {
-                MsgWaitForMultipleObjectsEx(None, wait.as_millis() as u32, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
+                // Rounded up, so the loop does not come back a moment too early.
+                let ms = wait.as_millis().min(u128::from(INFINITE - 2)) as u32 + 1;
+                MsgWaitForMultipleObjectsEx(None, ms, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
             }
         }
     }
@@ -1133,9 +1299,14 @@ impl App {
             self.pump();
             self.drain_events();
             let now = Instant::now();
+            if self.display_changed.take(now) {
+                self.sync_hosts();
+                self.push_state();
+            }
             if now >= self.next_tick {
+                // Set first: `periodic` may want to come back sooner.
+                self.next_tick = now + Duration::from_secs(60);
                 self.periodic();
-                self.next_tick = now + TICK;
             }
             self.render_due(Instant::now());
         }

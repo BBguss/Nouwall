@@ -1,21 +1,26 @@
 //! Web wallpapers in WebView2 (through wry).
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::Instant;
 
-use nouwall_core::{tr, Kind};
+use nouwall_core::page::{Capture, Page, Step};
+use nouwall_core::{tr, Display, Kind};
+use webview2_com::Microsoft::Web::WebView2::Win32::{
+    ICoreWebView2_3, ICoreWebView2_8, COREWEBVIEW2_CAPTURE_PREVIEW_IMAGE_FORMAT_PNG,
+    COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED, COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED,
+};
+use webview2_com::{CapturePreviewCompletedHandler, ProcessFailedEventHandler, TrySuspendCompletedHandler};
+use windows::core::{Error, Interface};
+use windows::Win32::Foundation::{E_OUTOFMEMORY, HWND};
+use windows::Win32::System::Com::IStream;
+use windows::Win32::UI::Shell::SHCreateMemStream;
 use wry::dpi::{PhysicalPosition, PhysicalSize};
-use wry::{Rect, WebContext, WebView, WebViewBuilder};
+use wry::{MemoryUsageLevel, PageLoadEvent, Rect, WebContext, WebView, WebViewBuilder, WebViewExtWindows};
 
-use super::{RenderOptions, Renderer};
+use super::still::Still;
+use super::{Health, RenderOptions, Renderer};
 use crate::util::Hwnd;
-
-const MUTE_SCRIPT: &str = r#"(() => {
-  const mute = () => document.querySelectorAll('video,audio').forEach(e => { e.muted = true; });
-  document.addEventListener('DOMContentLoaded', mute);
-  new MutationObserver(mute).observe(document, { subtree: true, childList: true });
-})();"#;
 
 const PAUSE_SCRIPT: &str = "document.querySelectorAll('video,audio').forEach(e => { e.dataset.nouwallPlaying = String(!e.paused); e.pause(); }); window.dispatchEvent(new CustomEvent('nouwall:pause'));";
 const RESUME_SCRIPT: &str = "document.querySelectorAll('video,audio').forEach(e => { if (e.dataset.nouwallPlaying === 'true') e.play(); }); window.dispatchEvent(new CustomEvent('nouwall:resume'));";
@@ -33,7 +38,18 @@ pub fn bounds(width: u32, height: u32) -> Rect {
 
 pub struct WebRenderer {
     webview: WebView,
+    host: HWND,
+    page: Page,
+    /// Set when the page finished loading.
+    loaded: Rc<Cell<bool>>,
+    /// Set when the process behind the page is gone.
+    crashed: Rc<Cell<bool>>,
+    /// The picture that is being taken, and its result.
+    capture: Option<(IStream, Rc<Cell<Capture>>)>,
+    still: Option<Still>,
     paused: bool,
+    size: (u32, u32),
+    zoom: f64,
     url: String,
 }
 
@@ -46,16 +62,141 @@ impl WebRenderer {
         zoom: f32,
         opts: RenderOptions,
     ) -> Result<Self, String> {
+        let loaded = Rc::new(Cell::new(false));
+        let done = loaded.clone();
         let mut ctx = ctx.borrow_mut();
-        let mut b = builder(&mut ctx).with_url(url).with_bounds(bounds(size.0, size.1)).with_focused(false);
-        if opts.mute {
-            b = b.with_initialization_script(MUTE_SCRIPT);
+        let webview = builder(&mut ctx)
+            .with_url(url)
+            .with_bounds(bounds(size.0, size.1))
+            .with_focused(false)
+            .with_on_page_load_handler(move |event, _| {
+                if matches!(event, PageLoadEvent::Finished) {
+                    done.set(true);
+                }
+            })
+            .build_as_child(&hwnd)
+            .map_err(|e| e.to_string())?;
+        let r = Self {
+            webview,
+            host: hwnd.0,
+            page: Page::new(Instant::now()),
+            loaded,
+            crashed: Rc::new(Cell::new(false)),
+            capture: None,
+            still: None,
+            paused: false,
+            size,
+            zoom: f64::from(zoom),
+            url: url.to_string(),
+        };
+        r.set_muted(opts.mute);
+        r.watch_processes();
+        if (r.zoom - 1.0).abs() > 0.01 {
+            r.apply_layout();
         }
-        let webview = b.build_as_child(&hwnd).map_err(|e| e.to_string())?;
-        if (zoom - 1.0).abs() > 0.01 {
-            let _ = webview.zoom(f64::from(zoom));
+        Ok(r)
+    }
+
+    /// Notice when the browser or the process of the page ends. The other
+    /// processes come back by themselves.
+    fn watch_processes(&self) {
+        let crashed = self.crashed.clone();
+        let handler = ProcessFailedEventHandler::create(Box::new(move |_, args| {
+            let mut kind = COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED;
+            if let Some(a) = args {
+                // SAFETY: writes one value of this type.
+                unsafe { a.ProcessFailedKind(&mut kind) }?;
+            }
+            log::warn!("web page: process failed ({})", kind.0);
+            if [COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED, COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED].contains(&kind) {
+                crashed.set(true);
+            }
+            Ok(())
+        }));
+        let mut token = 0;
+        // The page is closed before the handler matters, so the token is not kept.
+        if let Err(e) = unsafe { self.webview.webview().add_ProcessFailed(&handler, &mut token) } {
+            log::warn!("cannot watch the web page: {e}");
         }
-        Ok(Self { webview, paused: false, url: url.to_string() })
+    }
+
+    /// All sound of the page, whatever makes it.
+    fn set_muted(&self, mute: bool) {
+        let set = self.webview.webview().cast::<ICoreWebView2_8>().and_then(|w| unsafe { w.SetIsMuted(mute) });
+        if let Err(e) = set {
+            log::warn!("cannot mute the page: {e}");
+        }
+    }
+
+    fn apply_layout(&self) {
+        let _ = self.webview.set_bounds(bounds(self.size.0, self.size.1));
+        let _ = self.webview.zoom(self.zoom);
+    }
+
+    fn run(&self, script: &str) {
+        if let Err(e) = self.webview.evaluate_script(script) {
+            log::warn!("web page: {e}");
+        }
+    }
+
+    fn start_capture(&mut self) {
+        let result = Rc::new(Cell::new(Capture::Running));
+        let done = result.clone();
+        // Runs later, from the message loop.
+        let handler = CapturePreviewCompletedHandler::create(Box::new(move |hr| {
+            done.set(if hr.is_ok() { Capture::Done } else { Capture::Failed });
+            Ok(())
+        }));
+        // SAFETY: plain COM calls; WebView2 keeps the stream until it is done.
+        let started = unsafe { SHCreateMemStream(None) }.ok_or_else(|| Error::from_hresult(E_OUTOFMEMORY)).and_then(|image| {
+            unsafe { self.webview.webview().CapturePreview(COREWEBVIEW2_CAPTURE_PREVIEW_IMAGE_FORMAT_PNG, &image, &handler) }?;
+            Ok(image)
+        });
+        match started {
+            Ok(image) => self.capture = Some((image, result)),
+            Err(e) => {
+                log::warn!("picture of the page: {e}");
+                self.capture = None;
+            }
+        }
+    }
+
+    /// Let the page sleep, `covered` by the picture that was taken.
+    fn sleep(&mut self, covered: bool) {
+        self.still = None;
+        let image = self.capture.take().filter(|_| covered);
+        if let Some((image, _)) = image {
+            match Still::show(self.host, self.size, image) {
+                Ok(still) => self.still = Some(still),
+                Err(e) => {
+                    log::warn!("picture of the page: {e}");
+                    return self.page.failed();
+                }
+            }
+        }
+        let _ = self.webview.set_visible(false);
+        let _ = self.webview.set_memory_usage_level(MemoryUsageLevel::Low);
+        let handler = TrySuspendCompletedHandler::create(Box::new(|hr, done| {
+            log::debug!("web page suspended: {done} {hr:?}");
+            Ok(())
+        }));
+        let suspended = self.webview.webview().cast::<ICoreWebView2_3>().and_then(|w| unsafe { w.TrySuspend(&handler) });
+        if let Err(e) = suspended {
+            log::debug!("web page stays in memory: {e}");
+        }
+    }
+
+    fn wake(&mut self) {
+        self.capture = None;
+        // Resume is an error when the page was not suspended.
+        let _ = self.webview.webview().cast::<ICoreWebView2_3>().and_then(|w| unsafe { w.Resume() });
+        let _ = self.webview.set_memory_usage_level(MemoryUsageLevel::Normal);
+        self.apply_layout();
+        let _ = self.webview.set_visible(true);
+        if let Some(s) = &self.still {
+            s.keep_on_top();
+        }
+        self.run(RESUME_SCRIPT);
     }
 }
 
@@ -65,21 +206,69 @@ impl Renderer for WebRenderer {
     }
 
     fn resize(&mut self, width: u32, height: u32) {
-        let _ = self.webview.set_bounds(bounds(width, height));
+        self.size = (width.max(1), height.max(1));
+        if let Some(s) = &self.still {
+            s.resize(self.size);
+        }
+        // Touching a page that sleeps would wake it up; `wake` does it then.
+        if !self.page.is_asleep() {
+            self.apply_layout();
+        }
     }
 
     fn set_paused(&mut self, paused: bool) {
-        if paused == self.paused {
-            return;
-        }
         self.paused = paused;
-        let _ = self.webview.evaluate_script(if paused { PAUSE_SCRIPT } else { RESUME_SCRIPT });
-        // Hidden WebView2 throttles timers and requestAnimationFrame.
-        let _ = self.webview.set_visible(!paused);
+        self.page.set_paused(paused);
     }
 
-    fn frame(&mut self, _now: Instant) -> Option<Instant> {
-        None
+    fn set_hidden(&mut self, hidden: bool) {
+        self.page.set_hidden(hidden);
+    }
+
+    fn rest(&mut self) {
+        self.page.retry();
+    }
+
+    fn frame(&mut self, now: Instant) -> Option<Instant> {
+        if self.loaded.get() {
+            self.page.loaded(now);
+        }
+        loop {
+            let capture = self.capture.as_ref().map_or(Capture::Failed, |(_, c)| c.get());
+            match self.page.step(now, capture) {
+                Step::Wait(until) => return until,
+                Step::Capture => {
+                    self.run(PAUSE_SCRIPT);
+                    self.start_capture();
+                }
+                Step::Sleep { covered } => self.sleep(covered),
+                Step::Wake => self.wake(),
+                Step::Uncover => self.still = None,
+            }
+        }
+    }
+
+    fn set_display(&mut self, display: &Display, _opts: &RenderOptions) {
+        self.zoom = f64::from(display.sanitized().zoom);
+        if !self.page.is_asleep() {
+            self.apply_layout();
+        }
+    }
+
+    fn update(&mut self, opts: &RenderOptions) {
+        self.set_muted(opts.mute);
+    }
+
+    fn health(&self) -> Health {
+        if self.crashed.get() {
+            Health::Crashed
+        } else {
+            Health::Ok
+        }
+    }
+
+    fn ready(&self) -> bool {
+        self.loaded.get()
     }
 
     fn status(&self) -> String {

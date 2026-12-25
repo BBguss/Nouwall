@@ -45,6 +45,11 @@ pub fn webview_dir() -> PathBuf {
     local_dir().join("webview2")
 }
 
+/// Compiled shaders; can be deleted at any time.
+pub fn shader_cache_dir() -> PathBuf {
+    local_dir().join("shader-cache")
+}
+
 /// Folder holding the running executable (release zips ship `samples\` next to it).
 pub fn exe_dir() -> Option<PathBuf> {
     std::env::current_exe().ok()?.parent().map(PathBuf::from)
