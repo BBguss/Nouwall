@@ -38,6 +38,7 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Tabs next to the preview for the parameters, colours, speed, cut and position of a wallpaper. Changes show in the preview first and on the desktop after Save.
 - A Source tab for shaders: open the file in your own editor, see when it was reloaded and which line has an error.
 - App rules and power saving have their own tab in Settings, with the programs that are open to choose from.
+- A full-screen app can pause the wallpapers on the other monitors too (Settings > App rules, off by default).
 - Hotkeys can be recorded in Settings. They stay off until you switch them on.
 - A light look for the settings window, or the same as Windows (Settings > General). Dark stays the default.
 - A Performance tab under Hardware: frame rate, frame time and late frames for every monitor, the load of Nouwall itself, what decodes a video, and why a wallpaper is paused or slow.
