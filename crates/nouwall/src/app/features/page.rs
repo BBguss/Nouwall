@@ -41,6 +41,7 @@ impl App {
     pub(super) fn start_page_work(&mut self, id: u64, cmd: &str, args: &Value) -> Option<Result<(), String>> {
         Some(match cmd {
             "pictures" => self.list_pictures(id, args),
+            "still_of" => self.still_of(id, args),
             // Programs with a window, to choose from in an app rule.
             "programs" => self.in_background("programs", move || {
                 Done::then(move |app: &mut App, names: Vec<String>| app.reply(id, Ok(json!(names))), environment::open_programs())
@@ -52,6 +53,23 @@ impl App {
             }
             _ => return None,
         })
+    }
+
+    /// Make what one wallpaper shows now the Windows wallpaper of its monitors.
+    fn still_of(&mut self, id: u64, args: &Value) -> Result<(), String> {
+        let wallpaper: String = arg(args, "id")?;
+        let shows = |h: &&Host| h.wallpaper.as_ref() == Some(&wallpaper) && h.failure.is_none() && h.renderer.as_ref().is_some_and(|r| r.ready());
+        let mut monitors: Vec<usize> = self.hosts.iter().filter(shows).map(|h| h.monitor.index).collect();
+        if monitors.is_empty() {
+            return Err(tr!("This wallpaper is not on a monitor right now", "Wallpaper ini sedang tidak ada di monitor"));
+        }
+        // The wallpaper it replaces must not be in the picture.
+        self.hosts.iter_mut().filter(|h| monitors.contains(&h.monitor.index)).for_each(Host::finish_change);
+        if self.spanned {
+            monitors = self.hw.monitors.iter().map(|m| m.index).collect();
+        }
+        let save = move || stills::save_on(|i| monitors.contains(&i));
+        self.in_background("still", move || Done::then(move |app: &mut App, got| app.answer(id, got), save()))
     }
 
     /// What the engine measures, and per wallpaper whether it lowered the quality

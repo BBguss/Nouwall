@@ -10,7 +10,7 @@ use nouwall_core::package::title_from;
 use nouwall_core::shader_source::reads_audio_levels;
 use nouwall_core::watch::Watch;
 use nouwall_core::{
-    search, status::Decoder, write_atomic, Adjust, Director, HotkeyProblem, MonitorStatus, Motion, Param, Playback, Playlist, Query, ShaderError,
+    search, status::Decoder, write_atomic, Adjust, Director, HotkeyProblem, MonitorStatus, Motion, Param, Playback, Playlist, Query, Recent, ShaderError,
     Showing, Slideshow, Status, Step, Values,
 };
 use serde::de::DeserializeOwned;
@@ -31,6 +31,7 @@ pub(super) struct Features {
     rotation: String,
     /// Decision per monitor index.
     showing: BTreeMap<usize, Showing>,
+    recent: Recent,
     hotkey_problems: Vec<HotkeyProblem>,
     /// Files of the shaders on screen, by library id.
     watches: BTreeMap<String, Watch>,
@@ -63,7 +64,8 @@ impl ShaderFacts {
 impl Features {
     pub(super) fn load() -> Self {
         let rotation = std::fs::read_to_string(paths::rotation_file()).unwrap_or_default();
-        Self { director: Director::parse(&rotation), rotation, ..Self::default() }
+        let recent = std::fs::read_to_string(paths::recent_file()).unwrap_or_default();
+        Self { director: Director::parse(&rotation), rotation, recent: Recent::parse(&recent), ..Self::default() }
     }
 
     /// The latest decision for a monitor.
@@ -107,6 +109,7 @@ impl Features {
             "tags": m.tags,
             "favourite": m.favourite,
             "added": m.added,
+            "used": self.recent.last_used(&e.id),
             "adjust": m.adjust,
             "can_adjust": Adjust::supported(m.kind).colours,
             "can_blur": Adjust::supported(m.kind).blur,
@@ -148,6 +151,17 @@ impl App {
                 log::warn!("rotation.toml: {e}");
             }
             self.features.rotation = text;
+        }
+    }
+
+    /// Remember when a wallpaper came to a monitor. Saves once per change.
+    pub(super) fn note_used(&mut self) {
+        let shown = self.hosts.iter().filter_map(|h| h.wallpaper.as_deref());
+        let recent = &mut self.features.recent;
+        if recent.note(shown, commands::unix_now(), |id| self.entries.iter().any(|e| e.id == id)) {
+            if let Err(e) = write_atomic(&paths::recent_file(), recent.to_toml().as_bytes()) {
+                log::warn!("recent.toml: {e}");
+            }
         }
     }
 
@@ -550,7 +564,7 @@ impl App {
                 Ok(Value::Null)
             }
             "search" => serde_json::from_value::<Query>(args.clone())
-                .map(|q| json!(q.run(&self.entries).iter().map(|e| &e.id).collect::<Vec<_>>()))
+                .map(|q| json!(q.run(&self.entries, &self.features.recent).iter().map(|e| &e.id).collect::<Vec<_>>()))
                 .map_err(|e| e.to_string()),
             "shader" => self.shader_code(args),
             "playlist_set" => self.change_config(|c| Ok(json!(c.set_playlist(arg::<Playlist>(args, "playlist")?)))),

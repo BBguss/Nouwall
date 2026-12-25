@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::library::Entry;
 use crate::manifest::Kind;
+use crate::recent::Recent;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -15,6 +16,8 @@ pub enum Sort {
     Kind,
     /// Favourites first, then by title.
     Favourite,
+    /// The one that came to a monitor last first, never used ones at the end.
+    Used,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -83,7 +86,7 @@ impl Query {
     }
 
     /// Matching entries in the requested order.
-    pub fn run<'a>(&self, entries: &'a [Entry]) -> Vec<&'a Entry> {
+    pub fn run<'a>(&self, entries: &'a [Entry], recent: &Recent) -> Vec<&'a Entry> {
         let mut out: Vec<&Entry> = entries.iter().filter(|e| self.matches(e)).collect();
         let title = |e: &Entry| e.manifest.title.to_lowercase();
         out.sort_by(|a, b| {
@@ -92,6 +95,7 @@ impl Query {
                 Sort::Added => b.manifest.added.cmp(&a.manifest.added),
                 Sort::Kind => a.manifest.kind.label().cmp(b.manifest.kind.label()),
                 Sort::Favourite => b.manifest.favourite.cmp(&a.manifest.favourite),
+                Sort::Used => recent.last_used(&b.id).cmp(&recent.last_used(&a.id)),
             };
             first.then_with(|| title(a).cmp(&title(b))).then_with(|| a.id.cmp(&b.id))
         });
@@ -120,7 +124,10 @@ mod tests {
     }
 
     fn ids(q: Query) -> Vec<String> {
-        q.run(&entries()).iter().map(|e| e.id.clone()).collect()
+        let mut recent = Recent::default();
+        recent.note(["clock"], 100, |_| true);
+        recent.note(["ocean"], 200, |_| true);
+        q.run(&entries(), &recent).iter().map(|e| e.id.clone()).collect()
     }
 
     #[test]
@@ -146,6 +153,7 @@ mod tests {
         assert_eq!(by(Sort::Added, false), ["ocean", "clock", "aurora"]);
         assert_eq!(by(Sort::Favourite, false), ["aurora", "clock", "ocean"]);
         assert_eq!(by(Sort::Kind, false), ["aurora", "ocean", "clock"]);
+        assert_eq!(by(Sort::Used, false), ["ocean", "clock", "aurora"]);
     }
 
     #[test]

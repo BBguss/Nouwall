@@ -142,6 +142,7 @@ language = "auto"          # auto | en | id
 appearance = "dark"        # look of the settings window: dark | light | auto (as Windows)
 fps_cap = 60
 pause_on_fullscreen = true
+pause_others = false       # a full-screen app pauses the other monitors too
 pause_on_maximized = false
 pause_on_battery = false
 battery_saver = true       # halve the shader frame rate on battery

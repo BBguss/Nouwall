@@ -6,6 +6,8 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-25
+
 ### Security
 
 - A `wallpaper.toml` can only name files inside its own folder. Entries that point anywhere else are refused.
@@ -21,8 +23,8 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Shader parameters: a shader can declare numbers, colours, switches and choices. `nouwallctl params` and `set` show and change them.
 - Live reload: after you save a shader that is on screen, the desktop shows the new version. The last good version stays on the screen until the new one works; if it does not, Nouwall names the line.
 - Import from a `.zip` file, and export of any wallpaper as a `.zip` that others can import. Files can also be dropped on the settings window.
-- Tags, favourites, search and sorting for the library in `nouwallctl list`.
-- The current frame can be kept as the normal Windows wallpaper, by hand (`nouwallctl still save`) or each time Nouwall is closed. The earlier wallpaper is remembered and can be put back.
+- Tags, favourites, search and sorting for the library in `nouwallctl list`, also by last use.
+- The current frame can be kept as the normal Windows wallpaper, by hand (`nouwallctl still save`) or each time Nouwall is closed. The earlier wallpaper is remembered and can be put back. The menu of a wallpaper does it for that one only.
 - `nouwallctl status [--json]`: what every monitor shows, where that comes from and why it is paused, with frame rate and frame times, what decodes a video, and the processor time and memory of the engine.
 - Six new built-in wallpapers: Silk, Dunes, Contours, Bokeh, Day Sky and Strings. All are light enough for low-tier devices and have parameters.
 - An optional check for new versions (Settings > General, off by default). It asks GitHub once a day and shows a link; nothing is downloaded or installed.
@@ -38,6 +40,7 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Tabs next to the preview for the parameters, colours, speed, cut and position of a wallpaper. Changes show in the preview first and on the desktop after Save.
 - A Source tab for shaders: open the file in your own editor, see when it was reloaded and which line has an error.
 - App rules and power saving have their own tab in Settings, with the programs that are open to choose from.
+- A full-screen app can pause the wallpapers on the other monitors too (Settings > App rules, off by default).
 - Hotkeys can be recorded in Settings. They stay off until you switch them on.
 - A light look for the settings window, or the same as Windows (Settings > General). Dark stays the default.
 - A Performance tab under Hardware: frame rate, frame time and late frames for every monitor, the load of Nouwall itself, what decodes a video, and why a wallpaper is paused or slow.
@@ -106,5 +109,6 @@ First public release.
 - English and Bahasa Indonesia for the UI, tray, CLI and warnings, following the Windows display language by default.
 - App icon embedded in the executables.
 
-[Unreleased]: https://github.com/BBguss/Nouwall/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/BBguss/Nouwall/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/BBguss/Nouwall/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/BBguss/Nouwall/releases/tag/v0.1.0

@@ -2,7 +2,7 @@
 
 use std::path::PathBuf;
 
-use nouwall_core::{tr, MonitorTarget, Severity};
+use nouwall_core::{tr, MonitorTarget, Recent, Severity};
 use serde_json::json;
 use windows::Win32::System::Com::{CoInitializeEx, COINIT_APARTMENTTHREADED};
 use windows::Win32::UI::HiDpi::{SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2};
@@ -29,7 +29,7 @@ Usage:
 
 Library:
   nouwallctl list [--search TEXT] [--tag TAG] [--kind video|shader|web|image] [--favourites]
-                  [--sort title|added|kind|favourite] [--reverse] [--json]
+                  [--sort title|added|used|kind|favourite] [--reverse] [--json]
   nouwallctl apply <id> [--monitor N] [--force]
                                apply a wallpaper (all monitors unless --monitor is given)
   nouwallctl import <file|folder>
@@ -78,7 +78,7 @@ Pemakaian:
 
 Library:
   nouwallctl list [--search TEKS] [--tag TAG] [--kind video|shader|web|image] [--favourites]
-                  [--sort title|added|kind|favourite] [--reverse] [--json]
+                  [--sort title|added|used|kind|favourite] [--reverse] [--json]
   nouwallctl apply <id> [--monitor N] [--force]
                                pasang wallpaper (semua monitor bila --monitor tidak diberikan)
   nouwallctl import <file|folder>
@@ -322,7 +322,8 @@ fn list_cmd(out: &Out, args: &Args) -> i32 {
     }
     let (entries, errors) = lib.scan();
     let current = commands::primary_wallpaper(&config, &probe::monitors()).map(str::to_string);
-    let found = query.run(&entries);
+    let recent = Recent::parse(&std::fs::read_to_string(paths::recent_file()).unwrap_or_default());
+    let found = query.run(&entries, &recent);
     if args.flag("--json") {
         out.line(serde_json::to_string_pretty(&found).unwrap_or_default());
         return 0;

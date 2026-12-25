@@ -382,6 +382,7 @@ input[type=time] { height: 36px; padding: 0 10px; border-radius: var(--r-sm); bo
 .thumb.image > svg.i, .thumb.slideshow > svg.i { color: var(--text-3); }
 .menu.float { position: fixed; right: auto; min-width: 236px; max-width: 300px; z-index: 65; max-height: calc(100vh - 16px); overflow-y: auto; }
 .menu hr { width: calc(100% - 12px); height: 1px; margin: 4px 6px; border: 0; background: var(--line); }
+.menu button[aria-disabled="true"] { cursor: default; background: transparent; color: var(--text-3); }
 .menu button.danger:hover, .menu button.danger:focus-visible { color: var(--crit); }
 .menu button .end { margin-left: auto; padding-left: 14px; color: var(--text-3); font-size: 12px; }
 .menu button[aria-checked] > svg:first-child { opacity: 0; } .menu button[aria-checked="true"] > svg:first-child { opacity: 1; color: var(--accent); }
