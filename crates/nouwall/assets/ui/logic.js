@@ -213,3 +213,23 @@ export function ruleActive(rule, rules, monitors) {
   // The engine only says that a monitor is muted, not by which program.
   return shows.some(s => s.muted) && rules.filter(r => r.enabled && r.action === 'mute').length === 1;
 }
+
+// ---------- hotkeys ----------
+/** The keys of a keydown event as the engine writes them, or why they cannot be used. */
+export function hotkeyOf(ev) {
+  if (['Control', 'Alt', 'AltGraph', 'Shift', 'Meta'].includes(ev.key)) return {};
+  const code = ev.code || '';
+  let key = (/^(F\d{1,2}|Numpad\d|Space|PageUp|PageDown|End|Home|Insert|Delete)$/.exec(code) || /^Digit(\d)$/.exec(code) || /^Arrow(\w+)$/.exec(code) || []).slice(-1)[0];
+  // Windows goes by the letter on the key, not by its place on the keyboard.
+  if (!key && code.startsWith('Key')) key = /^[a-z]$/i.test(ev.key) ? ev.key.toUpperCase() : code.slice(3);
+  if (!key) return { why: 'key' };
+  const mods = [ev.ctrlKey && 'Ctrl', ev.altKey && 'Alt', ev.shiftKey && 'Shift', ev.metaKey && 'Win'].filter(Boolean);
+  if (!/^F\d/.test(key) && !mods.some(m => m !== 'Shift')) return { why: 'modifier' };
+  return { keys: [...mods, key].join('+') };
+}
+/** `ctrl + alt+right` as `Ctrl + Alt + Right`, always in the same order. */
+export function hotkeyText(keys) {
+  const parts = (keys || '').split('+').map(p => p.trim()).filter(Boolean).map(p => p[0].toUpperCase() + p.slice(1).toLowerCase()).map(p => ({ Control: 'Ctrl', Super: 'Win', Meta: 'Win', Pageup: 'PageUp', Pagedown: 'PageDown' })[p] || p);
+  const order = ['Ctrl', 'Alt', 'Shift', 'Win'], rank = p => order.indexOf(p) + 1 || 9;
+  return parts.sort((a, b) => rank(a) - rank(b)).join(' + ');
+}

@@ -23,6 +23,20 @@ impl App {
         })
     }
 
+    /// Whether the settings window opens with light colours.
+    pub(in crate::app) fn light_page(&self) -> bool {
+        self.config.general.appearance.is_light(environment::theme())
+    }
+
+    /// The page tells which colours it uses, also when Windows changes them.
+    fn look(&self, args: &Value) -> Result<Value, String> {
+        let light = arg(args, "light")?;
+        if let Some(s) = &self.settings {
+            s.look(light);
+        }
+        Ok(Value::Null)
+    }
+
     /// Commands that answer when their work is done. `None` for all others.
     pub(super) fn start_page_work(&mut self, id: u64, cmd: &str, args: &Value) -> Option<Result<(), String>> {
         Some(match cmd {
@@ -41,6 +55,7 @@ impl App {
             "tune" => self.tune(args),
             "edit_shader" => self.edit_shader(args),
             "plan" => self.set_plan(args),
+            "look" => self.look(args),
             _ => return None,
         })
     }

@@ -34,6 +34,7 @@ const PAGE: &[(&str, &str, &[u8])] = &[
     ("/ui/preview.js", "text/javascript; charset=utf-8", include_bytes!("../assets/ui/preview.js")),
     ("/ui/settings.js", "text/javascript; charset=utf-8", include_bytes!("../assets/ui/settings.js")),
     ("/ui/strings.js", "text/javascript; charset=utf-8", include_bytes!("../assets/ui/strings.js")),
+    ("/ui/theme.js", "text/javascript; charset=utf-8", include_bytes!("../assets/ui/theme.js")),
     ("/ui/tune.js", "text/javascript; charset=utf-8", include_bytes!("../assets/ui/tune.js")),
 ];
 /// Largest slice returned for one range request.

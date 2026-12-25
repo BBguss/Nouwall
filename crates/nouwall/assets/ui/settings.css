@@ -503,6 +503,7 @@ pre.code.src span.ln.note { color: var(--crit); }
 /* hotkeys and forms */
 .key { min-width: 132px; font-family: var(--mono); font-size: 12px !important; }
 .key.rec { border-color: var(--accent-line); box-shadow: 0 0 0 3px var(--accent-soft); color: var(--accent); }
+.srow .t span.bad { color: var(--crit); }
 .rows.off { opacity: .45; } .rows.off button { pointer-events: none; }
 .modal { max-height: 100%; overflow-y: auto; }
 .pick-list { display: grid; gap: 6px; max-height: 300px; overflow-y: auto; margin: 0 -6px; padding: 2px 6px; }

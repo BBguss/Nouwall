@@ -8,11 +8,11 @@ use std::sync::OnceLock;
 
 use nouwall_core::window::{self, Area};
 use windows::core::{w, PCWSTR};
-use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
+use windows::Win32::Foundation::{COLORREF, HINSTANCE, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_USE_IMMERSIVE_DARK_MODE};
 use windows::Win32::Graphics::Gdi::{
-    CreateSolidBrush, GetMonitorInfoW, MonitorFromPoint, MonitorFromWindow, HBRUSH, HMONITOR, MONITORINFO, MONITOR_DEFAULTTONEAREST,
-    MONITOR_DEFAULTTOPRIMARY,
+    CreateSolidBrush, DeleteObject, GetMonitorInfoW, MonitorFromPoint, MonitorFromWindow, HGDIOBJ, HMONITOR, MONITORINFO,
+    MONITOR_DEFAULTTONEAREST, MONITOR_DEFAULTTOPRIMARY,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::HiDpi::{GetDpiForMonitor, GetDpiForWindow, MDT_EFFECTIVE_DPI};
@@ -102,7 +102,6 @@ fn register_class() -> HINSTANCE {
             hInstance: hinstance,
             lpszClassName: CLASS,
             hCursor: LoadCursorW(None, IDC_ARROW).unwrap_or_default(),
-            hbrBackground: HBRUSH(CreateSolidBrush(windows::Win32::Foundation::COLORREF(0x0016_0f0d)).0),
             hIcon: app_icon(GetSystemMetrics(SM_CXICON)),
             hIconSm: app_icon(GetSystemMetrics(SM_CXSMICON)),
             ..Default::default()
@@ -129,7 +128,7 @@ pub struct SettingsWindow {
 }
 
 impl SettingsWindow {
-    pub fn open(ctx: &Rc<RefCell<WebContext>>, queue: Rc<RefCell<Vec<String>>>) -> Result<Self, String> {
+    pub fn open(ctx: &Rc<RefCell<WebContext>>, queue: Rc<RefCell<Vec<String>>>, light: bool) -> Result<Self, String> {
         let hinstance = register_class();
         let area = initial_area();
         let hwnd = unsafe {
@@ -149,15 +148,7 @@ impl SettingsWindow {
             )
             .map_err(|e| e.to_string())?
         };
-        unsafe {
-            let dark: i32 = 1;
-            let _ = DwmSetWindowAttribute(
-                hwnd,
-                DWMWA_USE_IMMERSIVE_DARK_MODE,
-                &dark as *const _ as *const _,
-                std::mem::size_of::<i32>() as u32,
-            );
-        }
+        set_look(hwnd, light);
         let (cw, ch) = client_size(hwnd);
         let webview = {
             let mut ctx = ctx.borrow_mut();
@@ -193,6 +184,11 @@ impl SettingsWindow {
         Ok(Self { hwnd, webview })
     }
 
+    /// Follow the colours of the page.
+    pub fn look(&self, light: bool) {
+        set_look(self.hwnd, light);
+    }
+
     pub fn focus(&self) {
         unsafe {
             if IsIconic(self.hwnd).as_bool() {
@@ -222,6 +218,20 @@ impl SettingsWindow {
     pub fn close(&self) {
         unsafe {
             let _ = DestroyWindow(self.hwnd);
+        }
+    }
+}
+
+/// Title bar and background, which shows until the page is drawn.
+fn set_look(hwnd: HWND, light: bool) {
+    let dark = i32::from(!light);
+    // The same as `--bg` in settings.css.
+    let background = COLORREF(if light { 0x00F7_F4F2 } else { 0x0011_0D0C });
+    unsafe {
+        let _ = DwmSetWindowAttribute(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, (&raw const dark).cast(), std::mem::size_of::<i32>() as u32);
+        let old = SetClassLongPtrW(hwnd, GCLP_HBRBACKGROUND, CreateSolidBrush(background).0 as isize);
+        if old != 0 {
+            let _ = DeleteObject(HGDIOBJ(old as *mut _));
         }
     }
 }

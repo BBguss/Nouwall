@@ -151,3 +151,23 @@ test('which app rules decide something now', () => {
   assert.equal(active(mute, { muted: true }), true);
   assert.equal(active(mute, { muted: true }, [mute, { ...mute, program: 'b' }]), false, 'nobody knows which one it is');
 });
+
+test('pressed keys become a hotkey the engine understands', () => {
+  const press = (code, key, mods = '') => L.hotkeyOf({ code, key, ctrlKey: mods.includes('c'), altKey: mods.includes('a'), shiftKey: mods.includes('s'), metaKey: mods.includes('w') });
+  assert.deepEqual(press('ControlLeft', 'Control', 'c'), {});
+  assert.deepEqual(press('ArrowRight', 'ArrowRight', 'cas'), { keys: 'Ctrl+Alt+Shift+Right' });
+  assert.deepEqual(press('KeyQ', 'a', 'c'), { keys: 'Ctrl+A' }, 'a French keyboard');
+  assert.deepEqual(press('KeyE', '€', 'ca'), { keys: 'Ctrl+Alt+E' });
+  assert.deepEqual(press('Digit1', '!', 'cs'), { keys: 'Ctrl+Shift+1' });
+  assert.deepEqual(press('Numpad5', '5', 'w'), { keys: 'Win+Numpad5' });
+  assert.deepEqual(press('F9', 'F9'), { keys: 'F9' });
+  assert.deepEqual(press('KeyA', 'A', 's'), { why: 'modifier' });
+  assert.deepEqual(press('Slash', '/', 'c'), { why: 'key' });
+});
+
+test('hotkeys are shown in one way', () => {
+  assert.equal(L.hotkeyText('Ctrl+Alt+Shift+Right'), 'Ctrl + Alt + Shift + Right');
+  assert.equal(L.hotkeyText(' alt+ control +pageup'), 'Ctrl + Alt + PageUp');
+  assert.equal(L.hotkeyText('win+p'), 'Win + P');
+  assert.equal(L.hotkeyText(''), '');
+});

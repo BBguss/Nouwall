@@ -12,9 +12,30 @@ use crate::hotkeys::Hotkeys;
 use crate::i18n::Language;
 use crate::manifest::slugify;
 use crate::playlist::Playlist;
-use crate::schedule::ScheduleRule;
+use crate::schedule::{ScheduleRule, Theme};
 use crate::tier::Tier;
 use crate::tr;
+
+/// Colours of the settings window.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Appearance {
+    #[default]
+    Dark,
+    Light,
+    /// As Windows shows apps.
+    Auto,
+}
+
+impl Appearance {
+    pub fn is_light(self, windows: Option<Theme>) -> bool {
+        match self {
+            Appearance::Dark => false,
+            Appearance::Light => true,
+            Appearance::Auto => windows == Some(Theme::Light),
+        }
+    }
+}
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -36,6 +57,7 @@ pub struct GeneralSettings {
     pub tier_override: Option<Tier>,
     /// Interface language; `auto` follows Windows.
     pub language: Language,
+    pub appearance: Appearance,
     /// Ask GitHub once a day whether there is a newer release.
     pub check_updates: bool,
     /// Save the frame on screen as the normal Windows wallpaper when nouwall is
@@ -64,6 +86,7 @@ impl Default for GeneralSettings {
             suppress_warnings: false,
             tier_override: None,
             language: Language::Auto,
+            appearance: Appearance::Dark,
             check_updates: false,
             still_on_quit: false,
             crossfade: true,
@@ -555,6 +578,16 @@ wallpaper = "jam-kaca"
         assert_eq!((shown(&c, &[LAPTOP]), c.assignments[0].playlist.as_deref()), (some(&["b"]), Some("p")));
         c.unassign_wallpaper("b");
         assert!(c.assignments.is_empty());
+    }
+
+    #[test]
+    fn the_window_stays_dark_until_the_user_changes_it() {
+        let old = Config::parse("[general]\nlanguage = \"en\"\n").unwrap().general.appearance;
+        assert_eq!(old, Appearance::Dark);
+        assert!(!old.is_light(Some(Theme::Light)));
+        let auto = Config::parse("[general]\nappearance = \"auto\"\n").unwrap().general.appearance;
+        assert_eq!([Some(Theme::Light), Some(Theme::Dark), None].map(|w| auto.is_light(w)), [true, false, false]);
+        assert!(Appearance::Light.is_light(None));
     }
 
     #[test]

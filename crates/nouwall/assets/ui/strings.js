@@ -122,6 +122,12 @@ export const STRINGS = {
     'rule.when': 'When', 'rule.when.running': 'While it runs', 'rule.when.focused': 'While it is in front', 'rule.do': 'Do this', 'rule.do.pause': 'Pause wallpapers', 'rule.do.mute': 'Mute sound', 'rule.do.switch': 'Switch wallpaper',
     'rule.show': 'Show', 'rule.where': 'On', 'rule.everywhere': 'All monitors', 'rule.up': 'Move up', 'rule.down': 'Move down', 'rule.remove': 'Remove rule', 'rule.removed': 'Rule for {program} removed', 'rule.added': 'Rule for {program} added',
     'rule.program': 'Program', 'rule.program.hint': 'Choose an open program or type its file name.', 'rule.needProgram': 'Enter the file name of a program.', 'rule.needWallpaper': 'Choose the wallpaper to show.',
+    'set.appearance': 'Appearance', 'set.appearance.sub': 'Colours of this window', 'look.dark': 'Dark', 'look.light': 'Light', 'look.auto': 'Same as Windows',
+    'set.hotkeys': 'Global hotkeys', 'set.hotkeys.sub': 'Work in every program while nouwall runs', 'key.next': 'Next wallpaper', 'key.previous': 'Previous wallpaper', 'key.pause': 'Pause or resume',
+    'key.none': 'Not set', 'key.press': 'Press keys', 'key.hint': 'Click, then press the new keys', 'key.set': '{action}: {keys}. Press to change.', 'key.how': 'Esc cancels, Backspace removes the hotkey.',
+    'key.taken': '{keys} is already used for: {action}', 'key.bad.key': 'This key cannot be used.', 'key.bad.modifier': 'Hold Ctrl, Alt or Win as well.',
+    'set.still': 'Windows wallpaper', 'set.still.sub': 'What the desktop shows while nouwall is closed', 'set.stillQuit': 'Keep the last picture', 'set.stillQuit.sub': 'When you quit nouwall, its last frame becomes the Windows wallpaper',
+    'set.stillNow': 'Use the current picture now', 'set.stillNow.sub': 'Saves the frame on screen for every monitor', 'set.stillUse': 'Use it', 'set.stillBack': 'Put the old one back', 'set.stillSaved': 'Saved as Windows wallpaper', 'set.stillRestored': 'The old Windows wallpaper is back',
   },
   id: {
     'brand.sub': 'Live wallpaper', 'nav.label': 'Navigasi', 'nav.menu': 'Menu', loading: 'Memuat...',
@@ -243,6 +249,12 @@ export const STRINGS = {
     'rule.when': 'Kapan', 'rule.when.running': 'Selama berjalan', 'rule.when.focused': 'Selama di depan', 'rule.do': 'Lakukan ini', 'rule.do.pause': 'Jeda wallpaper', 'rule.do.mute': 'Bisukan suara', 'rule.do.switch': 'Ganti wallpaper',
     'rule.show': 'Tampilkan', 'rule.where': 'Di', 'rule.everywhere': 'Semua monitor', 'rule.up': 'Naikkan', 'rule.down': 'Turunkan', 'rule.remove': 'Hapus aturan', 'rule.removed': 'Aturan untuk {program} dihapus', 'rule.added': 'Aturan untuk {program} ditambahkan',
     'rule.program': 'Program', 'rule.program.hint': 'Pilih program yang terbuka atau ketik nama berkasnya.', 'rule.needProgram': 'Isi nama berkas programnya.', 'rule.needWallpaper': 'Pilih wallpaper yang ditampilkan.',
+    'set.appearance': 'Tampilan', 'set.appearance.sub': 'Warna jendela ini', 'look.dark': 'Gelap', 'look.light': 'Terang', 'look.auto': 'Ikuti Windows',
+    'set.hotkeys': 'Hotkey global', 'set.hotkeys.sub': 'Berfungsi di semua program selama nouwall berjalan', 'key.next': 'Wallpaper berikutnya', 'key.previous': 'Wallpaper sebelumnya', 'key.pause': 'Jeda atau lanjutkan',
+    'key.none': 'Belum diatur', 'key.press': 'Tekan tombol', 'key.hint': 'Klik, lalu tekan tombol baru', 'key.set': '{action}: {keys}. Tekan untuk mengubah.', 'key.how': 'Esc membatalkan, Backspace menghapus hotkey.',
+    'key.taken': '{keys} sudah dipakai untuk: {action}', 'key.bad.key': 'Tombol ini tidak bisa dipakai.', 'key.bad.modifier': 'Tahan juga Ctrl, Alt, atau Win.',
+    'set.still': 'Wallpaper Windows', 'set.still.sub': 'Yang ditampilkan desktop saat nouwall ditutup', 'set.stillQuit': 'Simpan gambar terakhir', 'set.stillQuit.sub': 'Saat nouwall ditutup, frame terakhirnya menjadi wallpaper Windows',
+    'set.stillNow': 'Pakai gambar saat ini sekarang', 'set.stillNow.sub': 'Menyimpan frame di layar untuk setiap monitor', 'set.stillUse': 'Pakai', 'set.stillBack': 'Kembalikan yang lama', 'set.stillSaved': 'Disimpan sebagai wallpaper Windows', 'set.stillRestored': 'Wallpaper Windows yang lama sudah kembali',
   },
 };
 // Built-in samples ship with English text; show them in the active language.

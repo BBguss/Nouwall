@@ -843,7 +843,7 @@ impl App {
             s.focus();
             return;
         }
-        match SettingsWindow::open(&self.web_ctx, self.ipc.clone()) {
+        match SettingsWindow::open(&self.web_ctx, self.ipc.clone(), self.light_page()) {
             Ok(s) => self.settings = Some(s),
             Err(e) => log::error!("settings window: {e}"),
         }

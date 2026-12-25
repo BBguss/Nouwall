@@ -128,6 +128,7 @@ const SCREENS = { library: renderLibrary, playlists: renderPlaylists, monitors: 
 function render() {
   if (!ui.state) return;
   if (ui.state.lang && ui.state.lang !== ui.lang) { ui.lang = ui.state.lang; applyStrings(); }
+  nouwallTheme.set(ui.state.config.general.appearance);
   setHeader();
   const tier = ui.state.tier.tier.toUpperCase(), gpu = ui.state.hardware.gpu.name;
   $('#tierChip').innerHTML = `${icon('cpu')}Tier ${tier}`;
@@ -179,6 +180,8 @@ document.addEventListener('click', ev => {
   if (b && ui.state && actions[b.dataset.a]) actions[b.dataset.a](b, ev);
 });
 
+// The title bar is not part of the page.
+nouwallTheme.onChange(light => call('look', { light }).catch(() => {}));
 ui.selected = store.get('nouwall.sel');
 applyStrings();
 { const tab = store.get('nouwall.tab'); showTab(TABS.includes(tab) ? tab : 'library'); }
