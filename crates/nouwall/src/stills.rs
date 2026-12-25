@@ -256,22 +256,25 @@ fn turn_off(d: &IDesktopWallpaper, behind: &[Picture]) -> bool {
     if !is_off() {
         return false;
     }
+    let failed = |e: String| log::warn!("still: behind the colour: {e}");
+    // Should Windows turn the background on for a picture, it is one of the colour: every
+    // monitor gets that first, and the pictures of the user only if the background is off.
     let blank = colour(d).and_then(|c| colour_frame(&folder(), c).map_err(|e| e.to_string()));
-    for p in behind {
-        // Should Windows turn the background on for a picture, it is one of the colour.
-        let tried = blank.clone().and_then(|b| set(d, &p.monitor, &b));
-        let done = tried.and_then(|()| if is_off() { set_back(d, p) } else { Ok(()) });
-        if let Err(e) = done {
-            log::warn!("still: behind the colour: {e}");
-        }
+    let tried = |p: &&Picture| blank.clone().and_then(|b| set(d, &p.monitor, &b)).map_err(failed).is_ok();
+    let ready: Vec<&Picture> = behind.iter().filter(tried).collect();
+    for p in ready {
         if !is_off() {
-            log::warn!("still: Windows turned the background on, so nothing is set behind the colour");
-            desktop::clear_static_wallpaper();
-            enable(d, false);
             break;
         }
+        let _ = set_back(d, p).map_err(failed);
     }
-    true
+    if is_off() {
+        return true;
+    }
+    log::warn!("still: Windows turned the background on, so nothing is set behind the colour");
+    desktop::clear_static_wallpaper();
+    enable(d, false);
+    is_off()
 }
 
 /// Put back the wallpaper from before the first saved frame, on every monitor that
