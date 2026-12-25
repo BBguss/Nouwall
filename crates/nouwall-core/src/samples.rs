@@ -196,11 +196,13 @@ mod tests {
         for marker in [Some(&b"aurora"[..]), None] {
             let home = Home::new(&[], None);
             home.start();
-            let mut m = home.0.get("aurora").unwrap().manifest;
-            m.favourite = true;
-            m.tags = vec!["calm".into()];
-            m.values.insert("speed".into(), crate::ParamValue::Float(2.0));
-            home.0.update_manifest("aurora", &m).unwrap();
+            let tune = |m: &mut Manifest| {
+                m.favourite = true;
+                m.tags = vec!["calm".into()];
+                m.values.insert("speed".into(), crate::ParamValue::Float(2.0));
+                Ok::<_, LibraryError>(())
+            };
+            let m = home.0.edit("aurora", tune).unwrap().manifest;
             fs::write(home.0.root().join("aurora/aurora.glsl"), "edited").unwrap();
             let _ = fs::remove_file(home.0.root().join(MARKER));
             if let Some(text) = marker {

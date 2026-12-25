@@ -51,6 +51,11 @@ pub fn status_file(token: u32) -> PathBuf {
     local_dir().join(format!("status-{token}.json"))
 }
 
+/// Where Windows keeps its own copies of the wallpaper.
+pub fn windows_themes_dir() -> PathBuf {
+    env_dir("APPDATA").join(r"Microsoft\Windows\Themes")
+}
+
 pub fn webview_dir() -> PathBuf {
     local_dir().join("webview2")
 }

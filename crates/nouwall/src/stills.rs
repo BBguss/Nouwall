@@ -3,10 +3,14 @@
 
 use std::path::{Path, PathBuf};
 
-use nouwall_core::still::{frame_file, outdated, shared_picture, Background, Journal, Picture, Shown};
+use nouwall_core::picture;
+use nouwall_core::still::{
+    cached, colour_copy, colour_frame, frame_file, outdated, shared_picture, Background, Cached, Journal, NoCopy, Picture, Shown,
+};
 use nouwall_core::tr;
-use windows::core::PWSTR;
+use windows::core::{w, PCWSTR, PWSTR};
 use windows::Win32::System::Com::{CoCreateInstance, CoTaskMemFree, CLSCTX_ALL};
+use windows::Win32::System::Registry::{RegGetValueW, HKEY_CURRENT_USER, REG_ROUTINE_FLAGS, RRF_RT_REG_BINARY, RRF_RT_REG_DWORD};
 use windows::Win32::UI::Shell::{DesktopWallpaper, IDesktopWallpaper, DESKTOP_WALLPAPER_POSITION, DWPOS_FILL, DWPOS_SPAN, DWPOS_TILE};
 
 use crate::commands::unix_now;
@@ -28,8 +32,12 @@ fn journal_file() -> PathBuf {
     paths::local_dir().join("still.toml")
 }
 
+fn journal() -> Result<Journal, String> {
+    Journal::load(&journal_file()).map_err(|e| format!("{}: {e}", journal_file().display()))
+}
+
 pub fn can_restore() -> bool {
-    Journal::load(&journal_file()).can_restore()
+    journal().is_ok_and(|j| j.can_restore())
 }
 
 unsafe fn take_string(s: PWSTR) -> String {
@@ -42,7 +50,8 @@ fn connect() -> windows::core::Result<IDesktopWallpaper> {
     unsafe { CoCreateInstance(&DesktopWallpaper, None, CLSCTX_ALL) }
 }
 
-/// Names Windows uses for the connected monitors.
+/// Names Windows uses for the monitors: the connected ones, and others that it
+/// still has a wallpaper for.
 fn monitor_names(d: &IDesktopWallpaper) -> windows::core::Result<Vec<String>> {
     unsafe { (0..d.GetMonitorDevicePathCount()?).map(|i| Ok(take_string(d.GetMonitorDevicePathAt(i)?))).collect() }
 }
@@ -52,10 +61,25 @@ fn current(d: &IDesktopWallpaper, monitor: &str) -> windows::core::Result<Pictur
     Ok(Picture::new(monitor, path))
 }
 
+fn set(d: &IDesktopWallpaper, monitor: &str, file: &Path) -> Result<(), String> {
+    unsafe { d.SetWallpaper(&hstring(monitor), &hstring(&file.to_string_lossy())) }.map_err(|e| format!("{}: {e}", file.display()))
+}
+
+fn enable(d: &IDesktopWallpaper, on: bool) {
+    if let Err(e) = unsafe { d.Enable(on) } {
+        log::warn!("still: turn the background on or off: {e}");
+    }
+}
+
+/// The colour behind the pictures, as `0xBBGGRR`.
+fn colour(d: &IDesktopWallpaper) -> Result<u32, String> {
+    unsafe { d.GetBackgroundColor() }.map(|c| c.0).map_err(|e| e.to_string())
+}
+
 /// Set the picture that Windows shows once more, so that it is surely painted
-/// again. Returns false and changes nothing for a plain colour, a slideshow, a
-/// picture whose file is gone, or when Windows does not say. Needs COM, and waits
-/// for Explorer and every other window that is told about it.
+/// again. Returns false and changes nothing for a plain colour, a slideshow,
+/// Spotlight, a picture whose file is gone, or when Windows does not say. Needs
+/// COM, and waits for Explorer and every other window that is told about it.
 pub fn set_again() -> bool {
     let Ok(d) = connect() else { return false };
     if background(&d) != Some(Background::Pictures) {
@@ -66,14 +90,40 @@ pub fn set_again() -> bool {
 }
 
 fn background(d: &IDesktopWallpaper) -> Option<Background> {
-    unsafe { d.GetStatus() }.ok().map(|s| Background::of(s.0))
+    let kind = registry(w!(r"Software\Microsoft\Windows\CurrentVersion\Explorer\Wallpapers"), "BackgroundType", RRF_RT_REG_DWORD);
+    let kind = kind.and_then(|v| v.try_into().ok()).map(u32::from_le_bytes);
+    unsafe { d.GetStatus() }.ok().map(|s| Background::of(s.0, kind))
 }
 
-/// Delete the frames and copies that Windows does not use, other than `needed`.
-/// Monitors that are not connected right now may still use one.
+/// A value from the settings of the user.
+fn registry(key: PCWSTR, name: &str, kind: REG_ROUTINE_FLAGS) -> Option<Vec<u8>> {
+    let name = hstring(name);
+    let read = |data: Option<*mut _>, size: &mut u32| unsafe { RegGetValueW(HKEY_CURRENT_USER, key, &name, kind, None, data, Some(size)) }.is_ok();
+    let mut size = 0;
+    let mut data = read(None, &mut size).then(|| vec![0u8; size as usize])?;
+    let read = read(Some(data.as_mut_ptr().cast()), &mut size);
+    data.truncate(size as usize);
+    read.then_some(data)
+}
+
+/// The copies that Windows has of the wallpaper: one for all monitors, or one each.
+fn windows_copies() -> Vec<Cached> {
+    let each = (0..16).map(|n| (format!("TranscodedImageCache_{n:03}"), format!("Transcoded_{n:03}")));
+    let all = std::iter::once(("TranscodedImageCache".to_string(), "TranscodedWallpaper".to_string())).chain(each);
+    let read = |(value, file): (String, String)| {
+        let about = registry(w!(r"Control Panel\Desktop"), &value, RRF_RT_REG_BINARY)?;
+        Some(Cached::new(paths::windows_themes_dir().join(file), &about))
+    };
+    all.filter_map(read).collect()
+}
+
+/// Delete the frames and copies that neither Windows nor the journal uses, other
+/// than `needed`.
 fn tidy(d: &IDesktopWallpaper, needed: impl IntoIterator<Item = PathBuf>) {
     let used = monitor_names(d).and_then(|names| names.iter().map(|n| Ok(current(d, n)?.path.into())).collect());
     let Ok::<Vec<PathBuf>, windows::core::Error>(mut keep) = used else { return };
+    let Ok(journal) = journal() else { return };
+    keep.extend(journal.before.into_iter().map(|b| b.copy.into()));
     keep.extend(needed);
     for old in [folder(), copies()].iter().flat_map(|dir| outdated(dir, &keep)) {
         let _ = std::fs::remove_file(old);
@@ -90,127 +140,160 @@ pub fn save() -> Result<usize, String> {
 /// Returns the monitors that got a new one. Needs COM.
 pub fn save_on(wanted: impl Fn(usize) -> bool) -> Result<Vec<usize>, String> {
     let d = connect().map_err(|e| e.to_string())?;
-    let background = background(&d);
-    // Setting a picture would end the slideshow, and it could not be put back.
-    if background == Some(Background::Slideshow) {
+    let saved = save_frames(&d, wanted);
+    tidy(&d, saved.iter().flatten().map(|f| f.file.clone()));
+    let frames = saved?;
+    log::info!("saved the current frame of {} monitors as Windows wallpaper", frames.len());
+    Ok(frames.iter().map(|f| f.index).collect())
+}
+
+struct Frame {
+    /// Of the monitor.
+    index: usize,
+    monitor: String,
+    picture: picture::Picture,
+    file: PathBuf,
+}
+
+fn save_frames(d: &IDesktopWallpaper, wanted: impl Fn(usize) -> bool) -> Result<Vec<Frame>, String> {
+    let background = background(d).unwrap_or(Background::Pictures);
+    if background == Background::Changing {
         return Err(tr!(
-            "Windows is showing its own slideshow. Choose a single picture in the Windows settings first.",
-            "Windows sedang memakai slideshow miliknya. Pilih satu gambar dulu di pengaturan Windows."
+            "Windows is changing its wallpaper by itself (slideshow or Spotlight). Choose a single picture in the Windows settings first.",
+            "Windows sedang mengganti wallpapernya sendiri (slideshow atau Spotlight). Pilih satu gambar dulu di pengaturan Windows."
         ));
     }
-    let names = monitor_names(&d).map_err(|e| e.to_string())?;
-    let mut frames: Vec<(String, PathBuf)> = Vec::new();
-    let mut monitors = Vec::new();
-    for (m, frame) in capture::monitors(wanted) {
-        let frame = frame?;
+    let names = monitor_names(d).map_err(|e| e.to_string())?;
+    let mut frames: Vec<Frame> = Vec::new();
+    for (m, picture) in capture::monitors(wanted) {
+        let picture = picture?;
         let Some(name) = names.iter().find(|n| n.eq_ignore_ascii_case(&m.id)) else { continue };
-        if frame.is_plain() {
+        if picture.is_plain() {
             log::warn!("still: monitor {} shows nothing", m.index);
             continue;
         }
-        let file = frame_file(&folder(), m.index, unix_now());
-        frame.save_png(&file).map_err(|e| e.to_string())?;
-        frames.push((name.clone(), file));
-        monitors.push(m.index);
+        frames.push(Frame { index: m.index, monitor: name.clone(), picture, file: frame_file(&folder(), m.index, unix_now()) });
     }
     if frames.is_empty() {
         return Err(tr!("No wallpaper is visible right now", "Tidak ada wallpaper yang terlihat saat ini"));
     }
     let position = unsafe { d.GetPosition() }.ok();
     // The background is on or off for all monitors at once.
-    let plain = background == Some(Background::Plain);
-    let changing = names.iter().filter(|n| plain || frames.iter().any(|(name, _)| name == *n));
-    let before = Shown { pictures: changing.filter_map(|n| current(&d, n).ok()).collect(), position: position.map(|p| p.0), plain };
-    let mut journal = Journal::load(&journal_file());
-    if journal.remember(&before, &folder(), &copies()) {
+    let plain = background == Background::Plain;
+    let changing = names.iter().filter(|n| plain || frames.iter().any(|f| f.monitor == **n));
+    let pictures = changing.map(|n| current(d, n)).collect::<Result<_, _>>().map_err(|e| e.to_string())?;
+    let before = Shown { pictures, position: position.map(|p| p.0), background };
+    let mut journal = journal()?;
+    let kept = windows_copies();
+    let changed = journal.remember(&before, &folder(), &copies(), |p| cached(p, &kept).map(Path::to_path_buf)).map_err(no_copy)?;
+    for f in &frames {
+        f.picture.save_png(&f.file).map_err(|e| e.to_string())?;
+    }
+    let mut files: Vec<(&str, &Path)> = frames.iter().map(|f| (f.monitor.as_str(), f.file.as_path())).collect();
+    // Once the background is on, Windows shows some older picture on a monitor that
+    // gets none from here. A picture of the colour looks the same as before.
+    let blank = if plain { Some(colour_frame(&folder(), colour(d)?).map_err(|e| e.to_string())?) } else { None };
+    if let Some(blank) = &blank {
+        files.extend(names.iter().filter(|n| frames.iter().all(|f| f.monitor != **n)).map(|n| (n.as_str(), blank.as_path())));
+    }
+    if changed {
         journal.save(&journal_file()).map_err(|e| e.to_string())?;
     }
     if plain {
-        // The other monitors keep the colour when the background is on again.
-        desktop::clear_static_wallpaper();
-        if let Err(e) = unsafe { d.Enable(true) } {
-            log::warn!("still: turn the background on: {e}");
+        // Also before it is on, so the older picture is not seen in between.
+        for (monitor, file) in &files {
+            let _ = set(d, monitor, file);
         }
+        enable(d, true);
     }
     // A frame is as large as its monitor, so only these two show it wrong. The
     // pictures of other monitors keep the way they are fitted.
     let wrong = position.is_none_or(|p| p == DWPOS_TILE || p == DWPOS_SPAN);
-    unsafe {
-        if wrong || frames.len() == probe::monitors().len() {
-            let _ = d.SetPosition(DWPOS_FILL);
-        }
-        for (name, file) in &frames {
-            d.SetWallpaper(&hstring(name), &hstring(&file.to_string_lossy())).map_err(|e| e.to_string())?;
+    let connected = probe::monitors();
+    if wrong || frames.len() == connected.len() {
+        let _ = unsafe { d.SetPosition(DWPOS_FILL) };
+    }
+    for (monitor, file) in &files {
+        match set(d, monitor, file) {
+            Err(e) if connected.iter().any(|m| m.id.eq_ignore_ascii_case(monitor)) => return Err(e),
+            Err(e) => log::info!("still: a monitor that is not connected: {e}"),
+            Ok(()) => {}
         }
     }
-    tidy(&d, frames.iter().map(|(_, f)| f.clone()).chain(journal.before.iter().map(|b| b.copy.clone().into())));
-    log::info!("saved the current frame of {} monitors as Windows wallpaper", frames.len());
-    Ok(monitors)
+    Ok(frames)
 }
 
-/// Pictures on monitors that never got a frame from here.
-fn untouched(d: &IDesktopWallpaper, journal: &Journal) -> Vec<Picture> {
-    let ours = |name: &String| journal.before.iter().any(|b| b.monitor.eq_ignore_ascii_case(name));
-    let others = monitor_names(d).unwrap_or_default().into_iter().filter(|n| !ours(n));
-    others.filter_map(|n| current(d, &n).ok()).filter(|p| !p.path.is_empty()).collect()
+fn no_copy(e: NoCopy) -> String {
+    let NoCopy { path, source } = e;
+    tr!(
+        "The current Windows wallpaper could not be put back later, because its file cannot be copied ({path}: {source}). Choose a picture in the Windows settings and try again.",
+        "Wallpaper Windows saat ini nanti tidak bisa dikembalikan, karena filenya tidak bisa disalin ({path}: {source}). Pilih gambar di pengaturan Windows lalu coba lagi."
+    )
 }
 
-/// Put back the wallpaper from before the first saved frame.
+/// Give a monitor what it had before.
+fn set_back(d: &IDesktopWallpaper, p: &Picture) -> Result<(), String> {
+    if p.path.is_empty() {
+        // Without any picture the others would lose theirs as well.
+        let file = colour_copy(&copies(), colour(d)?).map_err(|e| e.to_string())?;
+        return set(d, &p.monitor, &file);
+    }
+    set(d, &p.monitor, p.file().ok_or_else(|| format!("{} is gone", p.path))?)
+}
+
+/// Put back the wallpaper from before the first saved frame, on every monitor that
+/// still shows a frame.
 pub fn restore() -> Result<(), String> {
-    let mut journal = Journal::load(&journal_file());
+    let mut journal = journal()?;
     if !journal.can_restore() {
         return Err(tr!("There is no earlier Windows wallpaper to put back", "Tidak ada wallpaper Windows sebelumnya untuk dikembalikan"));
     }
     let d = connect().map_err(|e| e.to_string())?;
-    let forget = || {
+    let names = monitor_names(&d).map_err(|e| e.to_string())?;
+    let pictures = names.iter().map(|n| current(&d, n)).collect::<Result<_, _>>().map_err(|e| e.to_string())?;
+    let now = Shown { pictures, position: None, background: background(&d).unwrap_or(Background::Pictures) };
+    let back = journal.put_back(&now, &folder());
+    let (mut failed, mut away) = (Vec::new(), Vec::new());
+    if back.clear {
+        desktop::clear_static_wallpaper();
+        if journal.plain {
+            enable(&d, false);
+        }
+    } else {
+        let connected = probe::monitors();
+        for p in &back.monitors {
+            let Err(e) = set_back(&d, p) else { continue };
+            log::warn!("still: put back: {e}");
+            let here = connected.iter().any(|m| p.is_on(&m.id));
+            if here { &mut failed } else { &mut away }.push(p.clone());
+        }
+    }
+    if let Some(position) = back.position {
+        let _ = unsafe { d.SetPosition(DESKTOP_WALLPAPER_POSITION(position)) };
+    }
+    let nothing_done = !back.clear && back.monitors.len() == failed.len() + away.len();
+    let waiting = !away.is_empty();
+    let name = |p: &Picture| if p.path.is_empty() { tr!("plain colour", "warna polos") } else { p.path.clone() };
+    let lost = failed.iter().map(name).collect::<Vec<_>>().join(", ");
+    // What is left can be tried again: a drive or a monitor may come back.
+    journal.before = [failed, away, back.hidden].concat();
+    if journal.before.is_empty() {
         let _ = std::fs::remove_file(journal_file());
-        tidy(&d, []);
-    };
-    let background = background(&d);
-    if background == Some(Background::Slideshow) {
-        // Chosen after the frame was saved, so the older picture is history.
-        forget();
+    } else {
+        journal.save(&journal_file()).map_err(|e| e.to_string())?;
+    }
+    tidy(&d, []);
+    if !lost.is_empty() {
+        return Err(tr!("This picture could not be put back: {lost}", "Gambar ini tidak bisa dikembalikan: {lost}"));
+    }
+    if nothing_done && waiting {
+        return Err(tr!("The monitor with the saved frame is not connected right now", "Monitor dengan frame yang disimpan sedang tidak tersambung"));
+    }
+    if nothing_done && back.kept {
         return Err(tr!(
-            "Windows is showing its own slideshow now, so there is nothing to put back",
-            "Windows sekarang memakai slideshow miliknya, jadi tidak ada yang perlu dikembalikan"
+            "You chose another Windows wallpaper since then, so there is nothing to put back",
+            "Wallpaper Windows sudah Anda ganti sejak itu, jadi tidak ada yang perlu dikembalikan"
         ));
     }
-    let set = |p: &Picture, file: &Path| unsafe { d.SetWallpaper(&hstring(&p.monitor), &hstring(&file.to_string_lossy())) };
-    if journal.before.iter().any(|p| p.path.is_empty()) {
-        // A plain colour can only be set for all monitors at once, so pictures that
-        // others have by now are set again.
-        let others = untouched(&d, &journal);
-        desktop::clear_static_wallpaper();
-        for p in others {
-            if let Err(e) = set(&p, Path::new(&p.path)) {
-                log::warn!("{}: {e}", p.path);
-            }
-        }
-    }
-    let mut failed = Vec::new();
-    journal.before.retain(|p| {
-        let done = p.path.is_empty() || p.file().is_some_and(|f| set(p, f).inspect_err(|e| log::warn!("{}: {e}", f.display())).is_ok());
-        if !done {
-            failed.push(p.path.clone());
-        }
-        !done
-    });
-    unsafe {
-        if let Some(position) = journal.position {
-            let _ = d.SetPosition(DESKTOP_WALLPAPER_POSITION(position));
-        }
-        if journal.plain || background == Some(Background::Plain) {
-            if let Err(e) = d.Enable(!journal.plain) {
-                log::warn!("still: turn the background on or off: {e}");
-            }
-        }
-    }
-    // It was not on the screen anyway.
-    if failed.is_empty() || journal.plain {
-        forget();
-        return Ok(());
-    }
-    journal.save(&journal_file()).map_err(|e| e.to_string())?;
-    let failed = failed.join(", ");
-    Err(tr!("This picture could not be put back: {failed}", "Gambar ini tidak bisa dikembalikan: {failed}"))
+    Ok(())
 }
