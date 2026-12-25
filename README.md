@@ -38,6 +38,9 @@ English · [Bahasa Indonesia](README.id.md)
   - Pausing for maximized windows or on battery is optional.
   - A frame-time governor lowers quality when frames run late.
 - **Live preview.** See a wallpaper in the settings window before applying it. You can adjust fit, size, position and render resolution per wallpaper.
+- **Playlists and rules.** Change wallpapers on a timer, at a time of day or with the Windows light and dark mode, and pause, mute or switch them while a chosen program runs.
+- **Easy to share.** Export a wallpaper as a `.zip`, and import one by dropping it on the settings window.
+- **Made for tinkering.** Shaders can declare parameters, and a shader you are editing reloads on the desktop each time you save it.
 - **Multi-monitor.** Set a different wallpaper on each monitor, or one across all of them.
 - **English and Bahasa Indonesia.** Follows the Windows display language, or pick one in Settings.
 - **Tray and CLI.** Switch and pause wallpapers from the tray, or script everything with `nouwallctl`.
@@ -62,7 +65,7 @@ English · [Bahasa Indonesia](README.id.md)
 
 1. Download `nouwall-<version>-windows-x64.zip` from [Releases](https://github.com/BBguss/Nouwall/releases).
 2. Extract it anywhere and run `nouwall.exe`.
-3. The tray icon appears, and on first run the settings window opens. Four sample wallpapers are already in the library.
+3. The tray icon appears, and on first run the settings window opens. Ten sample wallpapers are already in the library.
 
 To start nouwall when you sign in to Windows, turn on **Settings › General › Start with Windows**.
 
@@ -97,16 +100,31 @@ It takes two minutes and helps everyone with the same laptop.
 `nouwallctl.exe` is the console companion and talks to the running engine:
 
 ```text
+nouwallctl status [--json]           what every monitor shows, and why it is paused
 nouwallctl probe [--json]            hardware, tier and decode capabilities
-nouwallctl list                      wallpapers in the library (* = active)
-nouwallctl apply <id> [--monitor N] [--force]
-nouwallctl import <file|folder>      add a video, shader, web page or wallpaper folder
 nouwallctl settings | pause | resume | toggle | reload | quit
+
+nouwallctl list [--search TEXT] [--tag TAG] [--kind KIND] [--favourites] [--sort ORDER] [--reverse] [--json]
+nouwallctl apply <id> [--monitor N] [--force]
+nouwallctl import <file|folder>      add a video, shader, web page, wallpaper folder or exported .zip
+nouwallctl export <id> [file.zip]    save a wallpaper as a .zip to share
+nouwallctl tag <id> [tag ...]        replace the tags of a wallpaper
+nouwallctl favourite <id> [on|off]
+nouwallctl params <id>               parameters of a shader
+nouwallctl set <id> name=value ...   change them (name= puts back the default)
+
+nouwallctl playlist [list]
+nouwallctl playlist set <name> <id> ... [--every MINUTES] [--shuffle]
+nouwallctl playlist apply <playlist> [--monitor N]
+nouwallctl playlist remove <playlist>
+nouwallctl next | previous [--monitor N]
+
+nouwallctl still save | restore      keep the current frame as Windows wallpaper, or put the old one back
 nouwallctl paths                     where config, library and log live
 nouwallctl capture [folder]          save wallpaper windows as BMP (diagnostics)
 ```
 
-`apply` exits with code 3 when warnings stop it and `--force` was not given.
+In `list`, `*` marks the wallpaper of the primary monitor. `apply` exits with code 3 when warnings stop it and `--force` was not given.
 The CLI uses the same language as the app.
 
 ## Configuration
@@ -129,10 +147,55 @@ mute = true
 volume = 0.5
 suppress_warnings = false
 check_updates = false      # ask GitHub once a day for a newer release
+still_on_quit = false      # keep the last frame as Windows wallpaper after quitting
 # tier_override = "mid"
 ```
 
-Everything here can also be changed in the settings window.
+### Playlists, schedule, app rules and hotkeys
+
+These are sections of the same `config.toml`. nouwall reads the file again when you save it.
+Wallpapers are named by their id, the first column of `nouwallctl list`.
+
+```toml
+[[playlist]]
+id = "calm"
+name = "Calm"
+items = ["silk", "dunes", "bokeh"]
+order = "shuffle"          # sequence | shuffle (nothing repeats before all were shown)
+interval_minutes = 30      # 0 = only change by hand
+
+# The first rule that matches wins; without a match the monitor shows what you applied.
+[[schedule]]
+from = "20:00"             # may cross midnight
+to = "06:00"
+playlist = "calm"          # or wallpaper = "starfield"
+
+[[schedule]]
+theme = "dark"             # light | dark, as set in Windows
+days = ["sat", "sun"]      # optional, like every other condition
+monitor = 1                # optional; without it the rule is for all monitors
+wallpaper = "starfield"
+
+[[app_rule]]
+program = "obs64.exe"
+action = "mute"            # pause | mute | switch
+when = "running"           # running | focused
+
+[[app_rule]]
+program = "code.exe"
+action = "switch"
+when = "focused"
+wallpaper = "contours"
+
+[hotkeys]
+enabled = false
+next = "Ctrl+Alt+Shift+Right"
+previous = "Ctrl+Alt+Shift+Left"
+pause = "Ctrl+Alt+Shift+P"
+```
+
+A wallpaper you pick by hand stays until the next schedule rule starts.
+Windows reports most Microsoft Store apps in front as `ApplicationFrameHost.exe`, so use `running` for them.
 
 nouwall itself connects to the internet only when `check_updates` is on: once a day it
 asks GitHub for the number of the latest release. The request says nothing about you or
@@ -159,6 +222,8 @@ pan_y = 0.0
 resolution = 1080        # render height; omit for native
 ```
 
+To share a wallpaper, use `nouwallctl export <id>`. The `.zip` holds the folder with your settings for it.
+
 **GLSL** works like Shadertoy. Write `void mainImage(out vec4 fragColor, in vec2 fragCoord)` and use
 `iResolution`, `iTime`, `iTimeDelta`, `iFrame`, `iMouse` and `iDate`.
 Texture channels (`iChannel0..3`) are not supported yet.
@@ -166,6 +231,23 @@ Texture channels (`iChannel0..3`) are not supported yet.
 **WGSL** shaders define `fn main_image(frag_coord: vec2<f32>) -> vec4<f32>` and read the uniform `u`
 (`u.resolution`, `u.time`, `u.mouse`, `u.time_delta`, `u.frame`, `u.date`).
 See [`starfield.wgsl`](crates/nouwall/assets/shaders/starfield.wgsl).
+
+**Parameters** let people change a shader without editing it. Declare them in comments, in GLSL and WGSL alike:
+
+```glsl
+// @param speed float 1.0 0.1..4.0 "Speed" "Kecepatan"
+// @param tint color #3a7bd5 "Tint" "Warna"
+// @param rain bool true "Rain" "Hujan"
+// @param style choice 0 [Calm|Windy|Storm] "Style" "Gaya"
+```
+
+The texts are the English and the Indonesian label; both are optional. GLSL reads a parameter by its name
+(`float`, `vec3`, `bool`, `int`), WGSL as a field of `p` (`p.speed`; a `bool` is an `i32` there).
+Changed values are saved in the `[values]` table of `wallpaper.toml`.
+[`silk.glsl`](crates/nouwall/assets/shaders/silk.glsl) and [`bokeh.wgsl`](crates/nouwall/assets/shaders/bokeh.wgsl) show how it looks in practice.
+
+**Live reload:** apply a shader, open its file in the library folder and save. The desktop shows the new version
+a moment later. If it does not compile, the last good version stays and the settings window names the line.
 
 **Web** wallpapers are ordinary pages. Audio follows the mute setting.
 While the wallpaper is paused, the page receives `nouwall:pause` and `nouwall:resume` events.
@@ -215,7 +297,7 @@ When nouwall exits, it re-applies your static wallpaper.
 - [x] English and Bahasa Indonesia
 - [ ] Verified Windows 11 24H2 desktop layout
 - [ ] Shader texture channels (`iChannel0..3`)
-- [ ] Playlists and timed rotation
+- [x] Playlists, schedule and app rules
 - [ ] Code-signed releases and a winget package
 
 ## FAQ
