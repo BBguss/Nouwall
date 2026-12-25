@@ -13,6 +13,7 @@ use nouwall_core::hardware::unchanged_monitors;
 use nouwall_core::memory::MemoryGuard;
 use nouwall_core::pause::{self, Coverage, PauseInputs};
 use nouwall_core::sound::Sound;
+use nouwall_core::site::Site;
 use nouwall_core::span;
 use nouwall_core::stats::{CpuLoad, Rate, Stats};
 use nouwall_core::tier::effective_shader_fps;
@@ -316,6 +317,8 @@ pub struct App {
     profiles: Profiles,
     report: TierReport,
     config: Config,
+    /// What `config.toml` held when it was last read or written.
+    config_base: Config,
     config_mtime: Option<SystemTime>,
     /// Why `config.toml` is not in use right now, for the settings window.
     config_error: Option<String>,
@@ -377,21 +380,6 @@ fn config_problem(e: &ConfigError) -> String {
     tr!("Your last working settings stay active. {e}", "Pengaturan terakhir yang benar tetap dipakai. {e}")
 }
 
-fn file_url(path: &Path) -> String {
-    let p = path.to_string_lossy().replace('\\', "/");
-    let mut out = String::from("file:///");
-    for ch in p.chars() {
-        match ch {
-            ' ' => out.push_str("%20"),
-            '#' => out.push_str("%23"),
-            '%' => out.push_str("%25"),
-            '?' => out.push_str("%3F"),
-            c => out.push(c),
-        }
-    }
-    out
-}
-
 impl App {
     pub fn new() -> Result<Self, String> {
         let controller = create_controller().map_err(|e| format!("controller window: {e}"))?;
@@ -405,7 +393,7 @@ impl App {
         let modified = mtime(&paths::config_file());
         let loaded = commands::config_file().load();
         // A file that could not be read is tried again on the next check.
-        let config_mtime = if matches!(loaded, Err(ConfigError::Read(_))) { None } else { modified };
+        let mut config_mtime = if matches!(loaded, Err(ConfigError::Read(_))) { None } else { modified };
         commands::apply_language(loaded.as_ref().unwrap_or(&Config::default()));
         let (mut config, config_error) = match loaded {
             Ok(c) => (c, None),
@@ -414,13 +402,17 @@ impl App {
                 (Config::default(), Some(config_problem(&e)))
             }
         };
+        let mut config_base = config.clone();
         let library = commands::library();
         library.clean_up(LEFTOVER_AGE);
         autostart::repair();
         let changed = builtin::install(&library, &mut config) | config.bind_monitors(&hw.monitors);
         // Never write over a file that could not be read.
         if changed && config_error.is_none() {
-            let _ = commands::save_config(&config);
+            if let Ok(now) = commands::save_changes(&config_base, &config) {
+                (config_base, config) = (now.clone(), now);
+                config_mtime = mtime(&paths::config_file());
+            }
         }
         let report = commands::tier_report(&hw, &profiles, &config);
         log::info!(
@@ -445,6 +437,7 @@ impl App {
             profiles,
             report,
             config,
+            config_base,
             config_mtime,
             config_error,
             library,
@@ -720,8 +713,9 @@ impl App {
                 Box::new(ImageRenderer::new(&gpu, hwnd, size, source, &entry.manifest, opts).map_err(LoadError::Device)?)
             }
             Kind::Web => {
-                let url = if entry.manifest.is_remote() { entry.manifest.entry.clone() } else { file_url(&path) };
-                Box::new(WebRenderer::new(&self.web_ctx, Hwnd(hwnd), size, &url, display.zoom, opts).map_err(LoadError::Wallpaper)?)
+                let site = (!entry.manifest.is_remote()).then(|| Site::new(id, &entry.dir));
+                let url = site.as_ref().map_or_else(|| entry.manifest.entry.clone(), |s| s.address(&entry.manifest.entry));
+                Box::new(WebRenderer::new(&self.web_ctx, Hwnd(hwnd), size, &url, site, display.zoom, opts).map_err(LoadError::Wallpaper)?)
             }
         };
         log::info!("monitor {}: {} ({})", idx, entry.manifest.title, entry.manifest.kind.label());
@@ -1054,7 +1048,7 @@ impl App {
             return;
         }
         match file.load() {
-            Ok(c) => self.config = c,
+            Ok(c) => (self.config_base, self.config) = (c.clone(), c),
             // Probably still open in the editor: try again on the next check.
             Err(e @ ConfigError::Read(_)) => return log::warn!("{e}"),
             Err(e) => {
@@ -1080,11 +1074,24 @@ impl App {
     }
 
     fn save_config(&mut self) {
-        self.config_error = commands::save_config(&self.config).err().map(|e| {
-            log::error!("save config: {e}");
-            tr!("The settings could not be saved: {e}", "Pengaturan gagal disimpan: {e}")
-        });
+        self.config_error = None;
         self.config_mtime = mtime(&paths::config_file());
+        match commands::save_changes(&self.config_base, &self.config) {
+            Ok(now) if now == self.config => {
+                self.config_base = now;
+                self.config_mtime = mtime(&paths::config_file());
+            }
+            Ok(now) => {
+                log::info!("config.toml was changed at the same time, both changes are kept");
+                (self.config_base, self.config) = (now.clone(), now);
+                // The next check takes over what is new in it.
+                (self.config_mtime, self.next_tick) = (None, Instant::now());
+            }
+            Err(e) => {
+                log::error!("save config: {e}");
+                self.config_error = Some(tr!("The settings could not be saved: {e}", "Pengaturan gagal disimpan: {e}"));
+            }
+        }
     }
 
     fn set_user_paused(&mut self, paused: bool) {
@@ -1348,16 +1355,6 @@ impl App {
             "import_url" => {
                 let entry = commands::import_url(&self.library, &str_arg("url"), &str_arg("title"))?;
                 self.after_import(entry)
-            }
-            "remove" => {
-                let id = str_arg("id");
-                self.library.remove(&id).map_err(|e| e.to_string())?;
-                self.config.unassign_wallpaper(&id);
-                self.save_config();
-                self.rescan_library();
-                self.load_wallpapers(false);
-                self.refresh_tray();
-                Ok(Value::Null)
             }
             "settings" => {
                 let general: GeneralSettings =

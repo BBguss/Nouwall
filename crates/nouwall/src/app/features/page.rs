@@ -53,6 +53,7 @@ impl App {
         Some(match cmd {
             "pictures" => self.list_pictures(id, args),
             "still_of" => self.still_of(id, args),
+            "remove" => self.remove(id, args),
             // Programs with a window, to choose from in an app rule.
             "programs" => self.in_background("programs", move || {
                 Done::then(move |app: &mut App, names: Vec<String>| app.reply(id, Ok(json!(names))), environment::open_programs())
@@ -63,6 +64,34 @@ impl App {
                 Ok(())
             }
             _ => return None,
+        })
+    }
+
+    /// Take a wallpaper off the monitors and out of the settings, then delete it.
+    fn remove(&mut self, id: u64, args: &Value) -> Result<(), String> {
+        let entry = self.library.get(&arg::<String>(args, "id")?).map_err(|e| e.to_string())?;
+        self.config.unassign_wallpaper(&entry.id);
+        self.save_config();
+        self.load_wallpapers(false);
+        // It must not go on behind the one that fades in.
+        self.hosts.iter_mut().for_each(Host::finish_change);
+        let library = self.library.clone();
+        self.in_background("remove", move || {
+            // Browser and decoder let go of their files a moment after they end.
+            let removed = library.remove(&entry.id, Duration::from_secs(5)).map_err(|e| {
+                log::warn!("remove {}: {e}", entry.id);
+                let title = &entry.manifest.title;
+                tr!(
+                    "\"{title}\" is no longer on any monitor, but its folder could not be deleted ({e}). Close programs that use it and delete it again",
+                    "\"{title}\" sudah tidak dipasang di monitor mana pun, tetapi foldernya tidak bisa dihapus ({e}). Tutup program yang memakainya lalu hapus lagi"
+                )
+            });
+            let finish = move |app: &mut App, removed| {
+                app.rescan_library();
+                app.refresh_tray();
+                app.answer(id, removed);
+            };
+            Done::then(finish, removed)
         })
     }
 

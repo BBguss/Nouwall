@@ -164,7 +164,7 @@ mod tests {
         assert_eq!(home.start(), ["aurora", "silk", "bokeh"]);
         assert_eq!(home.read("silk/silk.glsl"), "sample");
         assert!(!Samples::load(&home.0).unwrap().is_fresh());
-        home.0.remove("silk").unwrap();
+        home.0.remove("silk", std::time::Duration::ZERO).unwrap();
         assert!(home.start().is_empty(), "deleted samples stay deleted");
     }
 
@@ -175,7 +175,7 @@ mod tests {
         assert_untouched(&home);
         assert_eq!(home.read(MARKER), "aurora\nbokeh\nsilk");
         // The user's own one is deleted: the sample does not take its place.
-        home.0.remove("bokeh").unwrap();
+        home.0.remove("bokeh", std::time::Duration::ZERO).unwrap();
         assert!(home.start().is_empty());
     }
 

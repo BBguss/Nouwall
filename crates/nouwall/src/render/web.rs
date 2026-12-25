@@ -5,6 +5,7 @@ use std::rc::Rc;
 use std::time::Instant;
 
 use nouwall_core::page::{Capture, Page, Step};
+use nouwall_core::site::Site;
 use nouwall_core::{tr, Adjust, Display, Kind};
 use webview2_com::Microsoft::Web::WebView2::Win32::{
     ICoreWebView2_3, ICoreWebView2_8, COREWEBVIEW2_CAPTURE_PREVIEW_IMAGE_FORMAT_PNG,
@@ -19,7 +20,7 @@ use wry::dpi::{PhysicalPosition, PhysicalSize};
 use wry::{MemoryUsageLevel, PageLoadEvent, Rect, WebContext, WebView, WebViewBuilder, WebViewExtWindows};
 
 use super::still::Still;
-use super::{Health, RenderOptions, Renderer};
+use super::{site, Health, RenderOptions, Renderer};
 use crate::util::Hwnd;
 
 const PAUSE_SCRIPT: &str = "document.querySelectorAll('video,audio').forEach(e => { e.dataset.nouwallPlaying = String(!e.paused); e.pause(); }); window.dispatchEvent(new CustomEvent('nouwall:pause'));";
@@ -66,18 +67,27 @@ pub struct WebRenderer {
 }
 
 impl WebRenderer {
+    /// `site` holds the files of a page from the library.
     pub fn new(
         ctx: &Rc<RefCell<WebContext>>,
         hwnd: Hwnd,
         size: (u32, u32),
         url: &str,
+        site: Option<Site>,
         zoom: f32,
         opts: RenderOptions,
     ) -> Result<Self, String> {
         let loaded = Rc::new(Cell::new(false));
         let done = loaded.clone();
         let mut ctx = ctx.borrow_mut();
-        let mut page = builder(&mut ctx);
+        // New windows are refused when there is no handler for them.
+        let mut page = builder(&mut ctx).with_download_started_handler(|_, _| {
+            log::info!("web wallpaper: download refused");
+            false
+        });
+        if let Some(site) = site {
+            page = site::stay_on(site, page)?;
+        }
         if opts.adjust != Adjust::default() {
             page = page.with_initialization_script(filter_script(opts.adjust));
         }
