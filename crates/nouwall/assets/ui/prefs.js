@@ -94,10 +94,10 @@ function ruleHtml(r, n) {
     <div class="r2">${field('when', t('rule.when'), whenOptions(r.when))}${field('action', t('rule.do'), actionOptions(r.action))}${r.action === 'switch' ? field('wallpaper', t('rule.show'), wallpaperOptions(r.wallpaper, t('mon.pick'))) : ''}${ui.state.monitors.length > 1 || r.monitor !== 'all' ? field('monitor', t('rule.where'), whereOptions(r.monitor)) : ''}</div></div>`;
 }
 function rulesTab() {
-  const list = rules();
+  const list = rules(), g = ui.state.config.general;
   const body = list.length ? list.map(ruleHtml).join('') + `<p class="hint">${tx('rule.order')}</p>` : emptyHtml('app', '', t('rule.none'));
   return `<div class="settings-grid"><div class="stack">${panel('app', t('rule.title'), t('rule.title.sub'), body, `<button type="button" class="btn sm" data-a="ruleAdd">${icon('plus')}${tx('rule.add')}</button>`)}</div>
-    <div class="stack">${panel('zap', t('set.power'), t('set.power.sub'), `<div class="rows">${row('pause_on_fullscreen', 'fullscreen')}${row('pause_on_maximized', 'maximized')}${row('pause_on_battery', 'battery')}${row('battery_saver', 'saver')}${row('auto_downgrade', 'downgrade')}</div>`)}</div></div>`;
+    <div class="stack">${panel('zap', t('set.power'), t('set.power.sub'), `<div class="rows">${row('pause_on_fullscreen', 'fullscreen')}${g.pause_on_fullscreen && (ui.state.monitors.length > 1 || g.pause_others) ? row('pause_others', 'others') : ''}${row('pause_on_maximized', 'maximized')}${row('pause_on_battery', 'battery')}${row('battery_saver', 'saver')}${row('auto_downgrade', 'downgrade')}</div>`)}</div></div>`;
 }
 
 // ---------- saving ----------

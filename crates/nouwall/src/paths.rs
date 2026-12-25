@@ -36,6 +36,11 @@ pub fn rotation_file() -> PathBuf {
     local_dir().join("rotation.toml")
 }
 
+/// When each wallpaper was last on a monitor.
+pub fn recent_file() -> PathBuf {
+    local_dir().join("recent.toml")
+}
+
 /// The engine's answer to `status <token>`, read and deleted by `nouwallctl`.
 pub fn status_file(token: u32) -> PathBuf {
     local_dir().join(format!("status-{token}.json"))

@@ -43,6 +43,8 @@ pub struct GeneralSettings {
     /// Upper frame rate for shader wallpapers; the tier budget may lower it further.
     pub fps_cap: u32,
     pub pause_on_fullscreen: bool,
+    /// A full-screen app pauses the wallpapers on the other monitors too.
+    pub pause_others: bool,
     pub pause_on_maximized: bool,
     pub pause_on_battery: bool,
     /// Halve the frame rate on battery when not pausing.
@@ -76,6 +78,7 @@ impl Default for GeneralSettings {
         Self {
             fps_cap: 60,
             pause_on_fullscreen: true,
+            pause_others: false,
             pause_on_maximized: false,
             pause_on_battery: false,
             battery_saver: true,

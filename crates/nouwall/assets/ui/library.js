@@ -5,7 +5,8 @@ import { forgetThumb, thumbHtml } from './preview.js';
 import { addToPlaylist } from './playlists.js';
 import { hasEdits, openTab, renderStage, saveDraft } from './tune.js';
 
-const view = { text: '', kind: 'all', tags: [], favourites: false, sort: ['added', 'title', 'kind'].includes(store.get('nouwall.sort')) ? store.get('nouwall.sort') : 'added' };
+const SORTS = ['added', 'used', 'title', 'kind'];
+const view = { text: '', kind: 'all', tags: [], favourites: false, sort: SORTS.includes(store.get('nouwall.sort')) ? store.get('nouwall.sort') : 'added' };
 const textOf = e => ({ title: titleOf(e), description: descOf(e) || '' });
 
 export function renderLibrary() {
@@ -29,7 +30,7 @@ function renderList() {
   view.tags = view.tags.filter(x => tags.some(([name]) => name === x));
   const kinds = KINDS.filter(k => k === view.kind || lib.some(e => kindOf(e) === k));
   redraw($('#filterSeg'), [['all', t('filter.all')], ...kinds.map(k => [k, kindName(k)])].map(([k, x]) => `<button type="button" data-a="kind" data-v="${k}" aria-pressed="${view.kind === k}">${esc(x)}</button>`).join(''));
-  $('#sort').innerHTML = ['added', 'title', 'kind'].map(k => `<option value="${k}"${k === view.sort ? ' selected' : ''}>${tx('sort.' + k)}</option>`).join('');
+  $('#sort').innerHTML = SORTS.map(k => `<option value="${k}"${k === view.sort ? ' selected' : ''}>${tx('sort.' + k)}</option>`).join('');
   $('#favOnly').setAttribute('aria-pressed', String(view.favourites));
   $('#tagBtn').hidden = !tags.length;
   $('#tagline').hidden = !view.tags.length;
@@ -93,12 +94,13 @@ on('confirm', p => askApply(p.id, p.monitor, p.warnings));
 
 // ---------- one wallpaper ----------
 function wallpaperMenu(at, id) {
-  const e = entry(id), ms = screens();
+  const e = entry(id), ms = screens(), shown = activeOn(id).length > 0;
   if (!e) return;
   openMenu(at, [
     ['check', t('lib.apply'), () => apply(id, 'all'), ms.length > 1 ? { small: t('menu.onAll') } : {}],
     ...(ms.length > 1 ? [['monitor', t('menu.onOne'), () => openMenu(at, ms.map(m => ['monitor', monitorName(m), () => apply(id, m.index), { end: `${m.width}×${m.height}` }]), t('menu.which'))]] : []),
     ['playlist', t('menu.playlist'), () => addToPlaylist(e)],
+    ['image', t('menu.still'), () => useAsWindows(e), { small: t(shown ? 'menu.still.sub' : 'menu.still.off'), off: !shown }],
     null,
     ['star', t(e.favourite ? 'menu.unfav' : 'menu.fav'), () => favourite(e)],
     ['tag', t('menu.tags'), () => editTags(e)],
@@ -107,6 +109,14 @@ function wallpaperMenu(at, id) {
     ['export', t('menu.export'), () => exportOne(e), { small: t('menu.export.sub') }],
     ['trash', t('lib.delete'), () => askRemove(e), { danger: true }],
   ], titleOf(e));
+}
+/** The picture on the screen, for the time while nouwall is closed. */
+async function useAsWindows(e) {
+  try {
+    const got = await call('still_of', { id: e.id });
+    const list = spanned() ? [monitorName(primary())] : ui.state.monitors.filter(m => got.includes(m.index)).map(monitorName);
+    toast(t('toast.still', { title: titleOf(e), list: list.join(', ') }));
+  } catch (err) { toast(err.message, true); }
 }
 const favourite = e => run('favourite', { id: e.id, on: !e.favourite });
 

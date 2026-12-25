@@ -49,6 +49,8 @@ pub fn coverage(monitor: &MonitorInfo, windows: &[AppWindow]) -> Coverage {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct PauseInputs {
     pub coverage: Coverage,
+    /// A full-screen app covers one of the monitors, no matter which.
+    pub fullscreen_somewhere: bool,
     pub power: Option<PowerSource>,
     pub session_locked: bool,
     pub display_off: bool,
@@ -125,6 +127,9 @@ pub fn decide(inputs: &PauseInputs, settings: &GeneralSettings) -> Option<PauseR
         Coverage::Fullscreen if settings.pause_on_fullscreen => return Some(PauseReason::Fullscreen),
         Coverage::Maximized if settings.pause_on_maximized => return Some(PauseReason::Maximized),
         _ => {}
+    }
+    if inputs.fullscreen_somewhere && settings.pause_on_fullscreen && settings.pause_others {
+        return Some(PauseReason::Fullscreen);
     }
     if inputs.app {
         return Some(PauseReason::App);
@@ -212,6 +217,22 @@ mod tests {
         let s = GeneralSettings::default();
         let i = PauseInputs { coverage: Coverage::Fullscreen, ..Default::default() };
         assert_eq!(decide(&i, &s), Some(PauseReason::Fullscreen));
+    }
+
+    #[test]
+    fn a_game_can_pause_the_other_monitors_too() {
+        let beside = PauseInputs { fullscreen_somewhere: true, ..Default::default() };
+        let covered = PauseInputs { coverage: Coverage::Fullscreen, ..beside };
+        let s = GeneralSettings::default();
+        assert_eq!((decide(&covered, &s), decide(&beside, &s)), (Some(PauseReason::Fullscreen), None));
+        let s = GeneralSettings { pause_others: true, ..s };
+        assert_eq!((decide(&covered, &s), decide(&beside, &s)), (Some(PauseReason::Fullscreen), Some(PauseReason::Fullscreen)));
+        assert_eq!(decide(&PauseInputs::default(), &s), None);
+        // It belongs to the pause for full-screen apps.
+        let s = GeneralSettings { pause_on_fullscreen: false, ..s };
+        assert_eq!((decide(&covered, &s), decide(&beside, &s)), (None, None));
+        // The picture on the other monitor can still be seen.
+        assert!(!beside.is_hidden());
     }
 
     #[test]

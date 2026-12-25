@@ -125,7 +125,7 @@ export function openMenu(at, items, label) {
     el.innerHTML = items.map((it, n) => {
       if (!it) return '<hr>';
       const o = it[3] || {}, box = o.checked !== undefined, checked = box && (typeof o.checked === 'function' ? o.checked() : o.checked);
-      return `<button type="button" role="${box ? 'menuitemcheckbox' : 'menuitem'}" data-n="${n}"${box ? ` aria-checked="${!!checked}"` : ''}${o.danger ? ' class="danger"' : ''}>${icon(it[0])}<span>${esc(it[1])}${o.small ? `<small>${esc(o.small)}</small>` : ''}</span>${o.end ? `<span class="end">${esc(o.end)}</span>` : ''}</button>`;
+      return `<button type="button" role="${box ? 'menuitemcheckbox' : 'menuitem'}" data-n="${n}"${box ? ` aria-checked="${!!checked}"` : ''}${o.off ? ' aria-disabled="true"' : ''}${o.danger ? ' class="danger"' : ''}>${icon(it[0])}<span>${esc(it[1])}${o.small ? `<small>${esc(o.small)}</small>` : ''}</span>${o.end ? `<span class="end">${esc(o.end)}</span>` : ''}</button>`;
     }).join('');
   };
   draw();
@@ -144,6 +144,7 @@ export function openMenu(at, items, label) {
     if (!b) return;
     ev.stopPropagation();
     const it = items[+b.dataset.n];
+    if ((it[3] || {}).off) return;
     if ((it[3] || {}).stay) { it[2](); draw(); $(`[data-n="${b.dataset.n}"]`, el).focus(); } else { closeMenu(true); it[2](); }
   });
   el.addEventListener('keydown', ev => {

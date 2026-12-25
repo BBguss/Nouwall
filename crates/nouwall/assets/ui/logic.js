@@ -134,6 +134,7 @@ export function find(library, q, text) {
   const order = {
     title: byName,
     added: (a, b) => (b.added || 0) - (a.added || 0) || byName(a, b),
+    used: (a, b) => (b.used || 0) - (a.used || 0) || byName(a, b),
     kind: (a, b) => KINDS.indexOf(kindOf(a)) - KINDS.indexOf(kindOf(b)) || byName(a, b),
   };
   return library.filter(hit).sort(order[q.sort] || byName);

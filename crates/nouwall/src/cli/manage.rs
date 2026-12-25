@@ -60,6 +60,7 @@ pub fn query(args: &Args) -> Result<Query, String> {
         Some("added") => Sort::Added,
         Some("kind") => Sort::Kind,
         Some("favourite") => Sort::Favourite,
+        Some("used") => Sort::Used,
         Some(s) => return Err(unknown(s)),
     };
     Ok(Query {

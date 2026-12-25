@@ -11,7 +11,7 @@ use std::time::{Duration, Instant, SystemTime};
 use nouwall_core::fade::{duration as fade_time, SECONDS as FADE_SECONDS};
 use nouwall_core::hardware::unchanged_monitors;
 use nouwall_core::memory::MemoryGuard;
-use nouwall_core::pause::{self, PauseInputs};
+use nouwall_core::pause::{self, Coverage, PauseInputs};
 use nouwall_core::sound::Sound;
 use nouwall_core::span;
 use nouwall_core::stats::{CpuLoad, Rate, Stats};
@@ -830,6 +830,7 @@ impl App {
                 }
             }
         }
+        self.note_used();
         self.update_pause();
         self.watch_shaders();
     }
@@ -837,15 +838,17 @@ impl App {
     fn update_pause(&mut self) {
         let g = self.config.general.clone();
         let windows = if g.pause_on_fullscreen || g.pause_on_maximized { desktop::app_windows() } else { Vec::new() };
+        let covers: Vec<Coverage> = self.hw.monitors.iter().map(|m| pause::coverage(m, &windows)).collect();
         let now = Instant::now();
         let mut rested = false;
         let mut states = Vec::with_capacity(self.hosts.len());
         for host in self.hosts.iter_mut() {
             let inputs = PauseInputs {
                 coverage: match self.spanned {
-                    true => span::coverage(&self.hw.monitors.iter().map(|m| pause::coverage(m, &windows)).collect::<Vec<_>>()),
+                    true => span::coverage(&covers),
                     false => pause::coverage(&host.monitor, &windows),
                 },
+                fullscreen_somewhere: covers.contains(&Coverage::Fullscreen),
                 power: Some(self.power),
                 session_locked: self.locked,
                 display_off: self.display_off,
