@@ -10,7 +10,7 @@ repository = "https://github.com/BBguss/Nouwall"
 authors = ["BBguss <mbbbdg@gmail.com>"]
 
 [profile.release]
-lto = "thin"
-codegen-units = 4
+lto = "fat"
+codegen-units = 1
 strip = true
 panic = "abort"

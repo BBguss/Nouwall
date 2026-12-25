@@ -31,12 +31,16 @@ pub fn rect_size(r: &RECT) -> (u32, u32) {
     ((r.right - r.left).max(1) as u32, (r.bottom - r.top).max(1) as u32)
 }
 
-/// Run something slow on its own thread, without taking time from the programs
-/// the user works with.
+/// Let the programs the user works with go before this thread.
+pub fn lower_priority() {
+    // SAFETY: the pseudo handle always means the calling thread.
+    let _ = unsafe { SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL) };
+}
+
+/// Run something slow on its own thread, at a low priority.
 pub fn spawn_worker(name: &str, work: impl FnOnce() + Send + 'static) -> std::io::Result<()> {
     let run = move || {
-        // SAFETY: the pseudo handle always means the calling thread.
-        let _ = unsafe { SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL) };
+        lower_priority();
         work();
     };
     std::thread::Builder::new().name(name.into()).spawn(run).map(drop)

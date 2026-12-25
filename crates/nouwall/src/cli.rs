@@ -243,7 +243,7 @@ fn run_engine() -> i32 {
 }
 
 fn probe_cmd(out: &Out, as_json: bool) -> i32 {
-    let hw = probe::probe();
+    let hw = probe::probe_all();
     let profiles = commands::load_profiles();
     let config = commands::config_or_default();
     let report = commands::tier_report(&hw, &profiles, &config);
@@ -367,7 +367,7 @@ fn apply_cmd(out: &Out, args: &[String]) -> i32 {
         }
     };
     commands::refresh_video_meta(&lib, &mut entry);
-    let hw = probe::probe();
+    let hw = probe::probe_all();
     let mut config = match commands::config_file().load() {
         Ok(c) => c,
         Err(e) => {
@@ -400,7 +400,7 @@ fn apply_cmd(out: &Out, args: &[String]) -> i32 {
         out.line(tr!("\"{}\" applied", "\"{}\" dipasang", entry.manifest.title));
     } else {
         // The engine may run in another session (e.g. when called over SSH);
-        // it polls config.toml and picks the change up within ~2 s.
+        // it looks at config.toml regularly and picks the change up by itself.
         out.line(tr!("\"{}\" saved; the running engine picks it up automatically", "\"{}\" disimpan; engine yang berjalan memuatnya otomatis", entry.manifest.title));
     }
     0

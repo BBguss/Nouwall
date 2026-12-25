@@ -2,19 +2,22 @@
 //! message loop that wakes for window messages or the next frame deadline.
 
 use std::cell::RefCell;
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::mpsc;
 use std::time::{Duration, Instant, SystemTime};
 
 use nouwall_core::hardware::unchanged_monitors;
+use nouwall_core::memory::MemoryGuard;
 use nouwall_core::pause::{self, PauseInputs};
+use nouwall_core::stats::{Rate, Stats};
 use nouwall_core::tier::effective_shader_fps;
 use nouwall_core::timing::{Debounce, DeviceLoss, Recovery};
 use nouwall_core::update::Version;
 use nouwall_core::{
-    Config, ConfigError, Display, Entry, GeneralSettings, HardwareInfo, Kind, Library, Manifest, MonitorInfo, MonitorTarget, PauseReason,
-    PowerSource, Profiles, Severity, TierReport,
+    Codec, Config, ConfigError, Display, Entry, GeneralSettings, HardwareInfo, Kind, Library, Manifest, MonitorInfo, MonitorTarget,
+    PauseReason, PowerSource, Profiles, Severity, TierReport,
 };
 use nouwall_core::{i18n, tr};
 use serde::Deserialize;
@@ -42,9 +45,10 @@ use crate::render::web::WebRenderer;
 use crate::render::{Health, RenderOptions, Renderer};
 use crate::settings::{self, SettingsWindow};
 use crate::tray::{Tray, TrayAction};
-use crate::util::{hstring, Hwnd};
+use crate::usage::{self, LowMemory};
+use crate::util::{hstring, lower_priority, Hwnd};
 use crate::watch::{self, WindowEvents};
-use crate::{autostart, builtin, commands, desktop, hotkeys, instance, paths, probe, stills, update};
+use crate::{autostart, builtin, commands, desktop, hotkeys, instance, media_info, paths, probe, stills, update};
 
 mod features;
 use features::Features;
@@ -53,6 +57,7 @@ use features::Features;
 const WINDOW_DELAY: Duration = Duration::from_millis(100);
 /// Up to here a frame could be late by a visible amount with a normal timeout.
 const PRECISE_WAIT: Duration = Duration::from_millis(50);
+const MEMORY_CHECK: Duration = Duration::from_secs(5);
 /// Unfinished imports older than this are not running any more.
 const LEFTOVER_AGE: Duration = Duration::from_secs(3600);
 /// After sign-in the network needs a moment.
@@ -245,6 +250,9 @@ enum Done {
     Then(Box<dyn FnOnce(&mut App) + Send>),
     /// The version of the latest release on GitHub.
     Latest(Result<Version, String>),
+    /// Videos with the information that was missing, and the codecs Windows has
+    /// no decoder for.
+    Videos { entries: Vec<Entry>, missing: Option<Vec<Codec>> },
 }
 
 impl Done {
@@ -267,8 +275,16 @@ pub struct App {
     config_error: Option<String>,
     library: Library,
     entries: Vec<Entry>,
+    /// Videos whose information was read, or could not be read.
+    videos_read: BTreeSet<String>,
+    codecs_read: bool,
     gpus: GpuPool,
     videos: VideoPool,
+    memory: MemoryGuard,
+    low_memory: LowMemory,
+    /// What `low_memory` said at the last check.
+    memory_low: bool,
+    next_memory_check: Instant,
     device_loss: DeviceLoss,
     /// When to start wallpapers again that stopped with the graphics device.
     retry_at: Option<Instant>,
@@ -289,6 +305,7 @@ pub struct App {
     quit: bool,
     /// Windows is signing out or shutting down.
     ending: bool,
+    wakeups: Rate,
     windows: WindowEvents,
     /// Efficiency mode is on.
     efficient: bool,
@@ -376,8 +393,14 @@ impl App {
             config_error,
             library,
             entries: Vec::new(),
+            videos_read: BTreeSet::new(),
+            codecs_read: false,
             gpus: GpuPool::default(),
             videos: VideoPool::default(),
+            memory: MemoryGuard::default(),
+            low_memory: LowMemory::new(),
+            memory_low: false,
+            next_memory_check: Instant::now(),
             device_loss: DeviceLoss::default(),
             retry_at: None,
             web_ctx,
@@ -395,6 +418,7 @@ impl App {
             power,
             quit: false,
             ending: false,
+            wakeups: Rate::new(Instant::now()),
             windows: WindowEvents::new(),
             efficient: false,
             tick: Duration::from_secs(1),
@@ -405,6 +429,8 @@ impl App {
         }
         app.rescan_library();
         app.apply_rules();
+        // The wallpaper first: right after signing in the tray can take a while.
+        app.attach();
         app.tray = match Tray::new(&app.entries, app.current_all(), false, autostart::is_enabled()) {
             Ok(t) => Some(t),
             Err(e) => {
@@ -412,7 +438,6 @@ impl App {
                 None
             }
         };
-        app.attach();
         Ok(app)
     }
 
@@ -421,15 +446,37 @@ impl App {
     }
 
     fn rescan_library(&mut self) {
-        let (mut entries, errors) = self.library.scan();
+        let (entries, errors) = self.library.scan();
         for e in errors {
             log::warn!("library: {e}");
         }
-        for e in entries.iter_mut() {
-            commands::refresh_video_meta(&self.library, e);
-        }
         self.features.read_params(&entries);
         self.entries = entries;
+        self.read_videos();
+    }
+
+    /// Look up in the background what is not known yet about the videos. Without
+    /// one in the library, Media Foundation is not even loaded.
+    fn read_videos(&mut self) {
+        let videos = || self.entries.iter().filter(|e| e.manifest.kind == Kind::Video);
+        let mut unknown: Vec<Entry> =
+            videos().filter(|e| e.manifest.video.is_none() && !self.videos_read.contains(&e.id)).cloned().collect();
+        let codecs = !self.codecs_read && videos().next().is_some();
+        if unknown.is_empty() && !codecs {
+            return;
+        }
+        self.codecs_read |= codecs;
+        self.videos_read.extend(unknown.iter().map(|e| e.id.clone()));
+        let library = self.library.clone();
+        let started = self.in_background("video info", move || {
+            lower_priority();
+            let missing = codecs.then(media_info::missing_decoders);
+            unknown.iter_mut().for_each(|e| commands::refresh_video_meta(&library, e));
+            Done::Videos { entries: unknown, missing }
+        });
+        if let Err(e) = started {
+            log::warn!("video info: {e}");
+        }
     }
 
     fn refresh_tray(&self) {
@@ -505,14 +552,16 @@ impl App {
             fps: effective_shader_fps(&self.report, g.fps_cap.min(m.refresh_hz.max(1)), self.power, g.battery_saver),
             // An explicit resolution replaces the tier's default render scale;
             // the governor may still lower it when frames run late.
-            render_scale: display
-                .resolution
-                .map_or(self.report.budget.render_scale, |r| (r as f32 / m.height.max(1) as f32).clamp(0.25, 1.0)),
+            render_scale: self.memory.scale()
+                * display
+                    .resolution
+                    .map_or(self.report.budget.render_scale, |r| (r as f32 / m.height.max(1) as f32).clamp(0.25, 1.0)),
             auto_downgrade: g.auto_downgrade,
             mute: g.mute || self.features.muted(m.index),
             volume: g.volume,
             monitor_x: m.x,
             monitor_y: m.y,
+            save_memory: self.memory_low,
             adjust: wallpaper.map(|w| w.adjust).unwrap_or_default().uniform(),
         }
     }
@@ -682,6 +731,7 @@ impl App {
                 display_off: self.display_off,
                 user_paused: self.user_paused,
                 app: self.features.showing(host.monitor.index).is_some_and(|s| s.paused_by.is_some()),
+                memory_low: self.memory_low,
             };
             let reason = pause::decide(&inputs, &g);
             states.push((inputs, reason));
@@ -728,6 +778,9 @@ impl App {
     fn reprobe(&mut self, full: bool) {
         if full {
             self.hw = probe::probe();
+            // Somebody may have installed a decoder.
+            self.codecs_read = false;
+            self.read_videos();
         } else {
             self.hw.monitors = probe::monitors();
         }
@@ -758,8 +811,29 @@ impl App {
             self.reload_config();
         }
         self.features_tick();
+        self.check_memory();
         self.update_pause();
         self.check_for_update();
+    }
+
+    /// Use less before Windows has to move memory to the disk.
+    fn check_memory(&mut self) {
+        let now = Instant::now();
+        if now < self.next_memory_check {
+            return;
+        }
+        self.next_memory_check = now + MEMORY_CHECK;
+        let (low, scale) = (self.low_memory.is_low(), self.memory.scale());
+        let rescaled = self.memory.check(now, self.gpus.iter().filter_map(|g| g.memory()));
+        if !rescaled && low == self.memory_low {
+            return;
+        }
+        log::info!("memory: main memory low {} -> {low}, render scale x{scale} -> x{}", self.memory_low, self.memory.scale());
+        if low || self.memory.scale() < scale {
+            self.gpus.iter().for_each(|g| g.trim());
+        }
+        self.memory_low = low;
+        self.update_renderers();
     }
 
     fn check_for_update(&mut self) {
@@ -927,6 +1001,23 @@ impl App {
         })
     }
 
+    /// What the engine measures about itself.
+    pub fn stats(&self) -> Stats {
+        let mut s = Stats {
+            wakeups_per_second: self.wakeups.per_second(Instant::now()),
+            ..Default::default()
+        };
+        for g in self.gpus.iter() {
+            let memory = g.memory().unwrap_or_default();
+            s.video_memory += memory.used;
+            s.video_memory_budget += memory.budget;
+            s.cpu_copies += g.uploads();
+        }
+        s.frames = self.hosts.iter().filter_map(|h| h.renderer.as_ref()?.stats(h.monitor.index)).collect();
+        usage::measure(&mut s);
+        s
+    }
+
     /// What the user should know about; the settings window shows each once.
     fn problems(&self) -> Vec<String> {
         let failures = self.hosts.iter().filter_map(|h| {
@@ -1013,6 +1104,17 @@ impl App {
             Done::Latest(Ok(version)) => {
                 log::info!("latest release: {version}");
                 self.latest = Some(version);
+                self.push_state();
+            }
+            Done::Videos { entries, missing } => {
+                for new in entries {
+                    if let Some(e) = self.entries.iter_mut().find(|e| e.id == new.id) {
+                        e.manifest.video = e.manifest.video.take().or(new.manifest.video);
+                    }
+                }
+                if let Some(m) = missing {
+                    self.hw.missing_decoders = m;
+                }
                 self.push_state();
             }
             Done::Latest(Err(e)) => {
@@ -1296,6 +1398,7 @@ impl App {
         }
         while !self.quit {
             self.wait_until(self.next_deadline());
+            self.wakeups.hit(Instant::now());
             self.pump();
             self.drain_events();
             let now = Instant::now();

@@ -15,6 +15,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use nouwall_core::policy::missing_decoder;
+use nouwall_core::stats::{FrameMeter, FrameStats};
 use nouwall_core::timing::VideoPacer;
 use nouwall_core::{tr, Codec, Display, Kind, VideoMeta};
 use windows::core::{implement, Error, Interface, Result, BSTR, HRESULT};
@@ -401,7 +402,7 @@ pub struct VideoRenderer {
     stale: bool,
     paused: bool,
     resting: bool,
-    frames: u64,
+    meter: FrameMeter,
 }
 
 impl VideoRenderer {
@@ -410,7 +411,7 @@ impl VideoRenderer {
         let surface = Surface::new(&stream.gpu, hwnd, display.render_size(size))?;
         let view = stream.join();
         stream.set_sound(opts.mute, opts.volume);
-        let v = Self { surface, stream, view, size, display, shown: 0, stale: true, paused: false, resting: false, frames: 0 };
+        let v = Self { surface, stream, view, size, display, shown: 0, stale: true, paused: false, resting: false, meter: FrameMeter::default() };
         v.settle();
         Ok(v)
     }
@@ -448,6 +449,7 @@ impl Renderer for VideoRenderer {
     fn set_paused(&mut self, paused: bool) {
         self.paused = paused;
         self.resting &= paused;
+        self.meter.rest();
         self.settle();
     }
 
@@ -461,12 +463,17 @@ impl Renderer for VideoRenderer {
             return None;
         }
         let next = self.stream.poll(now);
-        let frame = self.stream.state.borrow().frame;
+        let (frame, period) = {
+            let s = self.stream.state.borrow();
+            (s.frame, s.pacer.period())
+        };
         if frame != 0 && (self.stale || frame != self.shown) {
             self.shown = frame;
+            let started = Instant::now();
             match self.stream.draw(&self.surface, &self.display, self.size) {
                 Ok(()) => {
-                    self.frames += 1;
+                    self.meter.work(started.elapsed());
+                    self.meter.frame(now, period);
                     self.stale = false;
                 }
                 Err(e) => log::warn!("video frame: {e}"),
@@ -484,11 +491,11 @@ impl Renderer for VideoRenderer {
             tr!("error: {e}", "galat: {e}")
         } else if self.paused {
             tr!("paused", "dijeda")
-        } else if self.frames == 0 {
+        } else if !self.ready() {
             tr!("loading", "memuat")
         } else {
             let (w, h) = self.surface.size();
-            tr!("playing ({} frames, render {w}x{h})", "diputar ({} frame, render {w}x{h})", self.frames)
+            tr!("playing ({} frames, render {w}x{h})", "diputar ({} frame, render {w}x{h})", self.meter.count())
         }
     }
 
@@ -505,8 +512,12 @@ impl Renderer for VideoRenderer {
         self.stream.health()
     }
 
+    fn stats(&self, monitor: usize) -> Option<FrameStats> {
+        Some(self.meter.stats(monitor))
+    }
+
     fn ready(&self) -> bool {
-        self.frames != 0
+        self.meter.count() != 0
     }
 }
 
