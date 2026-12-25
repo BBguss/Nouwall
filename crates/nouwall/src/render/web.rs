@@ -318,6 +318,11 @@ impl Renderer for WebRenderer {
         self.loaded.get()
     }
 
+    /// Without a network a page may never load, which harms nobody.
+    fn started(&self, now: Instant) -> bool {
+        self.ready() || self.page.is_overdue(now)
+    }
+
     fn status(&self) -> String {
         if self.paused {
             tr!("paused", "dijeda")

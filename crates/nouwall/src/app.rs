@@ -783,9 +783,10 @@ impl App {
 
     /// Tell what became of the wallpapers that started for the first time.
     fn settle_trials(&self) {
+        let now = Instant::now();
         for id in self.trials.trying() {
             let hosts: Vec<&Host> = self.hosts.iter().filter(|h| h.wallpaper.as_ref() == Some(&id)).collect();
-            if hosts.iter().any(|h| h.failure.is_none() && h.renderer.as_ref().is_some_and(|r| r.ready())) {
+            if hosts.iter().any(|h| h.failure.is_none() && h.renderer.as_ref().is_some_and(|r| r.started(now))) {
                 self.trials.works(&id);
             } else if hosts.iter().all(|h| h.failure.is_some() || h.trouble.is_some()) {
                 // Another wallpaper took its place, or it cannot be shown, or not yet.

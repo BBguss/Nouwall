@@ -96,6 +96,10 @@ pub trait Renderer {
     fn ready(&self) -> bool {
         true
     }
+    /// True once it is clear that starting this did not end nouwall.
+    fn started(&self, _now: Instant) -> bool {
+        self.ready()
+    }
 }
 
 /// Options every renderer is created with.
