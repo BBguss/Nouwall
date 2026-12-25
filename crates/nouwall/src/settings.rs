@@ -21,7 +21,7 @@ use wry::{DragDropEvent, NewWindowResponse, WebContext, WebView};
 
 use crate::render::web;
 use crate::ui_server;
-use crate::util::{rect_size, Hwnd};
+use crate::util::{rect_size, Hwnd, Window};
 
 const CLASS: PCWSTR = w!("nouwall-settings");
 
@@ -57,11 +57,9 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
             let _ = SetWindowPos(hwnd, None, r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_NOZORDER | SWP_NOACTIVATE);
             LRESULT(0)
         }
+        // The window goes later, after its page.
         WM_CLOSE => {
-            let _ = DestroyWindow(hwnd);
-            LRESULT(0)
-        }
-        WM_DESTROY => {
+            let _ = ShowWindow(hwnd, SW_HIDE);
             EVENTS.with(|e| e.borrow_mut().push(WindowEvent::Closed));
             LRESULT(0)
         }
@@ -123,15 +121,16 @@ pub fn app_icon(size: i32) -> HICON {
 }
 
 pub struct SettingsWindow {
-    pub hwnd: HWND,
-    pub webview: WebView,
+    // Closed first, while its window still exists.
+    webview: WebView,
+    window: Window,
 }
 
 impl SettingsWindow {
     pub fn open(ctx: &Rc<RefCell<WebContext>>, queue: Rc<RefCell<Vec<String>>>, light: bool) -> Result<Self, String> {
         let hinstance = register_class();
         let area = initial_area();
-        let hwnd = unsafe {
+        let window = unsafe {
             CreateWindowExW(
                 WINDOW_EX_STYLE::default(),
                 CLASS,
@@ -146,8 +145,10 @@ impl SettingsWindow {
                 Some(hinstance),
                 None,
             )
+            .map(Window)
             .map_err(|e| e.to_string())?
         };
+        let hwnd = window.0;
         set_look(hwnd, light);
         let (cw, ch) = client_size(hwnd);
         let webview = {
@@ -181,30 +182,34 @@ impl SettingsWindow {
             let _ = ShowWindow(hwnd, SW_SHOWNORMAL);
             let _ = SetForegroundWindow(hwnd);
         }
-        Ok(Self { hwnd, webview })
+        Ok(Self { webview, window })
+    }
+
+    pub fn hwnd(&self) -> HWND {
+        self.window.0
     }
 
     /// Follow the colours of the page.
     pub fn look(&self, light: bool) {
-        set_look(self.hwnd, light);
+        set_look(self.window.0, light);
     }
 
     pub fn focus(&self) {
         unsafe {
-            if IsIconic(self.hwnd).as_bool() {
-                let _ = ShowWindow(self.hwnd, SW_RESTORE);
+            if IsIconic(self.window.0).as_bool() {
+                let _ = ShowWindow(self.window.0, SW_RESTORE);
             }
-            let _ = SetForegroundWindow(self.hwnd);
+            let _ = SetForegroundWindow(self.window.0);
         }
     }
 
     /// Called when the size changed, also when the window was minimised.
     pub fn fit(&self) {
-        let hidden = unsafe { IsIconic(self.hwnd).as_bool() };
+        let hidden = unsafe { IsIconic(self.window.0).as_bool() };
         // The page then sees `document.hidden` and stops the preview.
         let _ = self.webview.set_visible(!hidden);
         if !hidden {
-            let (w, h) = client_size(self.hwnd);
+            let (w, h) = client_size(self.window.0);
             let _ = self.webview.set_bounds(web::bounds(w, h));
         }
     }
@@ -212,12 +217,6 @@ impl SettingsWindow {
     pub fn send(&self, script: &str) {
         if let Err(e) = self.webview.evaluate_script(script) {
             log::warn!("settings script: {e}");
-        }
-    }
-
-    pub fn close(&self) {
-        unsafe {
-            let _ = DestroyWindow(self.hwnd);
         }
     }
 }

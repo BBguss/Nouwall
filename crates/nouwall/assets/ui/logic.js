@@ -17,7 +17,7 @@ export const kindOf = e => (e.slideshow ? 'slideshow' : e.kind);
 /** Tabs under the preview, in the order they are shown. */
 export function tabsOf(e) {
   const kind = kindOf(e);
-  const tabs = { shader: ['params', 'colour', 'display', 'source'], video: ['playback', 'display'], image: ['display', 'colour'], slideshow: ['slides', 'colour', 'display'], web: ['display', 'colour'] }[kind];
+  const tabs = { shader: ['params', 'colour', 'display', 'source'], video: ['playback', 'colour', 'display'], image: ['display', 'colour'], slideshow: ['slides', 'colour', 'display'], web: ['display', 'colour'] }[kind];
   return tabs.filter(k => (k !== 'colour' || e.can_adjust) && (k !== 'params' || (e.params || []).length));
 }
 
@@ -92,6 +92,8 @@ export function moved(m, d, t) {
   if (m.style === 'zoom') return { ...d, zoom: d.zoom * (1 + m.amount * (0.5 - 0.5 * Math.cos(a))) };
   return { ...d, zoom: d.zoom * (1 + m.amount), pan_x: clamp(d.pan_x + Math.sin(a), -1, 1), pan_y: clamp(d.pan_y + 0.4 * Math.sin(a * 2), -1, 1) };
 }
+/** The colours a wallpaper can really show, like nouwall_core::Adjust::for_kind. */
+export const shownAdjust = (e, a) => (e.can_blur ? a : { ...a, blur: 0 });
 /** Same math as nouwall_core::Adjust::css_filter, with the blur in pixels of the preview. */
 export function cssFilter(a, height) {
   const parts = [];

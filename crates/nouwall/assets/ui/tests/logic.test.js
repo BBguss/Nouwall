@@ -20,8 +20,15 @@ test('kinds and tabs', () => {
   assert.equal(L.kindOf(show), 'slideshow');
   assert.deepEqual(L.tabsOf(shader), ['params', 'colour', 'display', 'source']);
   assert.deepEqual(L.tabsOf({ ...shader, params: [] }), ['colour', 'display', 'source']);
-  assert.deepEqual(L.tabsOf(video), ['playback', 'display']);
+  assert.deepEqual(L.tabsOf(video), ['playback', 'display'], 'an engine that cannot do it says so');
+  assert.deepEqual(L.tabsOf({ ...video, can_adjust: true }), ['playback', 'colour', 'display']);
   assert.equal(L.tabsOf(show)[0], 'slides');
+});
+
+test('a blur that is not drawn does not show in the preview', () => {
+  const a = { ...L.DEFAULTS.adjust, dim: 0.5, blur: 2 };
+  assert.equal(L.cssFilter(L.shownAdjust({ can_blur: true }, a), 1000), 'brightness(0.5) blur(20px)');
+  assert.equal(L.cssFilter(L.shownAdjust({ can_blur: false }, a), 1000), 'brightness(0.5)');
 });
 
 test('only what changed is sent, and defaults are sent as nothing', () => {
