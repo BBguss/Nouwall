@@ -31,6 +31,7 @@ pub mod span;
 pub mod still;
 pub mod tier;
 pub mod timing;
+pub mod watch;
 
 #[cfg(test)]
 mod testing;
