@@ -210,8 +210,13 @@ impl Gpu {
         }
     }
 
+    /// Whether the card runs shaders of version 5, which all of ours are.
+    fn runs_shaders(&self) -> bool {
+        unsafe { self.device.GetFeatureLevel() }.0 >= D3D_FEATURE_LEVEL_11_0.0
+    }
+
     pub fn pixel_shader(&self, code: &[u8]) -> std::result::Result<ID3D11PixelShader, String> {
-        if unsafe { self.device.GetFeatureLevel() }.0 < D3D_FEATURE_LEVEL_11_0.0 {
+        if !self.runs_shaders() {
             return Err(tr!("this graphics card has no Direct3D 11 support for shaders", "kartu grafis ini tidak mendukung shader Direct3D 11"));
         }
         let mut shader = None;
@@ -354,6 +359,12 @@ impl Gpu {
     /// One of the engine's own pixel shaders with a buffer for its constants.
     fn own(&self, slot: &OnceCell<Own>, which: Builtin, size: usize) -> std::result::Result<Own, String> {
         if slot.get().is_none() {
+            if !self.runs_shaders() {
+                return Err(tr!(
+                    "this graphics card does not support Direct3D 11, which pictures and changed colours need",
+                    "kartu grafis ini tidak mendukung Direct3D 11, yang diperlukan untuk gambar dan perubahan warna"
+                ));
+            }
             let shader = self.pixel_shader(&hlsl::builtin(which)?)?;
             let constants = self.constants(size).map_err(|e| e.to_string())?;
             let _ = slot.set((shader, constants));
