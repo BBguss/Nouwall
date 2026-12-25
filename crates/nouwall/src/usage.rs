@@ -22,6 +22,7 @@ pub fn measure(stats: &mut Stats) {
         if GetProcessMemoryInfo(me, (&raw mut memory).cast(), size).is_ok() {
             stats.private_bytes = memory.PrivateUsage as u64;
         }
+        stats.cpu_ms = processor_time().as_millis() as u64;
         let _ = GetProcessHandleCount(me, &mut stats.handles);
         stats.gdi_objects = GetGuiResources(me, GR_GDIOBJECTS);
         stats.user_objects = GetGuiResources(me, GR_USEROBJECTS);

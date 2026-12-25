@@ -414,7 +414,7 @@ impl Renderer for ImageRenderer {
     }
 
     fn stats(&self, monitor: usize) -> Option<FrameStats> {
-        Some(self.meter.stats(monitor))
+        Some(self.meter.stats(monitor, self.surface.size(), Instant::now()))
     }
 
     fn ready(&self) -> bool {

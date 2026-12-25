@@ -568,7 +568,11 @@ impl Renderer for VideoRenderer {
     }
 
     fn stats(&self, monitor: usize) -> Option<FrameStats> {
-        Some(self.meter.stats(monitor))
+        Some(self.meter.stats(monitor, self.surface.size(), Instant::now()))
+    }
+
+    fn released(&self) -> bool {
+        self.resting
     }
 
     fn ready(&self) -> bool {

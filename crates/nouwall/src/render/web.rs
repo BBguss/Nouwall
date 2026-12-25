@@ -300,6 +300,10 @@ impl Renderer for WebRenderer {
         }
     }
 
+    fn released(&self) -> bool {
+        self.page.is_asleep()
+    }
+
     fn ready(&self) -> bool {
         self.loaded.get()
     }

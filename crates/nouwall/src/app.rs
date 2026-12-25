@@ -921,8 +921,8 @@ impl App {
         if mtime(&paths::config_file()) != self.config_mtime {
             self.reload_config();
         }
-        self.features_tick();
         self.check_memory();
+        self.features_tick();
         self.update_pause();
         self.check_for_update();
     }

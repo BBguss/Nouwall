@@ -236,6 +236,7 @@ impl App {
                 source: showing.map_or(nouwall_core::Source::None, |s| s.source.clone()),
                 paused: h.paused.as_ref().map(|p| p.reason),
                 paused_by: showing.and_then(|s| s.paused_by.clone()),
+                released: h.renderer.as_ref().is_some_and(|r| r.released()),
                 muted: showing.is_some_and(|s| s.muted),
                 renderer: h.renderer.as_ref().map(|r| r.status()).unwrap_or_default(),
                 decoder: entry.and_then(|e| e.manifest.video.as_ref()).and_then(|v| Decoder::of(v, &self.hw)),

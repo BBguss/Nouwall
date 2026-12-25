@@ -77,6 +77,10 @@ pub trait Renderer {
     fn stats(&self, _monitor: usize) -> Option<FrameStats> {
         None
     }
+    /// True while a paused wallpaper has given back what it used.
+    fn released(&self) -> bool {
+        false
+    }
     /// True once there is a picture on the screen.
     fn ready(&self) -> bool {
         true

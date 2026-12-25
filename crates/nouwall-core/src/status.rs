@@ -20,6 +20,7 @@ pub struct Status {
     /// What the user should know about: settings or shaders with an error.
     pub problems: Vec<String>,
     /// What the engine measures about itself.
+    #[serde(default)]
     pub stats: Stats,
 }
 
@@ -40,6 +41,10 @@ pub struct MonitorStatus {
     pub paused: Option<PauseReason>,
     /// Program whose rule pauses it.
     pub paused_by: Option<String>,
+    /// While paused: the video decoder is closed, or the web page is asleep. A
+    /// shader has nothing to give back.
+    #[serde(default)]
+    pub released: bool,
     pub muted: bool,
     /// Short text from the renderer, such as its resolution.
     pub renderer: String,
@@ -112,8 +117,8 @@ impl std::fmt::Display for Status {
             }
             writeln!(f)?;
             // Without motion there is no time between two frames.
-            if let Some(s) = self.stats.frames.iter().find(|s| s.monitor == m.index && s.average_ms > 0.0 && m.paused.is_none()) {
-                let (fps, every, p95, work) = (1000.0 / s.average_ms, s.average_ms, s.p95_ms, s.work_ms);
+            if let Some(s) = self.stats.frames.iter().find(|s| s.monitor == m.index && s.fps > 0.0 && m.paused.is_none()) {
+                let (fps, every, p95, work) = (s.fps, s.average_ms, s.p95_ms, s.work_ms);
                 writeln!(
                     f,
                     "  {}",
@@ -180,6 +185,7 @@ mod tests {
                     source: Source::Schedule { rule: 1, playlist: Some("evening".into()) },
                     paused: Some(PauseReason::App),
                     paused_by: Some("game.exe".into()),
+                    released: true,
                     muted: true,
                     renderer: String::new(),
                     decoder: None,
@@ -196,6 +202,7 @@ mod tests {
                     source: Source::None,
                     paused: None,
                     paused_by: None,
+                    released: false,
                     muted: false,
                     renderer: String::new(),
                     decoder: Some(Decoder { codec: Codec::Hevc, hardware: true }),
@@ -207,7 +214,7 @@ mod tests {
                 private_bytes: 80 << 20,
                 video_memory: 40 << 20,
                 wakeups_per_second: 30.0,
-                frames: [0, 1].map(|monitor| FrameStats { monitor, frames: 900, late: 2, average_ms: 33.3, p95_ms: 34.0, work_ms: 1.5 }).into(),
+                frames: [0, 1].map(|monitor| FrameStats { monitor, fps: 30.0, frames: 900, late: 2, average_ms: 33.3, p95_ms: 34.0, work_ms: 1.5, ..Default::default() }).into(),
                 ..Default::default()
             },
         }
