@@ -10,7 +10,7 @@ use windows::Win32::UI::HiDpi::{SetProcessDpiAwarenessContext, DPI_AWARENESS_CON
 mod manage;
 use manage::Args;
 
-use crate::{app, builtin, commands, instance, logging, paths, probe};
+use crate::{app, builtin, commands, instance, logging, paths, probe, quit};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Frontend {
@@ -234,7 +234,11 @@ fn run_engine() -> i32 {
     init_com();
     log::info!("nouwall {} starting", env!("CARGO_PKG_VERSION"));
     match app::App::new() {
-        Ok(a) => a.run(),
+        Ok(a) => {
+            let mut steps = a.run();
+            steps.done("everything else released");
+            quit::end(0)
+        }
         Err(e) => {
             log::error!("cannot start: {e}");
             1

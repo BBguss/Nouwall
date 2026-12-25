@@ -48,6 +48,7 @@ use crate::render::sound::Listener;
 use crate::render::video::{VideoPool, VideoRenderer};
 use crate::render::web::WebRenderer;
 use crate::render::{Health, RenderOptions, Renderer};
+use crate::quit::{self, Steps};
 use crate::settings::{self, SettingsWindow};
 use crate::tray::{Tray, TrayAction};
 use crate::usage::{self, LowMemory};
@@ -64,6 +65,8 @@ use features::Features;
 const WINDOW_DELAY: Duration = Duration::from_millis(100);
 /// Up to here a frame could be late by a visible amount with a normal timeout.
 const PRECISE_WAIT: Duration = Duration::from_millis(50);
+/// How long Explorer and other programs get to show the desktop when we quit.
+const REPAINT_LIMIT: Duration = Duration::from_secs(3);
 const MEMORY_CHECK: Duration = Duration::from_secs(5);
 /// Unfinished imports older than this are not running any more.
 const LEFTOVER_AGE: Duration = Duration::from_secs(3600);
@@ -1533,7 +1536,8 @@ impl App {
         }
     }
 
-    pub fn run(mut self) -> i32 {
+    /// Everything of the app is gone when this returns, except the process.
+    pub fn run(mut self) -> Steps {
         if self.config.assignments.is_empty() || self.entries.is_empty() {
             self.open_settings();
         }
@@ -1554,21 +1558,31 @@ impl App {
             }
             self.render_due(Instant::now());
         }
-        log::info!("exit");
+        let mut steps = Steps::begin();
         if let Some(s) = self.settings.take() {
             s.close();
         }
+        steps.done("settings window closed");
         self.hosts.iter_mut().for_each(Host::finish_change);
         // There is no time for this when Windows signs out.
         let saved = self.config.general.still_on_quit && !self.ending && stills::save().inspect_err(|e| log::warn!("still: {e}")).is_ok();
+        steps.done(if saved { "frame kept as Windows wallpaper" } else { "no frame kept" });
         self.hosts.clear();
+        steps.done("wallpapers closed");
         self.tray = None;
+        steps.done("tray icon removed");
         if !saved {
-            desktop::refresh_static_wallpaper(stills::fixed_picture());
+            desktop::redraw(self.desktop);
+            steps.done(match quit::within(REPAINT_LIMIT, stills::set_again) {
+                Some(true) => "desktop shows its picture again",
+                Some(false) => "desktop paints itself again",
+                None => "desktop paints itself again, another program did not answer in time",
+            });
         }
         unsafe {
             let _ = DestroyWindow(self.controller);
         }
-        0
+        steps.done("controller window closed");
+        steps
     }
 }

@@ -22,7 +22,7 @@ use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Shell::{SHQueryUserNotificationState, QUNS_PRESENTATION_MODE, QUNS_RUNNING_D3D_FULL_SCREEN};
 use windows::Win32::UI::WindowsAndMessaging::*;
 
-use crate::util::wide;
+use crate::util::{from_wide, wide};
 
 pub const HOST_CLASS: PCWSTR = w!("nouwall-host");
 
@@ -189,21 +189,25 @@ pub fn create_host(desktop: &Desktop, monitor: &MonitorInfo) -> windows::core::R
     }
 }
 
-/// Let the desktop repaint after we exit. Setting the same picture again does
-/// that, but it would switch a plain colour off, for the picture that was there
-/// before it, and end a slideshow; those only get repainted.
-pub fn refresh_static_wallpaper(fixed_picture: bool) {
+/// Ask the windows of the desktop to paint themselves again after ours are gone.
+/// Waits for nobody.
+pub fn redraw(desktop: Option<Desktop>) {
+    let progman = unsafe { FindWindowW(w!("Progman"), None) }.ok();
+    for window in [desktop.map(|d| d.parent), progman].into_iter().flatten() {
+        unsafe {
+            let _ = RedrawWindow(Some(window), None, None, RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN);
+        }
+    }
+}
+
+/// Set the current picture once more if it is `picture`. Tells every window about
+/// it, and waits for those that hang.
+pub fn set_again(picture: &str) -> bool {
+    let mut buf = [0u16; 520];
+    let path = Some(buf.as_mut_ptr() as *mut _);
     unsafe {
-        if !fixed_picture {
-            if let Some(d) = find() {
-                let _ = RedrawWindow(Some(d.parent), None, None, RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN);
-            }
-            return;
-        }
-        let mut buf = [0u16; 520];
-        if SystemParametersInfoW(SPI_GETDESKWALLPAPER, buf.len() as u32, Some(buf.as_mut_ptr() as *mut _), SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0)).is_ok() {
-            let _ = SystemParametersInfoW(SPI_SETDESKWALLPAPER, 0, Some(buf.as_mut_ptr() as *mut _), SPIF_SENDCHANGE);
-        }
+        let known = SystemParametersInfoW(SPI_GETDESKWALLPAPER, buf.len() as u32, path, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0)).is_ok();
+        known && from_wide(&buf).eq_ignore_ascii_case(picture) && SystemParametersInfoW(SPI_SETDESKWALLPAPER, 0, path, SPIF_SENDCHANGE).is_ok()
     }
 }
 
