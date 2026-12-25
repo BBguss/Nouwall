@@ -9,7 +9,7 @@ use std::sync::Arc;
 use nouwall_core::package::title_from;
 use nouwall_core::watch::Watch;
 use nouwall_core::{
-    channels, search, status::Decoder, write_atomic, Adjust, Director, HotkeyProblem, MonitorStatus, Motion, Param, Playback, Playlist, Query, ShaderError,
+    search, status::Decoder, write_atomic, Adjust, Director, HotkeyProblem, MonitorStatus, Motion, Param, Playback, Playlist, Query, ShaderError,
     Showing, Slideshow, Status, Step, Values,
 };
 use serde::de::DeserializeOwned;

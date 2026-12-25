@@ -20,7 +20,8 @@ use windows::Win32::System::SystemInformation::GetLocalTime;
 use windows::Win32::UI::WindowsAndMessaging::GetCursorPos;
 
 use super::blur::Blur;
-use super::gpu::{Finished, FrameTimer, Gpu, Pass, Sampler, Surface, Target, Texture};
+use super::channels::{self, Channel, Inputs, Loading};
+use super::gpu::{Finished, FrameTimer, Gpu, Pass, Sampler, Surface, Target};
 use super::hlsl::{self, Compiled};
 use super::{Health, RenderOptions, Renderer};
 use crate::util::spawn_worker;
@@ -39,13 +40,7 @@ pub struct Source {
     pub lang: ShaderLang,
     pub text: String,
     pub params: Vec<Param>,
-}
-
-/// What a shader reads as `iChannel0` to `iChannel3`.
-#[derive(Clone)]
-pub struct Channel {
-    pub texture: Texture,
-    pub sampler: Sampler,
+    pub channels: Inputs,
 }
 
 struct Ready {
@@ -71,6 +66,10 @@ pub struct ShaderRenderer {
     recompiled: bool,
     params: Option<ID3D11Buffer>,
     channels: [Option<Channel>; CHANNELS],
+    /// Pictures for the channels that are still on their way.
+    loading: Option<Loading>,
+    /// Channels that stay black, and why.
+    problems: Vec<String>,
     adjust: Adjust,
     blur: Option<Blur>,
     audio: [f32; 4],
@@ -131,6 +130,8 @@ impl ShaderRenderer {
             recompiled: false,
             params,
             channels: Default::default(),
+            loading: None,
+            problems: Vec::new(),
             adjust: opts.adjust,
             blur: None,
             audio: [0.0; 4],
@@ -169,11 +170,33 @@ impl ShaderRenderer {
         self.audio = levels;
     }
 
-    /// Connect a texture. After changing its pixels, connect it again so that a
-    /// shader that does not move by itself is drawn again.
-    pub fn set_channel(&mut self, index: usize, channel: Option<Channel>) {
-        self.channels[index] = channel;
-        self.dirty = true;
+    /// Take over the pictures that are decoded. False while some are missing.
+    fn load_channels(&mut self) -> bool {
+        while let Some(rx) = &self.loading {
+            let (i, picture) = match rx.try_recv() {
+                Ok(p) => p,
+                Err(TryRecvError::Empty) => return false,
+                Err(TryRecvError::Disconnected) => {
+                    self.loading = None;
+                    break;
+                }
+            };
+            let Some(input) = &self.source.channels[i] else { continue };
+            match picture.and_then(|p| channels::connect(&self.gpu, input, &p).map_err(|e| e.to_string())) {
+                Ok(c) => self.channels[i] = Some(c),
+                Err(e) => {
+                    log::warn!("iChannel{i}: {e}");
+                    self.problems.push(format!("iChannel{i}: {e}"));
+                }
+            }
+        }
+        true
+    }
+
+    /// Time starts with the first frame.
+    fn begin(&mut self, now: Instant) {
+        (self.start, self.last, self.next, self.paused_total) = (now, now, now, Duration::ZERO);
+        self.paused_at = self.paused_at.map(|_| now);
     }
 
     fn apply_scale(&mut self) {
@@ -269,7 +292,11 @@ impl ShaderRenderer {
             Ok(Ready { shader, uniforms: buffer(std::mem::size_of::<FrameUniforms>())?, extras: buffer(Extras::SIZE)?, reads: c.reads })
         });
         self.stage = match made {
-            Ok(r) => Stage::Ready(r),
+            Ok(r) => {
+                let loading = channels::load(&self.source.channels, r.reads.channels, self.size.0.max(self.size.1));
+                self.loading = loading.inspect_err(|e| log::warn!("shader pictures: {e}")).ok();
+                Stage::Ready(r)
+            }
             Err(e) if self.recompiled || self.gpu.is_lost() => Stage::Failed(e),
             Err(e) => {
                 log::warn!("compiled shader refused, compiling again: {e}");
@@ -350,9 +377,7 @@ impl Renderer for ShaderRenderer {
                 Ok(Ok(c)) => {
                     self.start(c);
                     self.fit_blur();
-                    // Time starts with the first frame.
-                    (self.start, self.last, self.next, self.paused_total) = (now, now, now, Duration::ZERO);
-                    self.paused_at = self.paused_at.map(|_| now);
+                    self.begin(now);
                 }
                 Ok(Err(e)) => self.stage = Stage::Failed(e),
                 Err(TryRecvError::Empty) => {}
@@ -364,6 +389,12 @@ impl Renderer for ShaderRenderer {
             Stage::Compiling(_) => return Some(now + COMPILE_POLL),
             Stage::Failed(_) => return None,
         };
+        if self.loading.is_some() {
+            if !self.load_channels() {
+                return Some(now + COMPILE_POLL);
+            }
+            self.begin(now);
+        }
         // A wallpaper that starts paused still shows its first frame.
         if self.gpu.is_lost() || (self.paused_at.is_some() && self.ready()) {
             return None;
@@ -438,6 +469,7 @@ impl Renderer for ShaderRenderer {
         let q = self.governor.quality();
         match &self.stage {
             Stage::Failed(e) => tr!("error: {e}", "galat: {e}"),
+            Stage::Ready(_) if !self.problems.is_empty() => self.problems.join("; "),
             _ if self.paused_at.is_some() => tr!("paused", "dijeda"),
             Stage::Compiling(_) => tr!("preparing the shader", "menyiapkan shader"),
             Stage::Ready(r) if !r.reads.animated() => tr!("still picture, scale {:.0}%", "gambar diam, skala {:.0}%", q.render_scale * 100.0),

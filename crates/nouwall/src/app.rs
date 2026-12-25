@@ -8,7 +8,6 @@ use std::rc::Rc;
 use std::sync::mpsc;
 use std::time::{Duration, Instant, SystemTime};
 
-use nouwall_core::fade;
 use nouwall_core::hardware::unchanged_monitors;
 use nouwall_core::memory::MemoryGuard;
 use nouwall_core::pause::{self, PauseInputs};
@@ -20,7 +19,7 @@ use nouwall_core::{
     Codec, Config, ConfigError, Display, Entry, GeneralSettings, HardwareInfo, Kind, Library, Manifest, MonitorInfo, MonitorTarget,
     PauseReason, PowerSource, Profiles, Severity, TierReport,
 };
-use nouwall_core::{i18n, tr};
+use nouwall_core::{channels, fade, i18n, tr};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use windows::core::w;
@@ -586,7 +585,9 @@ impl App {
         let renderer: Box<dyn Renderer> = match entry.manifest.kind {
             Kind::Shader => {
                 let shader = commands::Shader::read(&entry).map_err(LoadError::Wallpaper)?;
-                let source = Source { lang: shader.lang, text: shader.source, params: shader.params };
+                let (channels, problems) = channels::resolve(&entry.dir, &entry.manifest.channels);
+                problems.iter().for_each(|p| log::warn!("{id}: {p}"));
+                let source = Source { lang: shader.lang, text: shader.source, params: shader.params, channels };
                 let gpu = self.gpus.get(device).map_err(LoadError::Device)?;
                 let mut r = ShaderRenderer::new(&gpu, hwnd, size, source, opts).map_err(LoadError::Device)?;
                 r.set_params(&entry.manifest.values);
