@@ -4,13 +4,19 @@
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::time::Duration;
 
 use serde::Serialize;
 
-use crate::manifest::{slugify, Manifest};
-use crate::safe_path;
+use crate::manifest::{slugify, Kind, Manifest};
+use crate::{file_util, safe_path};
 
 pub const MANIFEST_FILE: &str = "wallpaper.toml";
+
+/// New wallpapers are put together in a hidden folder with this prefix and
+/// renamed when complete, so the library never shows half of one.
+const STAGING_PREFIX: &str = ".import-";
 
 #[derive(Debug, Clone, Serialize)]
 pub struct Entry {
@@ -39,6 +45,68 @@ pub enum LibraryError {
     InvalidId(String),
     #[error("wallpaper \"{0}\": the entry must be a file inside the wallpaper folder")]
     EntryOutside(String),
+    #[error("the folder contains the library itself")]
+    ContainsLibrary,
+}
+
+/// What a folder chosen for import turned out to be.
+#[derive(Debug, Clone, PartialEq)]
+pub enum FolderContent {
+    /// It has its own `wallpaper.toml` with an entry that exists.
+    Wallpaper(Manifest),
+    /// A web page; the name of its index file.
+    WebPage(String),
+    /// Exactly one video or shader; only that file is of interest.
+    SingleFile(PathBuf),
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum FolderError {
+    #[error("no wallpaper found")]
+    Nothing,
+    /// Several candidates and nothing that says which one is meant.
+    #[error("several videos or shaders: {}", .0.join(", "))]
+    Several(Vec<String>),
+    #[error("the entry \"{0}\" of wallpaper.toml is missing")]
+    EntryMissing(String),
+    #[error("wallpaper.toml: {0}")]
+    Manifest(String),
+    #[error("{0}")]
+    Io(#[from] io::Error),
+}
+
+/// Look at a folder before importing it. An own `wallpaper.toml` wins over an
+/// `index.html`, which wins over a single video or shader.
+pub fn inspect_folder(dir: &Path) -> Result<FolderContent, FolderError> {
+    match fs::read_to_string(dir.join(MANIFEST_FILE)) {
+        Ok(text) => {
+            let m = Manifest::parse(&text).map_err(|e| FolderError::Manifest(e.message().to_string()))?;
+            let exists = || safe_path::inside(dir, &m.entry).is_some_and(|p| p.is_file());
+            return if m.is_remote() || exists() { Ok(FolderContent::Wallpaper(m)) } else { Err(FolderError::EntryMissing(m.entry)) };
+        }
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+        Err(e) => return Err(e.into()),
+    }
+    if let Some(index) = ["index.html", "index.htm"].into_iter().find(|n| dir.join(n).is_file()) {
+        return Ok(FolderContent::WebPage(index.into()));
+    }
+    let mut found = Vec::new();
+    for item in fs::read_dir(dir)? {
+        let path = item?.path();
+        let kind = path.extension().and_then(|e| e.to_str()).and_then(Kind::from_extension);
+        if path.is_file() && matches!(kind, Some(Kind::Video | Kind::Shader)) {
+            found.push(path);
+        }
+    }
+    match found.len() {
+        0 => Err(FolderError::Nothing),
+        1 => Ok(FolderContent::SingleFile(found.remove(0))),
+        _ => {
+            let mut names: Vec<_> = found.iter().filter_map(|p| p.file_name()).map(|n| n.to_string_lossy().into_owned()).collect();
+            names.sort();
+            Err(FolderError::Several(names))
+        }
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -69,6 +137,9 @@ impl Library {
                 continue;
             }
             let id = dir.file_name().to_string_lossy().into_owned();
+            if id.starts_with('.') {
+                continue;
+            }
             match self.get(&id) {
                 Ok(e) => entries.push(e),
                 Err(LibraryError::NotFound(_)) => {}
@@ -95,18 +166,6 @@ impl Library {
         Ok(Entry { id: id.into(), dir, manifest })
     }
 
-    /// A free id derived from `name` (adds `-2`, `-3`, ... on collision).
-    pub fn free_id(&self, name: &str) -> String {
-        let base = slugify(name);
-        let mut id = base.clone();
-        let mut n = 2;
-        while self.root.join(&id).exists() {
-            id = format!("{base}-{n}");
-            n += 1;
-        }
-        id
-    }
-
     /// Create a wallpaper folder, write the manifest and return the entry.
     /// `files` are `(name inside folder, bytes)`.
     pub fn create(&self, id: &str, manifest: &Manifest, files: &[(&str, &[u8])]) -> Result<Entry, LibraryError> {
@@ -116,8 +175,68 @@ impl Library {
         for (name, bytes) in files {
             fs::write(dir.join(name), bytes)?;
         }
-        fs::write(dir.join(MANIFEST_FILE), manifest.to_toml())?;
+        file_util::write_atomic(&dir.join(MANIFEST_FILE), manifest.to_toml().as_bytes())?;
         self.get(id)
+    }
+
+    /// Add a wallpaper under a free id derived from the title (`-2`, `-3`, ...
+    /// on collision). `fill` puts the files into the folder it is given. When
+    /// anything fails, nothing is left behind.
+    pub fn install(&self, manifest: &Manifest, fill: impl FnOnce(&Path) -> io::Result<()>) -> Result<Entry, LibraryError> {
+        if !manifest.is_remote() && safe_path::relative(&manifest.entry).is_none() {
+            return Err(LibraryError::EntryOutside(manifest.title.clone()));
+        }
+        static COUNTER: AtomicU32 = AtomicU32::new(0);
+        let n = COUNTER.fetch_add(1, Ordering::Relaxed);
+        let staging = self.root.join(format!("{STAGING_PREFIX}{}-{n}", std::process::id()));
+        let result = fs::create_dir_all(&staging)
+            .and_then(|()| fill(&staging))
+            .and_then(|()| fs::write(staging.join(MANIFEST_FILE), manifest.to_toml()))
+            .and_then(|()| self.move_into_place(&staging, &slugify(&manifest.title)));
+        match result {
+            Ok(id) => self.get(&id),
+            Err(e) => {
+                let _ = fs::remove_dir_all(&staging);
+                Err(e.into())
+            }
+        }
+    }
+
+    /// Rename the finished folder to a free id. The rename itself claims the id,
+    /// so two imports at the same time cannot end up in one folder.
+    fn move_into_place(&self, staging: &Path, base: &str) -> io::Result<String> {
+        let mut n = 1;
+        let mut retries = 0;
+        loop {
+            let id = if n == 1 { base.to_string() } else { format!("{base}-{n}") };
+            let target = self.root.join(&id);
+            if target.exists() {
+                n += 1;
+                continue;
+            }
+            match fs::rename(staging, &target) {
+                Ok(()) => return Ok(id),
+                Err(_) if target.exists() => {}
+                // Virus scanners keep new files open for a moment.
+                Err(e) if e.kind() == io::ErrorKind::PermissionDenied && retries < 20 => {
+                    retries += 1;
+                    std::thread::sleep(Duration::from_millis(100));
+                }
+                Err(e) => return Err(e),
+            }
+        }
+    }
+
+    /// Remove what an interrupted import left behind. Folders younger than
+    /// `min_age` may belong to an import that is still running.
+    pub fn clean_up(&self, min_age: Duration) {
+        for dir in fs::read_dir(&self.root).into_iter().flatten().flatten() {
+            let ours = dir.file_name().to_string_lossy().starts_with(STAGING_PREFIX);
+            let age = dir.metadata().and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok());
+            if ours && age.is_some_and(|a| a >= min_age) {
+                let _ = fs::remove_dir_all(dir.path());
+            }
+        }
     }
 
     /// Import a single file by copying it into a new folder.
@@ -127,22 +246,17 @@ impl Library {
             .ok_or_else(|| LibraryError::InvalidId(source.display().to_string()))?
             .to_string_lossy()
             .into_owned();
-        let id = self.free_id(&manifest.title);
-        let dir = self.root.join(&id);
-        fs::create_dir_all(&dir)?;
-        fs::copy(source, dir.join(&file_name))?;
         manifest.entry = file_name;
-        fs::write(dir.join(MANIFEST_FILE), manifest.to_toml())?;
-        self.get(&id)
+        self.install(&manifest, |dir| fs::copy(source, dir.join(&manifest.entry)).map(|_| ()))
     }
 
     /// Import a folder (e.g. an HTML wallpaper with assets) by copying it recursively.
     pub fn import_dir(&self, source: &Path, manifest: Manifest) -> Result<Entry, LibraryError> {
-        let id = self.free_id(&manifest.title);
-        let dir = self.root.join(&id);
-        copy_dir(source, &dir)?;
-        fs::write(dir.join(MANIFEST_FILE), manifest.to_toml())?;
-        self.get(&id)
+        fs::create_dir_all(&self.root)?;
+        if self.root.canonicalize()?.starts_with(source.canonicalize()?) {
+            return Err(LibraryError::ContainsLibrary);
+        }
+        self.install(&manifest, |dir| copy_dir(source, dir))
     }
 
     pub fn remove(&self, id: &str) -> Result<(), LibraryError> {
@@ -157,7 +271,7 @@ impl Library {
 
     pub fn update_manifest(&self, id: &str, manifest: &Manifest) -> Result<(), LibraryError> {
         validate_id(id)?;
-        fs::write(self.root.join(id).join(MANIFEST_FILE), manifest.to_toml())?;
+        file_util::write_atomic(&self.root.join(id).join(MANIFEST_FILE), manifest.to_toml().as_bytes())?;
         Ok(())
     }
 }
@@ -225,9 +339,105 @@ mod tests {
         let (entries, errors) = lib.scan();
         assert_eq!(entries.iter().map(|e| e.id.as_str()).collect::<Vec<_>>(), ["a-aurora", "b-waves"]);
         assert_eq!(errors.len(), 1);
-        assert_eq!(lib.free_id("Waves"), "waves");
         lib.remove("b-waves").unwrap();
         assert!(matches!(lib.get("b-waves"), Err(LibraryError::NotFound(_))));
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    fn names(dir: &Path) -> Vec<String> {
+        let mut n: Vec<_> = fs::read_dir(dir).into_iter().flatten().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+        n.sort();
+        n
+    }
+
+    #[test]
+    fn a_failed_import_leaves_nothing_behind() {
+        let root = tmp("failed");
+        let lib = Library::new(&root);
+        let half = lib.install(&shader("Waves"), |dir| {
+            fs::write(dir.join("main.glsl"), b"half")?;
+            assert!(lib.scan().0.is_empty() && lib.scan().1.is_empty(), "not visible while copying");
+            Err(io::Error::other("disk full"))
+        });
+        assert!(half.is_err());
+        assert!(lib.import_file(&root.join("missing.glsl"), shader("Missing")).is_err());
+        assert!(names(&root).is_empty(), "{:?}", names(&root));
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn imports_at_the_same_time_get_their_own_folder() {
+        let root = tmp("race");
+        let lib = Library::new(&root);
+        let mut ids: Vec<String> = std::thread::scope(|s| {
+            let work: Vec<_> = (0..16)
+                .map(|i| {
+                    let lib = &lib;
+                    s.spawn(move || {
+                        let e = lib.install(&shader("Same Title"), |dir| fs::write(dir.join("main.glsl"), i.to_string())).unwrap();
+                        assert_eq!(fs::read_to_string(e.entry_path().unwrap()).unwrap(), i.to_string());
+                        e.id
+                    })
+                })
+                .collect();
+            work.into_iter().map(|w| w.join().unwrap()).collect()
+        });
+        ids.sort();
+        ids.dedup();
+        assert_eq!(ids.len(), 16);
+        assert_eq!(names(&root), ids);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn old_leftovers_are_removed() {
+        let root = tmp("leftovers");
+        let lib = Library::new(&root);
+        lib.create("waves", &shader("Waves"), &[("main.glsl", b"")]).unwrap();
+        fs::create_dir_all(root.join(".import-1-0")).unwrap();
+        lib.clean_up(Duration::from_secs(3600));
+        assert_eq!(names(&root), [".import-1-0", "waves"], "may still be running");
+        lib.clean_up(Duration::ZERO);
+        assert_eq!(names(&root), ["waves"]);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn a_folder_around_the_library_is_refused() {
+        let root = tmp("around");
+        let lib = Library::new(root.join("nouwall").join("library"));
+        fs::create_dir_all(&root).unwrap();
+        fs::write(root.join("index.html"), b"").unwrap();
+        let page = Manifest { kind: Kind::Web, entry: "index.html".into(), ..shader("Page") };
+        assert!(matches!(lib.import_dir(&root, page), Err(LibraryError::ContainsLibrary)));
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn folders_are_recognised() {
+        let root = tmp("inspect");
+        let folder = |name: &str, files: &[(&str, &str)]| {
+            let dir = root.join(name);
+            fs::create_dir_all(&dir).unwrap();
+            for (file, text) in files {
+                fs::write(dir.join(file), text).unwrap();
+            }
+            inspect_folder(&dir)
+        };
+        let mine = Manifest { author: "someone".into(), ..shader("Mine") };
+        let toml = mine.to_toml();
+        assert_eq!(folder("own", &[(MANIFEST_FILE, &toml), ("main.glsl", ""), ("index.html", "")]).unwrap(), FolderContent::Wallpaper(mine));
+        assert!(matches!(folder("no-entry", &[(MANIFEST_FILE, &toml)]), Err(FolderError::EntryMissing(_))));
+        let outside = Manifest { entry: "../own/main.glsl".into(), ..shader("Outside") }.to_toml();
+        assert!(matches!(folder("outside", &[(MANIFEST_FILE, &outside)]), Err(FolderError::EntryMissing(_))));
+        assert!(matches!(folder("broken", &[(MANIFEST_FILE, "title =")]), Err(FolderError::Manifest(_))));
+        assert_eq!(folder("page", &[("index.htm", ""), ("clip.mp4", "")]).unwrap(), FolderContent::WebPage("index.htm".into()));
+        assert_eq!(folder("one", &[("Clip.MP4", ""), ("notes.txt", "")]).unwrap(), FolderContent::SingleFile(root.join("one").join("Clip.MP4")));
+        match folder("many", &[("b.mp4", ""), ("a.glsl", "")]) {
+            Err(FolderError::Several(names)) => assert_eq!(names, ["a.glsl", "b.mp4"]),
+            other => panic!("{other:?}"),
+        }
+        assert!(matches!(folder("empty", &[("notes.txt", "")]), Err(FolderError::Nothing)));
         fs::remove_dir_all(root).unwrap();
     }
 

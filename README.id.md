@@ -85,7 +85,7 @@ Tier GPU Anda keliru? [Kirim laporan hardware](https://github.com/BBguss/Nouwall
 nouwallctl probe [--json]            hardware, tier, dan kemampuan decode
 nouwallctl list                      wallpaper di library (* = aktif)
 nouwallctl apply <id> [--monitor N] [--force]
-nouwallctl import <file|folder>      tambah video, shader, atau halaman web
+nouwallctl import <file|folder>      tambah video, shader, halaman web, atau folder wallpaper
 nouwallctl settings | pause | resume | toggle | reload | quit
 nouwallctl paths                     lokasi config, library, dan log
 nouwallctl capture [folder]          simpan jendela wallpaper sebagai BMP (diagnostik)

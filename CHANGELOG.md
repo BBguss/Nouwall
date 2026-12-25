@@ -9,10 +9,12 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Security
 
 - A `wallpaper.toml` can only name files inside its own folder. Entries that point anywhere else are refused.
+- The settings window stays on its own page and accepts commands only from there.
 
 ### Changed
 
 - When quality was lowered because frames ran late, Nouwall now raises it again after a quiet period instead of staying low until a restart.
+- Importing a folder uses its own `wallpaper.toml` when it has one. A folder with a single video or shader can be imported too.
 
 ### Fixed
 
@@ -22,6 +24,7 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Each wallpaper stays with its monitor when the primary monitor changes, a monitor is unplugged or the order changes. Existing settings are taken over.
 - A typo in `config.toml` no longer resets all settings: the last working settings stay active, the settings window says which line is wrong, and a broken file is always kept as `config.toml.bak` before it is replaced.
 - Shaders that use `iDate` get the real local date and time.
+- Wallpapers keep moving while the import dialog is open and while files are copied. A failed import leaves nothing behind in the library.
 - A repeated error no longer fills the log file: the same message is written at most once a minute, and the log is rotated while Nouwall runs.
 
 ## [0.1.0] - 2026-10-18

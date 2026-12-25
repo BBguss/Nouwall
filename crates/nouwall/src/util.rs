@@ -34,7 +34,8 @@ pub fn rect_size(r: &RECT) -> (u32, u32) {
 #[derive(Clone, Copy, Debug)]
 pub struct Hwnd(pub HWND);
 
-// SAFETY: an HWND is a plain handle value; every use stays on the UI thread.
+// SAFETY: an HWND is a plain handle value. Other threads only post messages to it
+// or name it as the owner of a dialog, which Windows allows from any thread.
 unsafe impl Send for Hwnd {}
 unsafe impl Sync for Hwnd {}
 

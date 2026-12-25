@@ -5,6 +5,7 @@
 pub mod config;
 pub mod config_file;
 pub mod display;
+mod file_util;
 pub mod governor;
 pub mod hardware;
 pub mod i18n;

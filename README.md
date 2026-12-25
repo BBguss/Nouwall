@@ -100,7 +100,7 @@ It takes two minutes and helps everyone with the same laptop.
 nouwallctl probe [--json]            hardware, tier and decode capabilities
 nouwallctl list                      wallpapers in the library (* = active)
 nouwallctl apply <id> [--monitor N] [--force]
-nouwallctl import <file|folder>      add a video, shader or web page
+nouwallctl import <file|folder>      add a video, shader, web page or wallpaper folder
 nouwallctl settings | pause | resume | toggle | reload | quit
 nouwallctl paths                     where config, library and log live
 nouwallctl capture [folder]          save wallpaper windows as BMP (diagnostics)
@@ -135,7 +135,7 @@ Everything here can also be changed in the settings window.
 
 ## Making wallpapers
 
-Each library entry is a folder with a `wallpaper.toml`. When you import a file, nouwall creates the folder for you.
+Each library entry is a folder with a `wallpaper.toml`. When you import a file, nouwall creates the folder for you. You can also import a folder: its own `wallpaper.toml` is used when it has one, otherwise its `index.html`, or its only video or shader.
 
 ```toml
 title = "Aurora"

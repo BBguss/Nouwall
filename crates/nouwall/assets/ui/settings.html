@@ -672,7 +672,7 @@ addEventListener('nouwall:resume', start);</pre></div>
       'lib.live': 'Live preview', 'lib.render': 'Render {w}×{h}', 'lib.webZoom': '{w}×{h} · zoom {n}%',
       'lib.activeOn': 'Active on {list}', 'lib.by': 'by {name}', 'lib.load': 'load {n}/5', 'lib.online': 'online', 'lib.delete': 'Remove from library',
       'lib.noVideo': 'This codec cannot be previewed here. The wallpaper can still be applied.', 'lib.noPreview': 'Preview unavailable: {msg}',
-      'imp.button': 'Import', 'imp.file': 'File', 'imp.file.sub': 'Video, .glsl, .wgsl or .html', 'imp.folder': 'HTML folder', 'imp.folder.sub': 'A folder with index.html',
+      'imp.button': 'Import', 'imp.file': 'File', 'imp.file.sub': 'Video, .glsl, .wgsl or .html', 'imp.folder': 'Folder', 'imp.folder.sub': 'A web page or a whole wallpaper folder',
       'imp.url': 'Web address', 'imp.url.sub': 'A page from the internet',
       'mon.layout': 'Screen layout', 'mon.layout.sub': 'Monitor positions as set in Windows display settings', 'mon.none': 'No monitors detected.',
       'mon.primary': 'Primary', 'mon.noRenderer': 'no renderer', 'mon.running': 'Running', 'mon.res': 'Resolution', 'mon.refresh': 'Refresh', 'mon.device': 'Device',
@@ -745,7 +745,7 @@ addEventListener('nouwall:resume', start);</pre></div>
       'lib.live': 'Pratinjau langsung', 'lib.render': 'Render {w}×{h}', 'lib.webZoom': '{w}×{h} · zoom {n}%',
       'lib.activeOn': 'Aktif di {list}', 'lib.by': 'oleh {name}', 'lib.load': 'beban {n}/5', 'lib.online': 'online', 'lib.delete': 'Hapus dari library',
       'lib.noVideo': 'Codec video ini tidak bisa dipratinjau di sini. Wallpaper tetap bisa dipasang.', 'lib.noPreview': 'Pratinjau tidak tersedia: {msg}',
-      'imp.button': 'Impor', 'imp.file': 'File', 'imp.file.sub': 'Video, .glsl, .wgsl, atau .html', 'imp.folder': 'Folder HTML', 'imp.folder.sub': 'Folder dengan index.html',
+      'imp.button': 'Impor', 'imp.file': 'File', 'imp.file.sub': 'Video, .glsl, .wgsl, atau .html', 'imp.folder': 'Folder', 'imp.folder.sub': 'Halaman web atau satu folder wallpaper',
       'imp.url': 'Alamat web', 'imp.url.sub': 'Halaman dari internet',
       'mon.layout': 'Susunan layar', 'mon.layout.sub': 'Posisi monitor sesuai pengaturan tampilan Windows', 'mon.none': 'Tidak ada monitor terdeteksi.',
       'mon.primary': 'Utama', 'mon.noRenderer': 'tidak ada renderer', 'mon.running': 'Berjalan', 'mon.res': 'Resolusi', 'mon.refresh': 'Refresh', 'mon.device': 'Perangkat',
@@ -817,7 +817,8 @@ addEventListener('nouwall:resume', start);</pre></div>
   // ---------- IPC ----------
   const pending = new Map();
   const listeners = {};
-  let seq = 0;
+  // Not from zero: a slow answer must never meet a request of a newer page.
+  let seq = Date.now();
   window.__nouwall = {
     resolve(id, ok, payload) { const p = pending.get(id); if (!p) return; pending.delete(id); ok ? p.res(payload) : p.rej(new Error(payload)); },
     emit(name, payload) { (listeners[name] || []).forEach(f => f(payload)); },
@@ -1560,8 +1561,14 @@ struct NouwallUniforms { resolution: vec3<f32>, time: f32, mouse: vec4<f32>, tim
   const closeMenu = () => { $('#importMenu').hidden = true; $('#importBtn').setAttribute('aria-expanded', 'false'); };
   $('#importBtn').onclick = ev => { ev.stopPropagation(); const m = $('#importMenu'); m.hidden = !m.hidden; $('#importBtn').setAttribute('aria-expanded', String(!m.hidden)); };
   document.addEventListener('click', ev => { if (!ev.target.closest('.menu-wrap')) closeMenu(); });
-  $('#importFile').onclick = async () => { closeMenu(); try { afterImport(await call('import')); } catch (err) { toast(err.message, true); } };
-  $('#importFolder').onclick = async () => { closeMenu(); try { afterImport(await call('import_folder')); } catch (err) { toast(err.message, true); } };
+  async function importWith(cmd) {
+    closeMenu();
+    $('#importBtn').disabled = true;
+    try { afterImport(await call(cmd)); } catch (err) { toast(err.message, true); }
+    $('#importBtn').disabled = false;
+  }
+  $('#importFile').onclick = () => importWith('import');
+  $('#importFolder').onclick = () => importWith('import_folder');
   $('#importUrl').onclick = () => { closeMenu(); $('#urlDlg').hidden = false; $('#urlInput').focus(); };
   $('#urlCancel').onclick = () => { $('#urlDlg').hidden = true; };
   $('#urlOk').onclick = async () => {
