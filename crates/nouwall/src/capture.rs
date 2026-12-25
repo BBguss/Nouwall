@@ -64,26 +64,28 @@ fn is_fading(hwnd: HWND) -> bool {
 }
 
 /// What the wanted monitors (by index) show of the wallpapers. Monitors without
-/// one are left out. Works from any process.
-pub fn monitors(wanted: impl Fn(usize) -> bool) -> Vec<(MonitorInfo, Result<Picture, String>)> {
+/// one are left out. Works from any process. Takes each picture when it is asked
+/// for, so they are not all in memory at once.
+pub fn monitors(wanted: impl Fn(usize) -> bool) -> impl Iterator<Item = (MonitorInfo, Result<Picture, String>)> {
     let connected: Vec<MonitorInfo> = probe::monitors().into_iter().filter(|m| wanted(m.index)).collect();
     let (handles, windows): (Vec<HWND>, Vec<WallpaperWindow>) = wallpaper_windows().into_iter().unzip();
-    let mut out = Vec::new();
+    let mut shown: Vec<(HWND, Vec<_>)> = Vec::new();
     for (i, hwnd) in handles.into_iter().enumerate() {
         // One window can cover every monitor.
-        let here = connected.iter().filter_map(|m| Some((m, shown_on(m, &windows).filter(|(n, _)| *n == i)?.1)));
+        let here = connected.iter().filter_map(|m| Some((m.clone(), shown_on(m, &windows).filter(|(n, _)| *n == i)?.1)));
         let here: Vec<_> = here.collect();
-        if here.is_empty() {
-            continue;
-        }
-        let whole = picture(hwnd);
-        for (m, (x, y)) in here {
-            let part = whole.as_ref().map(|p| p.crop(x, y, m.width, m.height));
-            out.push((m.clone(), part.map_err(Clone::clone)));
+        if !here.is_empty() {
+            shown.push((hwnd, here));
         }
     }
-    out.sort_by_key(|(m, _)| m.index);
-    out
+    shown.sort_by_key(|(_, here)| here[0].0.index);
+    shown.into_iter().flat_map(|(hwnd, here)| {
+        let whole = picture(hwnd);
+        here.into_iter().map(move |(m, (x, y))| {
+            let part = whole.as_ref().map(|p| p.crop(x, y, m.width, m.height)).map_err(Clone::clone);
+            (m, part)
+        })
+    })
 }
 
 /// What a window shows.
@@ -146,7 +148,7 @@ fn save_bmp(picture: &Picture, path: &Path) -> Result<String, String> {
 /// window (`settings.bmp`) when it is open.
 pub fn capture_all(dir: &Path) -> Vec<Result<String, String>> {
     let _ = fs::create_dir_all(dir);
-    let shown = monitors(|_| true).into_iter().map(|(m, picture)| (picture, format!("monitor-{}.bmp", m.index)));
+    let shown = monitors(|_| true).map(|(m, picture)| (picture, format!("monitor-{}.bmp", m.index)));
     let settings = unsafe { FindWindowW(windows::core::w!("nouwall-settings"), None) }.ok();
     let settings = settings.map(|h| (picture(h), "settings.bmp".to_string()));
     shown.chain(settings).map(|(picture, name)| save_bmp(&picture?, &dir.join(name))).collect()

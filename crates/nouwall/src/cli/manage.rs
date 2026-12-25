@@ -308,7 +308,7 @@ fn playlist(out: &Out, args: &Args) -> Done {
 fn still(out: &Out, args: &Args) -> Done {
     match args.words()[..] {
         ["save"] => {
-            let n = stills::save()?;
+            let n = stills::save(|_| ())?;
             out.line(tr!("saved as Windows wallpaper on {n} monitor(s)", "disimpan sebagai wallpaper Windows di {n} monitor"));
         }
         ["restore"] => stills::restore()?,

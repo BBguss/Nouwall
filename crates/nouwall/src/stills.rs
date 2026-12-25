@@ -81,14 +81,15 @@ fn tidy(d: &IDesktopWallpaper, needed: impl IntoIterator<Item = PathBuf>) {
 }
 
 /// Make what every monitor shows of the wallpapers now its Windows wallpaper.
-/// Returns the number of monitors. Works from any process; needs COM.
-pub fn save() -> Result<usize, String> {
-    save_on(|_| true).map(|monitors| monitors.len())
+/// Returns the number of monitors. `step` hears what is done, a few times per
+/// monitor. Works from any process; needs COM.
+pub fn save(step: impl FnMut(&str)) -> Result<usize, String> {
+    save_on(|_| true, step).map(|monitors| monitors.len())
 }
 
 /// The same for some monitors, by index; the others keep their Windows wallpaper.
 /// Returns the monitors that got a new one. Needs COM.
-pub fn save_on(wanted: impl Fn(usize) -> bool) -> Result<Vec<usize>, String> {
+pub fn save_on(wanted: impl Fn(usize) -> bool, mut step: impl FnMut(&str)) -> Result<Vec<usize>, String> {
     let d = connect().map_err(|e| e.to_string())?;
     let background = background(&d);
     // Setting a picture would end the slideshow, and it could not be put back.
@@ -110,6 +111,7 @@ pub fn save_on(wanted: impl Fn(usize) -> bool) -> Result<Vec<usize>, String> {
         }
         let file = frame_file(&folder(), m.index, unix_now());
         frame.save_png(&file).map_err(|e| e.to_string())?;
+        step(&format!("frame of monitor {} saved", m.index));
         frames.push((name.clone(), file));
         monitors.push(m.index);
     }
@@ -131,6 +133,7 @@ pub fn save_on(wanted: impl Fn(usize) -> bool) -> Result<Vec<usize>, String> {
         if let Err(e) = unsafe { d.Enable(true) } {
             log::warn!("still: turn the background on: {e}");
         }
+        step("background turned on");
     }
     // A frame is as large as its monitor, so only these two show it wrong. The
     // pictures of other monitors keep the way they are fitted.
@@ -141,6 +144,7 @@ pub fn save_on(wanted: impl Fn(usize) -> bool) -> Result<Vec<usize>, String> {
         }
         for (name, file) in &frames {
             d.SetWallpaper(&hstring(name), &hstring(&file.to_string_lossy())).map_err(|e| e.to_string())?;
+            step("frame set as Windows wallpaper");
         }
     }
     tidy(&d, frames.iter().map(|(_, f)| f.clone()).chain(journal.before.iter().map(|b| b.copy.clone().into())));

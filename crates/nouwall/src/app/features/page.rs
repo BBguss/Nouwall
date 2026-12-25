@@ -144,7 +144,7 @@ impl App {
         if self.spanned {
             monitors = self.hw.monitors.iter().map(|m| m.index).collect();
         }
-        let save = move || stills::save_on(|i| monitors.contains(&i));
+        let save = move || stills::save_on(|i| monitors.contains(&i), |_| ());
         self.in_background("still", move || Done::then(move |app: &mut App, got| app.answer(id, got), save()))
     }
 

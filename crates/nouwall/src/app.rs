@@ -1654,7 +1654,8 @@ impl App {
         steps.done("settings window closed");
         self.hosts.iter_mut().for_each(Host::finish_change);
         // There is no time for this when Windows signs out.
-        let saved = self.config.general.still_on_quit && !self.ending && stills::save().inspect_err(|e| log::warn!("still: {e}")).is_ok();
+        let keep = self.config.general.still_on_quit && !self.ending;
+        let saved = keep && stills::save(|what| steps.done(what)).inspect_err(|e| log::warn!("still: {e}")).is_ok();
         steps.done(if saved { "frame kept as Windows wallpaper" } else { "no frame kept" });
         self.hosts.clear();
         steps.done("wallpapers closed");

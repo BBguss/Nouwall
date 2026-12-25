@@ -428,7 +428,7 @@ impl App {
             "import_folder" => self.import_dialog(id, true),
             "slideshow_folder" => arg(args, "slideshow").and_then(|show| self.slideshow_dialog(id, show)),
             "export" => arg(args, "id").and_then(|wallpaper: String| self.export_dialog(id, &wallpaper)),
-            "still_save" => self.in_background("still", move || Done::then(move |app, result| app.answer(id, result), stills::save())),
+            "still_save" => self.in_background("still", move || Done::then(move |app, result| app.answer(id, result), stills::save(|_| ()))),
             "still_restore" => self.in_background("still", move || Done::then(move |app, result| app.answer(id, result), stills::restore())),
             _ => return self.start_page_work(id, cmd, args),
         })
