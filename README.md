@@ -26,7 +26,7 @@ English · [Bahasa Indonesia](README.id.md)
 ## Features
 
 - **Three wallpaper kinds, one small engine**
-  - **Shader:** Shadertoy-style GLSL or WGSL, rendered with wgpu (DirectX 12, with Vulkan/OpenGL fallback).
+  - **Shader:** Shadertoy-style GLSL or WGSL, rendered with Direct3D 11.
   - **Video:** `.mp4`, `.mkv`, `.webm`, `.mov` and more, decoded in hardware through Media Foundation.
   - **Web:** an HTML file, a folder with `index.html`, or any URL, shown through WebView2.
 - **Knows your hardware.**

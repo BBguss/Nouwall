@@ -26,8 +26,6 @@ serde_json = "1"
 log = { version = "0.4", features = ["std"] }
 
 [target.'cfg(windows)'.dependencies]
-wgpu = { version = "30", features = ["glsl"] }
-pollster = "1.0"
 bytemuck = { version = "1", features = ["derive"] }
 wry = "0.57"
 tray-icon = "0.26"
@@ -41,6 +39,7 @@ features = [
     "Win32_Foundation",
     "Win32_Globalization",
     "Win32_Graphics_Direct3D",
+    "Win32_Graphics_Direct3D_Fxc",
     "Win32_Graphics_Direct3D11",
     "Win32_Graphics_Direct3D12",
     "Win32_Graphics_Dwm",
@@ -48,6 +47,7 @@ features = [
     "Win32_Graphics_Dxgi_Common",
     "Win32_Graphics_Gdi",
     "Win32_Media_MediaFoundation",
+    "Win32_Security",
     "Win32_System_Com",
     "Win32_System_Console",
     "Win32_System_DataExchange",

@@ -257,6 +257,11 @@ impl Renderer for VideoRenderer {
         }
     }
 
+    fn set_display(&mut self, display: &Display, _opts: &RenderOptions) {
+        self.display = display.sanitized();
+        self.resize(self.size.0, self.size.1);
+    }
+
     fn update(&mut self, opts: &RenderOptions) {
         unsafe {
             let _ = self.engine.SetMuted(opts.mute);

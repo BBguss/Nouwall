@@ -63,35 +63,3 @@ pub fn create_swapchain(
         Ok(sc)
     }
 }
-
-/// Uploads CPU-side RGBA frames into a blt-model swap chain.
-pub struct Presenter {
-    context: ID3D11DeviceContext,
-    swapchain: IDXGISwapChain1,
-    _device: ID3D11Device,
-}
-
-impl Presenter {
-    pub fn new(hwnd: HWND, size: (u32, u32)) -> windows::core::Result<Self> {
-        let device = create_device()?;
-        let swapchain = create_swapchain(&device, hwnd, size, DXGI_FORMAT_R8G8B8A8_UNORM)?;
-        let context = unsafe { device.GetImmediateContext()? };
-        Ok(Self { context, swapchain, _device: device })
-    }
-
-    pub fn resize(&mut self, (w, h): (u32, u32)) -> windows::core::Result<()> {
-        unsafe { self.swapchain.ResizeBuffers(0, w.max(1), h.max(1), DXGI_FORMAT_UNKNOWN, DXGI_SWAP_CHAIN_FLAG(0)) }
-    }
-
-    /// Copy one frame (rows `row_pitch` bytes apart, swap chain sized) and show it.
-    pub fn present(&self, pixels: &[u8], row_pitch: u32) -> windows::core::Result<()> {
-        unsafe {
-            let target: ID3D11Texture2D = self.swapchain.GetBuffer(0)?;
-            self.context.UpdateSubresource(&target, 0, None, pixels.as_ptr().cast(), row_pitch, 0);
-            drop(target);
-            // No vsync wait: DWM composes blt-model content at its own cadence,
-            // and blocking here would count against the frame-time governor.
-            self.swapchain.Present(0, DXGI_PRESENT(0)).ok()
-        }
-    }
-}

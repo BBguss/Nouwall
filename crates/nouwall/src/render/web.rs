@@ -4,7 +4,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::Instant;
 
-use nouwall_core::{tr, Kind};
+use nouwall_core::{tr, Display, Kind};
 use wry::dpi::{PhysicalPosition, PhysicalSize};
 use wry::{Rect, WebContext, WebView, WebViewBuilder};
 
@@ -80,6 +80,10 @@ impl Renderer for WebRenderer {
 
     fn frame(&mut self, _now: Instant) -> Option<Instant> {
         None
+    }
+
+    fn set_display(&mut self, display: &Display, _opts: &RenderOptions) {
+        let _ = self.webview.zoom(f64::from(display.sanitized().zoom));
     }
 
     fn status(&self) -> String {

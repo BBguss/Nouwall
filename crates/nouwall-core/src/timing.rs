@@ -103,6 +103,47 @@ impl Backoff {
     }
 }
 
+/// What to do after the graphics device stopped working.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Recovery {
+    RetryAt(Instant),
+    GiveUp,
+}
+
+/// Spaces out attempts to use the GPU again after its device was lost.
+#[derive(Debug, Default)]
+pub struct DeviceLoss {
+    backoff: Backoff,
+    hangs: usize,
+    last_hang: Option<Instant>,
+}
+
+impl DeviceLoss {
+    /// Windows gives up on the whole system after five hangs in a minute.
+    const MAX_HANGS: usize = 3;
+    const HANG_WINDOW: Duration = Duration::from_secs(600);
+
+    /// Note a loss. `hang` means our own work was too much for the GPU; anything
+    /// else (driver update, sleep, another program) deserves more patience.
+    pub fn lost(&mut self, now: Instant, hang: bool) -> Recovery {
+        if hang {
+            if self.last_hang.is_some_and(|t| now.saturating_duration_since(t) >= Self::HANG_WINDOW) {
+                self.hangs = 0;
+            }
+            self.hangs += 1;
+            self.last_hang = Some(now);
+            if self.hangs >= Self::MAX_HANGS {
+                return Recovery::GiveUp;
+            }
+        }
+        self.backoff.failed(now).map_or(Recovery::GiveUp, Recovery::RetryAt)
+    }
+
+    pub fn reset(&mut self) {
+        *self = Self::default();
+    }
+}
+
 /// Shadertoy's `iDate`: year, month counted from 0, day of the month counted
 /// from 1, and seconds since local midnight. `month` is 1 to 12.
 pub fn shader_date(year: u16, month: u16, day: u16, since_midnight: Duration) -> [f32; 4] {
@@ -172,5 +213,21 @@ mod tests {
         let noon = Duration::from_millis(43_200_500);
         assert_eq!(shader_date(2026, 12, 25, noon), [2026.0, 11.0, 25.0, 43_200.5]);
         assert_eq!(shader_date(2027, 1, 1, Duration::ZERO), [2027.0, 0.0, 1.0, 0.0]);
+    }
+
+    #[test]
+    fn a_lost_device_is_tried_again_but_hangs_stop_early() {
+        let t = Instant::now();
+        let mut d = DeviceLoss::default();
+        assert_eq!(d.lost(t, false), Recovery::RetryAt(t + SEC));
+        assert_eq!(d.lost(t + 2 * SEC, true), Recovery::RetryAt(t + 4 * SEC));
+        assert!(matches!(d.lost(t + 5 * SEC, true), Recovery::RetryAt(_)));
+        assert_eq!(d.lost(t + 12 * SEC, true), Recovery::GiveUp);
+        d.reset();
+        assert_eq!(d.lost(t + 13 * SEC, true), Recovery::RetryAt(t + 14 * SEC));
+        // Hangs far apart are not the same problem.
+        assert!(matches!(d.lost(t + 1000 * SEC, true), Recovery::RetryAt(_)));
+        assert!(matches!(d.lost(t + 2000 * SEC, true), Recovery::RetryAt(_)));
+        assert!(matches!(d.lost(t + 3000 * SEC, true), Recovery::RetryAt(_)));
     }
 }

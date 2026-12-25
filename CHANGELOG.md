@@ -13,10 +13,16 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Changed
 
 - When quality was lowered because frames ran late, Nouwall now raises it again after a quiet period instead of staying low until a restart.
+- Shaders are drawn with Direct3D 11 straight into the wallpaper window. Frames no longer travel through main memory, the app does not wait for the GPU, and the second graphics device is gone. wgpu is no longer part of the app, which roughly halves the size of the executables.
+- Shaders are compiled in the background and the result is kept, so the next start does not compile them again.
+- Shaders that do not move by themselves are drawn once instead of all the time.
+- Errors in a shader point to the line in your own file.
 
 ### Fixed
 
-- Wallpapers no longer restart when a setting changes, the charger is plugged in or out, or Windows reports a display change that does not concern their monitor.
+- When the graphics driver restarts or is updated, wallpapers come back by themselves.
+- A wallpaper that starts while another program covers the screen shows its first frame instead of staying black.
+- Wallpapers no longer restart when a setting or their display options change, the charger is plugged in or out, or Windows reports a display change that does not concern their monitor.
 - Each wallpaper stays with its monitor when the primary monitor changes, a monitor is unplugged or the order changes. Existing settings are taken over.
 - A typo in `config.toml` no longer resets all settings: the last working settings stay active, the settings window says which line is wrong, and a broken file is always kept as `config.toml.bak` before it is replaced.
 - Shaders that use `iDate` get the real local date and time.
