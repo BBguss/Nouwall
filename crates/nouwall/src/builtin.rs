@@ -78,14 +78,10 @@ pub fn install(lib: &Library, config: &mut Config) -> bool {
             continue;
         }
         let manifest = Manifest {
-            title: s.title.into(),
-            kind: s.kind,
-            entry: s.file.into(),
             author: "nouwall".into(),
             description: s.description.into(),
-            video: None,
             shader_cost: s.cost,
-            display: Default::default(),
+            ..Manifest::new(s.title, s.kind, s.file)
         };
         match lib.create(s.id, &manifest, &[(s.file, s.bytes)]) {
             Ok(_) => log::info!("sample {} installed", s.id),
@@ -103,7 +99,7 @@ pub fn install(lib: &Library, config: &mut Config) -> bool {
                 if seen.contains(&key) {
                     continue;
                 }
-                match commands::import_path(lib, &f.path()) {
+                match commands::import_path(lib, &f.path(), &mut |_, _| true) {
                     Ok(e) => log::info!("sample {} imported from {}", e.id, dir.display()),
                     Err(e) => log::warn!("sample {}: {e}", f.path().display()),
                 }

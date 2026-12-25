@@ -123,7 +123,7 @@ pub fn main(frontend: Frontend) -> i32 {
                 return 2;
             };
             let lib = commands::library();
-            match commands::import_path(&lib, &PathBuf::from(p)) {
+            match commands::import_path(&lib, &PathBuf::from(p), &mut |_, _| true) {
                 Ok(e) => {
                     out.line(tr!("imported as \"{}\" ({})", "diimpor sebagai \"{}\" ({})", e.id, e.manifest.kind.label()));
                     if instance::is_running() {

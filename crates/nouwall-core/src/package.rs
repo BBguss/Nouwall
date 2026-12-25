@@ -1,26 +1,26 @@
-//! Wallpapers as single files: import from `.zip`, from a folder or from one
-//! media file, and export to a `.zip` that imports back.
+//! Wallpapers as single files: import from `.zip` and export to a `.zip` that
+//! imports back.
 //!
-//! A shared zip is not trusted. Files go to a staging folder first, every name
-//! is checked, sizes are counted while unpacking (not read from the archive),
-//! and only a complete, valid wallpaper is moved into the library.
+//! A shared zip is not trusted. Every name is checked before anything is
+//! written, sizes are counted while unpacking (not read from the archive), and
+//! only a complete, valid wallpaper is moved into the library.
 
 use std::collections::HashSet;
 use std::fs::{self, File};
-use std::io::{self, BufReader, BufWriter, Read, Write};
+use std::io::{self, BufReader, BufWriter, Write};
 use std::path::{Path, PathBuf};
 
 use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipArchive, ZipWriter};
 
 use crate::channels;
-use crate::library::{Entry, Library, LibraryError, MANIFEST_FILE};
+use crate::file_util::{with_suffix, Meter, Progress, Stopped};
+use crate::library::{inspect_folder, Entry, FolderError, Library, LibraryError, MANIFEST_FILE};
 use crate::manifest::{Kind, Manifest};
 use crate::safe_path;
-use crate::slideshow::{self, Slideshow};
+use crate::slideshow;
 use crate::tr;
 
-const STAGING: &str = ".import-";
 /// Folder inside a package that holds pictures from outside the wallpaper.
 const PICTURES: &str = "pictures";
 const MANIFEST_MAX: u64 = 256 * 1024;
@@ -47,12 +47,13 @@ pub enum PackageError {
     Archive(String),
     Encrypted,
     TooManyFiles(usize),
-    TooLarge(u64),
+    TooLarge,
     /// Unpacks to far more than its size.
     Bomb,
     /// A name that could end up outside the wallpaper, or twice in it.
     BadName(String),
-    NoWallpaper,
+    /// What was in it is not a wallpaper.
+    Folder(FolderError),
     Manifest(String),
     Library(LibraryError),
     Cancelled,
@@ -67,10 +68,10 @@ impl std::fmt::Display for PackageError {
             Archive(e) => tr!("the zip file cannot be read ({e})", "file zip tidak bisa dibaca ({e})"),
             Encrypted => tr!("zip files with a password are not supported", "file zip dengan kata sandi tidak didukung"),
             TooManyFiles(n) => tr!("more than {n} files", "lebih dari {n} file"),
-            TooLarge(n) => tr!("larger than {} MB", "lebih besar dari {} MB", n >> 20),
+            TooLarge => tr!("the wallpaper is too large", "wallpaper terlalu besar"),
             Bomb => tr!("the zip file unpacks to far more than its size", "isi file zip jauh lebih besar dari ukurannya"),
             BadName(n) => tr!("the file name \"{n}\" is not allowed", "nama file \"{n}\" tidak diizinkan"),
-            NoWallpaper => tr!("no wallpaper found in it", "tidak ada wallpaper di dalamnya"),
+            Folder(e) => e.to_string(),
             Manifest(e) => tr!("wallpaper.toml is not valid: {e}", "wallpaper.toml tidak valid: {e}"),
             Library(e) => e.to_string(),
             Cancelled => tr!("cancelled", "dibatalkan"),
@@ -82,29 +83,47 @@ impl std::error::Error for PackageError {}
 
 impl From<io::Error> for PackageError {
     fn from(e: io::Error) -> Self {
-        PackageError::Io(e)
+        match Stopped::of(&e) {
+            Some(Stopped::Cancelled) => PackageError::Cancelled,
+            Some(Stopped::TooLarge) => PackageError::TooLarge,
+            Some(Stopped::Inflated) => PackageError::Bomb,
+            // What the zip reader says about damaged data.
+            None if matches!(e.kind(), io::ErrorKind::InvalidData | io::ErrorKind::InvalidInput | io::ErrorKind::UnexpectedEof) => {
+                PackageError::Archive(e.to_string())
+            }
+            None => PackageError::Io(e),
+        }
     }
 }
 
 impl From<LibraryError> for PackageError {
     fn from(e: LibraryError) -> Self {
-        PackageError::Library(e)
+        match e {
+            LibraryError::Io(e) => e.into(),
+            e => PackageError::Library(e),
+        }
+    }
+}
+
+impl From<FolderError> for PackageError {
+    fn from(e: FolderError) -> Self {
+        match e {
+            FolderError::Manifest(e) => PackageError::Manifest(e),
+            e => PackageError::Folder(e),
+        }
     }
 }
 
 impl From<zip::result::ZipError> for PackageError {
     fn from(e: zip::result::ZipError) -> Self {
         match e {
-            zip::result::ZipError::Io(e) => PackageError::Io(e),
+            zip::result::ZipError::Io(e) => e.into(),
             other => PackageError::Archive(other.to_string()),
         }
     }
 }
 
 type Result<T> = std::result::Result<T, PackageError>;
-
-/// Called with bytes done and bytes expected; return false to stop.
-pub type Progress<'a> = &'a mut dyn FnMut(u64, u64) -> bool;
 
 #[derive(Debug)]
 pub struct Imported {
@@ -127,107 +146,6 @@ fn is_unwanted(path: &Path) -> bool {
             let c = c.as_os_str().to_string_lossy();
             c.starts_with('.') || c == "__MACOSX"
         })
-}
-
-/// A folder in the library that disappears again unless it is kept.
-struct Staging {
-    dir: PathBuf,
-}
-
-impl Staging {
-    fn new(lib: &Library) -> Result<Self> {
-        fs::create_dir_all(lib.root())?;
-        for n in 0..1000 {
-            let dir = lib.root().join(format!("{STAGING}{}-{n}", std::process::id()));
-            match fs::create_dir(&dir) {
-                Ok(()) => return Ok(Self { dir }),
-                Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
-                Err(e) => return Err(e.into()),
-            }
-        }
-        Err(io::Error::from(io::ErrorKind::AlreadyExists).into())
-    }
-
-    /// Write the manifest and move everything into the library.
-    fn keep(self, lib: &Library, manifest: &Manifest) -> Result<Entry> {
-        fs::write(self.dir.join(MANIFEST_FILE), manifest.to_toml())?;
-        let id = lib.free_id(&manifest.title);
-        fs::rename(&self.dir, lib.root().join(&id))?;
-        Ok(lib.get(&id)?)
-    }
-}
-
-impl Drop for Staging {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.dir);
-    }
-}
-
-/// Remove what an import that was cut off (crash, power loss) left behind.
-/// Only call this while no import is running.
-pub fn clean_staging(lib: &Library) {
-    let Ok(read) = fs::read_dir(lib.root()) else { return };
-    for e in read.flatten() {
-        if e.file_name().to_string_lossy().starts_with(STAGING) {
-            let _ = fs::remove_dir_all(e.path());
-        }
-    }
-}
-
-/// Copies bytes while enforcing the limits and reporting progress.
-struct Meter<'a> {
-    done: u64,
-    expected: u64,
-    packed: u64,
-    limits: Limits,
-    progress: Progress<'a>,
-}
-
-impl Meter<'_> {
-    fn copy(&mut self, from: &mut dyn Read, to: &mut dyn Write) -> Result<()> {
-        let mut buf = vec![0u8; 256 * 1024];
-        loop {
-            let n = match from.read(&mut buf) {
-                Ok(0) => return Ok(()),
-                Ok(n) => n,
-                Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
-                Err(e) if e.kind() == io::ErrorKind::InvalidData => return Err(PackageError::Archive(e.to_string())),
-                Err(e) => return Err(e.into()),
-            };
-            self.done += n as u64;
-            if self.done > self.limits.total {
-                return Err(PackageError::TooLarge(self.limits.total));
-            }
-            if self.done > 64 << 20 && self.done > self.packed.saturating_mul(self.limits.ratio) {
-                return Err(PackageError::Bomb);
-            }
-            to.write_all(&buf[..n])?;
-            self.tick()?;
-        }
-    }
-
-    fn tick(&mut self) -> Result<()> {
-        if (self.progress)(self.done, self.expected.max(self.done)) {
-            Ok(())
-        } else {
-            Err(PackageError::Cancelled)
-        }
-    }
-
-    fn file(&mut self, from: &mut dyn Read, to: &Path) -> Result<()> {
-        if let Some(parent) = to.parent() {
-            fs::create_dir_all(parent)?;
-        }
-        // create_new: two names that Windows sees as one must not overwrite each other.
-        let out = File::options().write(true).create_new(true).open(to).map_err(|e| match e.kind() {
-            io::ErrorKind::AlreadyExists => PackageError::BadName(to.file_name().unwrap_or_default().to_string_lossy().into_owned()),
-            _ => PackageError::Io(e),
-        })?;
-        let mut out = BufWriter::new(out);
-        self.copy(from, &mut out)?;
-        out.flush()?;
-        Ok(())
-    }
 }
 
 /// Import a zip made by [`export`], or any zip with a web page, a shader, a
@@ -272,53 +190,25 @@ pub fn import_zip(lib: &Library, zip: &Path, now: u64, limits: Limits, progress:
         plan.push((i, path));
     }
     if expected > limits.total {
-        return Err(PackageError::TooLarge(limits.total));
+        return Err(PackageError::TooLarge);
     }
 
     // Everything may sit in one top folder, as file managers pack it.
     let top = plan.first().and_then(|(_, p)| p.components().next()).map(|c| PathBuf::from(c.as_os_str()));
     let top = top.filter(|t| plan.iter().all(|(_, p)| p.components().count() > 1 && p.starts_with(t)));
 
-    let staging = Staging::new(lib)?;
-    let mut meter = Meter { done: 0, expected, packed, limits, progress };
-    for (i, path) in plan {
-        let inner = top.as_ref().and_then(|t| path.strip_prefix(t).ok()).unwrap_or(&path);
-        let mut from = archive.by_index(i)?;
-        meter.file(&mut from, &staging.dir.join(inner))?;
-    }
-    let title = title_from(zip);
-    let manifest = inspect(&staging.dir, &title, now)?;
-    Ok(Imported { entry: staging.keep(lib, &manifest)?, skipped })
-}
-
-/// Import a folder by copying it. It may hold a `wallpaper.toml`, a web page or
-/// loose media files.
-pub fn import_folder(lib: &Library, dir: &Path, now: u64, limits: Limits, progress: Progress) -> Result<Imported> {
-    let (files, skipped) = walk(dir, limits.files)?;
-    let expected = files.iter().map(|f| f.1).sum();
-    let staging = Staging::new(lib)?;
-    let mut meter = Meter { done: 0, expected, packed: u64::MAX, limits, progress };
-    for (path, _) in &files {
-        meter.file(&mut File::open(dir.join(path))?, &staging.dir.join(path))?;
-    }
-    let manifest = inspect(&staging.dir, &title_from(dir), now)?;
-    Ok(Imported { entry: staging.keep(lib, &manifest)?, skipped })
-}
-
-/// Import one shader, video, page or picture. `manifest` has the title and what
-/// is known about the file; its entry is set here.
-pub fn import_file(lib: &Library, file: &Path, mut manifest: Manifest, progress: Progress) -> Result<Entry> {
-    let name = file.file_name().ok_or(PackageError::NoWallpaper)?.to_string_lossy().into_owned();
-    if !safe_path::is_plain_name(&name) {
-        return Err(PackageError::BadName(name));
-    }
-    let mut from = File::open(file)?;
-    let expected = from.metadata()?.len();
-    let staging = Staging::new(lib)?;
-    let mut meter = Meter { done: 0, expected, packed: u64::MAX, limits: Limits { total: u64::MAX, ..Default::default() }, progress };
-    meter.file(&mut from, &staging.dir.join(&name))?;
-    manifest.entry = name;
-    staging.keep(lib, &manifest)
+    let mut meter = Meter::new(expected, progress);
+    meter.max = limits.total;
+    meter.max_from_archive = packed.saturating_mul(limits.ratio);
+    let entry = lib.stage(|dir| {
+        for (i, path) in plan {
+            let to = dir.join(top.as_ref().and_then(|t| path.strip_prefix(t).ok()).unwrap_or(&path));
+            fs::create_dir_all(to.parent().unwrap_or(dir))?;
+            meter.write_file(&mut archive.by_index(i)?, &to)?;
+        }
+        inspect(dir, &title_from(zip), now)
+    })?;
+    Ok(Imported { entry, skipped })
 }
 
 pub fn title_from(path: &Path) -> String {
@@ -357,16 +247,10 @@ fn walk(dir: &Path, max: usize) -> Result<(Vec<(PathBuf, u64)>, usize)> {
 
 /// Work out the manifest of an unpacked wallpaper and check it.
 fn inspect(dir: &Path, title: &str, now: u64) -> Result<Manifest> {
-    let path = dir.join(MANIFEST_FILE);
-    let mut m = if path.is_file() {
-        if fs::metadata(&path)?.len() > MANIFEST_MAX {
-            return Err(PackageError::Manifest(tr!("too long", "terlalu panjang")));
-        }
-        let text = fs::read_to_string(&path).map_err(|e| PackageError::Manifest(e.to_string()))?;
-        Manifest::parse(&text).map_err(|e| PackageError::Manifest(e.message().to_string()))?
-    } else {
-        guess(dir, title)?
-    };
+    if fs::metadata(dir.join(MANIFEST_FILE)).is_ok_and(|m| m.len() > MANIFEST_MAX) {
+        return Err(PackageError::Manifest(tr!("too long", "terlalu panjang")));
+    }
+    let mut m = inspect_folder(dir)?.into_manifest(title);
     let invalid = |what: &str| PackageError::Manifest(tr!("{what} must name a file in the wallpaper", "{what} harus menunjuk file di dalam wallpaper"));
     if !m.is_remote() && safe_path::file_inside(dir, &m.entry).is_none() {
         return Err(invalid("entry"));
@@ -381,45 +265,11 @@ fn inspect(dir: &Path, title: &str, now: u64) -> Result<Manifest> {
             return Err(invalid("slideshow"));
         }
     }
-    if m.title.trim().is_empty() {
-        m.title = title.to_string();
-    }
     m.title = m.title.chars().filter(|c| !c.is_control()).take(120).collect();
+    m.display = m.display.sanitized();
     m.favourite = false;
     m.added = now;
     Ok(m)
-}
-
-/// A manifest for a folder that has none.
-fn guess(dir: &Path, title: &str) -> Result<Manifest> {
-    for index in ["index.html", "index.htm"] {
-        if dir.join(index).is_file() {
-            return Ok(Manifest::new(title, Kind::Web, index));
-        }
-    }
-    let mut found: Vec<(Kind, String)> = Vec::new();
-    for e in fs::read_dir(dir)?.flatten() {
-        let name = e.file_name().to_string_lossy().into_owned();
-        let kind = Path::new(&name).extension().and_then(|x| x.to_str()).and_then(Kind::from_extension);
-        if let (Some(kind), true) = (kind, e.path().is_file()) {
-            found.push((kind, name));
-        }
-    }
-    found.sort_by(|a, b| a.1.cmp(&b.1));
-    let of = |kind: Kind| found.iter().filter(move |f| f.0 == kind).map(|f| f.1.clone()).collect::<Vec<_>>();
-    let (shaders, videos, images, pages) = (of(Kind::Shader), of(Kind::Video), of(Kind::Image), of(Kind::Web));
-    // A shader may come with pictures for its channels.
-    match (shaders.as_slice(), videos.as_slice(), pages.as_slice(), images.as_slice()) {
-        ([one], [], _, _) => Ok(Manifest { shader_cost: Some(2), ..Manifest::new(title, Kind::Shader, one) }),
-        ([], [one], _, _) => Ok(Manifest::new(title, Kind::Video, one)),
-        ([], [], [one], _) => Ok(Manifest::new(title, Kind::Web, one)),
-        ([], [], [], [one]) => Ok(Manifest::new(title, Kind::Image, one)),
-        ([], [], [], [_, ..]) => {
-            let first = slideshow::list_images(dir, false).into_iter().next().ok_or(PackageError::NoWallpaper)?;
-            Ok(Manifest { slideshow: Some(Slideshow::default()), ..Manifest::new(title, Kind::Image, first) })
-        }
-        _ => Err(PackageError::NoWallpaper),
-    }
 }
 
 /// Write a wallpaper to `out` as a zip that others can import. Personal details
@@ -446,8 +296,8 @@ pub fn export(entry: &Entry, pictures: Option<&Path>, out: &Path, progress: Prog
         return Err(PackageError::TooManyFiles(limits.files));
     }
 
-    let tmp = out.with_extension("zip.part");
-    let written = write_zip(&tmp, &m, &files, limits, progress);
+    let tmp = with_suffix(out, ".part");
+    let written = write_zip(&tmp, &m, &files, progress);
     if written.is_err() {
         let _ = fs::remove_file(&tmp);
         return written;
@@ -458,9 +308,8 @@ pub fn export(entry: &Entry, pictures: Option<&Path>, out: &Path, progress: Prog
     })
 }
 
-fn write_zip(to: &Path, m: &Manifest, files: &[(PathBuf, String, u64)], limits: Limits, progress: Progress) -> Result<()> {
-    let expected = files.iter().map(|f| f.2).sum();
-    let mut meter = Meter { done: 0, expected, packed: u64::MAX, limits, progress };
+fn write_zip(to: &Path, m: &Manifest, files: &[(PathBuf, String, u64)], progress: Progress) -> Result<()> {
+    let mut meter = Meter::new(files.iter().map(|f| f.2).sum(), progress);
     let mut zip = ZipWriter::new(BufWriter::new(File::create(to)?));
     let deflated = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
     zip.start_file(MANIFEST_FILE, deflated)?;
@@ -482,6 +331,7 @@ fn write_zip(to: &Path, m: &Manifest, files: &[(PathBuf, String, u64)], limits: 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::slideshow::Slideshow;
     use crate::testing::tmp;
 
     fn go(_: u64, _: u64) -> bool {
@@ -561,8 +411,8 @@ mod tests {
         assert_eq!(kind(&[("a.glsl", SHADER), ("iChannel0.png", b"")]), (Kind::Shader, "a.glsl".into(), false, "My pack".into()));
         assert_eq!(kind(&[("b10.jpg", b""), ("b2.jpg", b"")]), (Kind::Image, "b2.jpg".into(), true, "My pack".into()));
         assert_eq!(kind(&[("one.webp", b""), ("readme.txt", b"")]), (Kind::Image, "one.webp".into(), false, "My pack".into()));
-        assert!(matches!(f.import(&[("readme.txt", b"")]), Err(PackageError::NoWallpaper)));
-        assert!(matches!(f.import(&[("a.mp4", b""), ("b.mp4", b"")]), Err(PackageError::NoWallpaper)));
+        assert!(matches!(f.import(&[("readme.txt", b"")]), Err(PackageError::Folder(FolderError::Nothing))));
+        assert!(matches!(f.import(&[("a.mp4", b""), ("b.mp4", b"")]), Err(PackageError::Folder(FolderError::Several(_)))));
     }
 
     #[test]
@@ -597,7 +447,7 @@ mod tests {
         let path = f.zip(&[("a.glsl", SHADER), ("b.txt", &zeros), ("c.txt", b"")]);
         let run = |limits| import_zip(&f.lib, &path, 0, limits, &mut go);
         assert!(matches!(run(Limits { files: 2, ..Default::default() }), Err(PackageError::TooManyFiles(2))));
-        assert!(matches!(run(Limits { total: 1 << 20, ..Default::default() }), Err(PackageError::TooLarge(_))));
+        assert!(matches!(run(Limits { total: 1 << 20, ..Default::default() }), Err(PackageError::TooLarge)));
         f.assert_clean();
         assert!(run(Limits::default()).is_ok());
     }
@@ -617,7 +467,7 @@ mod tests {
         }
         fs::write(&path, bytes).unwrap();
         let r = import_zip(&f.lib, &path, 0, Limits { total: 1 << 20, ..Default::default() }, &mut go);
-        assert!(matches!(r, Err(PackageError::TooLarge(_) | PackageError::Archive(_))), "{r:?}");
+        assert!(matches!(r, Err(PackageError::TooLarge | PackageError::Archive(_))), "{r:?}");
         f.assert_clean();
     }
 
@@ -671,7 +521,7 @@ mod tests {
         ] {
             let toml = format!("title = \"x\"\nkind = \"shader\"\n{extra}\n");
             let r = f.import(&[("wallpaper.toml", toml.as_bytes()), ("rain.glsl", SHADER)]);
-            assert!(matches!(r, Err(PackageError::Manifest(_))), "{extra}: {r:?}");
+            assert!(matches!(r, Err(PackageError::Manifest(_) | PackageError::Folder(FolderError::EntryMissing(_)))), "{extra}: {r:?}");
             f.assert_clean();
         }
     }
@@ -681,10 +531,6 @@ mod tests {
         let f = Fixture::new("pkg-cancel");
         let path = f.zip(&[("a.glsl", SHADER)]);
         assert!(matches!(import_zip(&f.lib, &path, 0, Limits::default(), &mut |_, _| false), Err(PackageError::Cancelled)));
-        f.assert_clean();
-        fs::create_dir_all(f.lib.root().join(".import-1-0")).unwrap();
-        assert!(f.lib.scan().1.is_empty());
-        clean_staging(&f.lib);
         f.assert_clean();
     }
 
@@ -724,22 +570,5 @@ mod tests {
         let back = import_zip(&f.lib, &out, 1, Limits::default(), &mut go).unwrap().entry;
         assert_eq!(back.manifest.slideshow.as_ref().unwrap().folder, "pictures");
         assert_eq!(fs::read(back.dir.join("pictures/sub/2.jpg")).unwrap(), b"two");
-    }
-
-    #[test]
-    fn folders_and_single_files() {
-        let f = Fixture::new("pkg-folder");
-        let src = f.root.join("My site");
-        fs::create_dir_all(src.join("js")).unwrap();
-        fs::write(src.join("index.html"), b"<html>").unwrap();
-        fs::write(src.join("js/a.js"), b"1").unwrap();
-        fs::write(src.join("run.bat"), b"1").unwrap();
-        let i = import_folder(&f.lib, &src, 3, Limits::default(), &mut go).unwrap();
-        assert_eq!((i.entry.id.as_str(), i.skipped, i.entry.manifest.kind), ("my-site", 1, Kind::Web));
-        let clip = f.root.join("ocean clip.mp4");
-        fs::write(&clip, b"data").unwrap();
-        let e = import_file(&f.lib, &clip, Manifest::new(title_from(&clip), Kind::Video, ""), &mut go).unwrap();
-        assert_eq!((e.id.as_str(), e.manifest.entry.as_str()), ("ocean-clip", "ocean clip.mp4"));
-        assert!(import_folder(&f.lib, &f.root.join("missing"), 0, Limits::default(), &mut go).is_err());
     }
 }

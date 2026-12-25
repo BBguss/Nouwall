@@ -20,8 +20,8 @@ pub trait Renderer {
     fn frame(&mut self, now: Instant) -> Option<Instant>;
     /// Short human-readable status for the settings window.
     fn status(&self) -> String;
-    /// Apply audio settings (video only).
-    fn set_audio(&mut self, _mute: bool, _volume: f32) {}
+    /// Take new settings without restarting.
+    fn update(&mut self, _opts: &RenderOptions) {}
 }
 
 /// Options every renderer is created with.

@@ -317,11 +317,11 @@ mod tests {
 
     #[test]
     fn a_manual_choice_beats_the_active_rule_until_it_ends() {
-        let mut cfg = Config::default();
-        cfg.schedule = vec![
+        let schedule = vec![
             ScheduleRule { from: Some("20:00".into()), to: Some("23:00".into()), wallpaper: Some("night".into()), ..Default::default() },
             ScheduleRule { from: Some("23:00".into()), to: Some("06:00".into()), wallpaper: Some("late".into()), ..Default::default() },
         ];
+        let mut cfg = Config { schedule, ..Default::default() };
         let mut d = Director::default();
         cfg.assign(MonitorTarget::Index(0), "mine");
         cfg.assign(MonitorTarget::Index(1), "other");

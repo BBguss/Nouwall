@@ -4,10 +4,13 @@
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::sync::mpsc;
 use std::time::{Duration, Instant, SystemTime};
 
+use nouwall_core::hardware::unchanged_monitors;
 use nouwall_core::pause::{self, PauseInputs};
 use nouwall_core::tier::effective_shader_fps;
+use nouwall_core::timing::Debounce;
 use nouwall_core::{
     Config, ConfigError, Display, Entry, GeneralSettings, HardwareInfo, Kind, Library, MonitorInfo, MonitorTarget, PauseReason,
     PowerSource, Profiles, Severity, TierReport,
@@ -17,6 +20,7 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use windows::core::w;
 use windows::Win32::Foundation::{HANDLE, HINSTANCE, HWND, LPARAM, LRESULT, WPARAM};
+use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED};
 use windows::Win32::System::DataExchange::COPYDATASTRUCT;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Power::{RegisterPowerSettingNotification, POWERBROADCAST_SETTING};
@@ -40,6 +44,8 @@ use crate::util::{hstring, Hwnd};
 use crate::{autostart, builtin, commands, desktop, instance, paths, probe};
 
 const TICK: Duration = Duration::from_millis(500);
+/// Unfinished imports older than this are not running any more.
+const LEFTOVER_AGE: Duration = Duration::from_secs(3600);
 const WTS_SESSION_LOCK: usize = 0x7;
 const WTS_SESSION_UNLOCK: usize = 0x8;
 
@@ -151,6 +157,16 @@ struct Host {
 }
 
 impl Host {
+    fn new(desk: &desktop::Desktop, monitor: MonitorInfo) -> Option<Host> {
+        match desktop::create_host(desk, &monitor) {
+            Ok(hwnd) => Some(Host { hwnd, monitor, wallpaper: None, renderer: None, paused: None, next: None }),
+            Err(e) => {
+                log::error!("host monitor {}: {e}", monitor.index);
+                None
+            }
+        }
+    }
+
     fn size(&self) -> (u32, u32) {
         (self.monitor.width, self.monitor.height)
     }
@@ -174,6 +190,12 @@ struct IpcRequest {
     args: Value,
 }
 
+/// Work that ran on another thread, handed back to the engine loop.
+enum Done {
+    /// The answer to IPC request `id`; `None` when the dialog was cancelled.
+    Import { id: u64, result: Result<Option<Entry>, String> },
+}
+
 pub struct App {
     controller: HWND,
     timer: HANDLE,
@@ -192,10 +214,13 @@ pub struct App {
     web_ctx: Rc<RefCell<WebContext>>,
     settings: Option<SettingsWindow>,
     ipc: Rc<RefCell<Vec<String>>>,
+    done: (mpsc::Sender<Done>, mpsc::Receiver<Done>),
+    importing: bool,
     tray: Option<Tray>,
     user_paused: bool,
     locked: bool,
     display_off: bool,
+    display_changed: Debounce,
     power: PowerSource,
     quit: bool,
     next_tick: Instant,
@@ -248,6 +273,7 @@ impl App {
             }
         };
         let library = commands::library();
+        library.clean_up(LEFTOVER_AGE);
         let changed = builtin::install(&library, &mut config) | config.bind_monitors(&hw.monitors);
         // Never write over a file that could not be read.
         if changed && config_error.is_none() {
@@ -283,10 +309,13 @@ impl App {
             web_ctx,
             settings: None,
             ipc: Rc::new(RefCell::new(Vec::new())),
+            done: mpsc::channel(),
+            importing: false,
             tray: None,
             user_paused: false,
             locked: false,
             display_off: false,
+            display_changed: Debounce::new(Duration::from_millis(400)),
             power,
             quit: false,
             next_tick: Instant::now(),
@@ -335,26 +364,64 @@ impl App {
         };
         log::info!("desktop layout {:?}", desk.layout);
         for m in self.hw.monitors.clone() {
-            match desktop::create_host(&desk, &m) {
-                Ok(hwnd) => self.hosts.push(Host {
-                    hwnd,
-                    monitor: m,
-                    wallpaper: None,
-                    renderer: None,
-                    paused: None,
-                    next: None,
-                }),
-                Err(e) => log::error!("host monitor {}: {e}", m.index),
-            }
+            self.hosts.extend(Host::new(&desk, m));
         }
         self.load_wallpapers(true);
     }
 
-    fn options(&self, m: &MonitorInfo) -> RenderOptions {
+    /// Follow a change of the monitor layout. Wallpapers on monitors that kept
+    /// their size go on without a restart.
+    fn sync_hosts(&mut self) {
+        let before = self.hw.monitors.clone();
+        self.reprobe(false);
+        if self.hw.monitors.is_empty() {
+            // Every display is asleep or being switched: another event follows.
+            self.hw.monitors = before;
+            return;
+        }
+        let Some(desk) = self.desktop.filter(|d| d.is_alive()) else { return self.attach() };
+        if self.hw.monitors != before {
+            log::info!("monitors changed: {} connected", self.hw.monitors.len());
+        }
+        let shown: Vec<MonitorInfo> = self.hosts.iter().map(|h| h.monitor.clone()).collect();
+        let mut old: Vec<Option<Host>> = std::mem::take(&mut self.hosts).into_iter().map(Some).collect();
+        for (m, same) in self.hw.monitors.clone().into_iter().zip(unchanged_monitors(&shown, &self.hw.monitors)) {
+            let host = same.and_then(|i| old[i].take()).filter(|h| desktop::place_host(&desk, h.hwnd, &m).is_ok());
+            match host {
+                Some(mut h) => {
+                    h.monitor = m;
+                    self.hosts.push(h);
+                }
+                None => self.hosts.extend(Host::new(&desk, m)),
+            }
+        }
+        drop(old);
+        self.load_wallpapers(false);
+        self.update_renderers();
+    }
+
+    /// Hand the current settings to the running wallpapers.
+    fn update_renderers(&mut self) {
+        for i in 0..self.hosts.len() {
+            let host = &self.hosts[i];
+            let entry = host.wallpaper.as_ref().and_then(|id| self.entries.iter().find(|e| e.id == *id));
+            let display = entry.map(|e| e.manifest.display.sanitized()).unwrap_or_default();
+            let opts = self.options(&host.monitor, &display);
+            if let Some(r) = self.hosts[i].renderer.as_mut() {
+                r.update(&opts);
+            }
+        }
+    }
+
+    fn options(&self, m: &MonitorInfo, display: &Display) -> RenderOptions {
         let g = &self.config.general;
         RenderOptions {
             fps: effective_shader_fps(&self.report, g.fps_cap.min(m.refresh_hz.max(1)), self.power, g.battery_saver),
-            render_scale: self.report.budget.render_scale,
+            // An explicit resolution replaces the tier's default render scale;
+            // the governor may still lower it when frames run late.
+            render_scale: display
+                .resolution
+                .map_or(self.report.budget.render_scale, |r| (r as f32 / m.height.max(1) as f32).clamp(0.25, 1.0)),
             auto_downgrade: g.auto_downgrade,
             mute: g.mute,
             volume: g.volume,
@@ -366,7 +433,6 @@ impl App {
     fn make_renderer(&mut self, idx: usize, id: &str) -> Box<dyn Renderer> {
         let hwnd = self.hosts[idx].hwnd;
         let size = self.hosts[idx].size();
-        let opts = self.options(&self.hosts[idx].monitor);
         let entry = match self.library.get(id) {
             Ok(e) => e,
             Err(e) => return Box::new(Solid::new(hwnd, tr!("error: {e}", "galat: {e}"))),
@@ -380,12 +446,7 @@ impl App {
             }
         };
         let display = entry.manifest.display.sanitized();
-        let mut opts = opts;
-        if let Some(res) = display.resolution {
-            // An explicit resolution replaces the tier's default render scale;
-            // the governor may still lower it when frames run late.
-            opts.render_scale = (res as f32 / size.1.max(1) as f32).clamp(0.25, 1.0);
-        }
+        let opts = self.options(&self.hosts[idx].monitor, &display);
         let result: Result<Box<dyn Renderer>, String> = match entry.manifest.kind {
             Kind::Shader => {
                 if self.gpu.is_none() {
@@ -409,6 +470,8 @@ impl App {
                     .map(|r| Box::new(r) as Box<dyn Renderer>)
                     .map_err(|e| e.to_string())
             }
+            // Drawn by the new shader backend, see .plan (perf round).
+            Kind::Image => Err(tr!("pictures cannot be shown yet", "gambar belum bisa ditampilkan")),
             Kind::Web => {
                 let url = if entry.manifest.is_remote() { entry.manifest.entry.clone() } else { file_url(&path) };
                 WebRenderer::new(&self.web_ctx, Hwnd(hwnd), size, &url, display.zoom, opts)
@@ -467,13 +530,15 @@ impl App {
 
     fn update_pause(&mut self) {
         let g = self.config.general.clone();
+        let windows = if g.pause_on_fullscreen || g.pause_on_maximized { desktop::app_windows() } else { Vec::new() };
         for host in self.hosts.iter_mut() {
             let inputs = PauseInputs {
-                coverage: desktop::coverage(&host.monitor),
+                coverage: pause::coverage(&host.monitor, &windows),
                 power: Some(self.power),
                 session_locked: self.locked,
                 display_off: self.display_off,
                 user_paused: self.user_paused,
+                app: false,
             };
             let reason = pause::decide(&inputs, &g);
             if reason != host.paused {
@@ -506,15 +571,17 @@ impl App {
             log::info!("power: {:?} -> {:?}", self.power, power);
             self.power = power;
             self.hw.power = power;
-            if self.config.general.battery_saver {
-                self.load_wallpapers(true);
-            }
+            self.update_renderers();
+        }
+        if self.display_changed.take(Instant::now()) {
+            self.sync_hosts();
+            self.push_state();
         }
         if self.desktop.is_none() || self.hosts.is_empty() {
             if self.ticks.is_multiple_of(4) {
                 self.attach();
             }
-        } else if self.desktop.is_some_and(|d| unsafe { !IsWindow(Some(d.parent)).as_bool() }) {
+        } else if self.desktop.is_some_and(|d| !d.is_alive()) {
             log::warn!("desktop window gone, attaching again");
             self.attach();
         }
@@ -554,11 +621,7 @@ impl App {
         self.report = commands::tier_report(&self.hw, &self.profiles, &self.config);
         self.rescan_library();
         self.load_wallpapers(false);
-        for h in self.hosts.iter_mut() {
-            if let Some(r) = h.renderer.as_mut() {
-                r.set_audio(self.config.general.mute, self.config.general.volume);
-            }
-        }
+        self.update_renderers();
         self.refresh_tray();
         self.push_state();
     }
@@ -687,17 +750,87 @@ impl App {
                 return;
             }
         };
+        // These answer when the files are in the library, see `finish`.
+        if req.cmd == "import" || req.cmd == "import_folder" {
+            if let Err(e) = self.start_import(req.id, req.cmd == "import_folder") {
+                self.reply(req.id, Err(e));
+            }
+            return;
+        }
         let result = self.ipc_command(&req.cmd, &req.args);
+        self.reply(req.id, result);
+        if req.cmd != "state" {
+            self.push_state();
+        }
+    }
+
+    fn reply(&self, id: u64, result: Result<Value, String>) {
         let (ok, payload) = match result {
             Ok(v) => (true, v),
             Err(e) => (false, json!(e)),
         };
         if let Some(s) = &self.settings {
-            s.send(&format!("window.__nouwall && window.__nouwall.resolve({}, {}, {})", req.id, ok, payload));
+            s.send(&format!("window.__nouwall && window.__nouwall.resolve({id}, {ok}, {payload})"));
         }
-        if req.cmd != "state" {
-            self.push_state();
+    }
+
+    /// Run something slow away from the engine loop, so wallpapers keep moving.
+    /// `finish` gets the result.
+    fn in_background(&self, name: &str, work: impl FnOnce() -> Done + Send + 'static) -> Result<(), String> {
+        let done = self.done.0.clone();
+        let controller = Hwnd(self.controller);
+        let run = move || {
+            unsafe {
+                let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+            }
+            let _ = done.send(work());
+            let controller = controller;
+            unsafe {
+                CoUninitialize();
+                // Any message wakes the loop.
+                let _ = PostMessageW(Some(controller.0), WM_NULL, WPARAM(0), LPARAM(0));
+            }
+        };
+        std::thread::Builder::new().name(name.into()).spawn(run).map(|_| ()).map_err(|e| e.to_string())
+    }
+
+    fn finish(&mut self, done: Done) {
+        match done {
+            Done::Import { id, result } => {
+                self.importing = false;
+                let answer = result.and_then(|entry| entry.map_or(Ok(Value::Null), |e| self.after_import(e)));
+                self.reply(id, answer);
+                self.push_state();
+            }
         }
+    }
+
+    /// Ask for a file or folder and copy it into the library.
+    fn start_import(&mut self, id: u64, folder: bool) -> Result<(), String> {
+        if self.importing {
+            return Err(tr!("Another import is still running", "Impor lain masih berjalan"));
+        }
+        let mut dialog = rfd::FileDialog::new();
+        if folder {
+            dialog = dialog.set_title(tr!("Choose a wallpaper folder", "Pilih folder wallpaper"));
+        } else {
+            dialog = dialog
+                .set_title(tr!("Import wallpaper", "Impor wallpaper"))
+                .add_filter("Wallpaper", &["mp4", "m4v", "mov", "webm", "mkv", "wmv", "glsl", "frag", "wgsl", "html", "htm"])
+                .add_filter("Video", &["mp4", "m4v", "mov", "webm", "mkv", "wmv"])
+                .add_filter("Shader", &["glsl", "frag", "wgsl"])
+                .add_filter(tr!("Web page", "Halaman web"), &["html", "htm"]);
+        }
+        if let Some(p) = self.parent_hwnd() {
+            dialog = dialog.set_parent(&p);
+        }
+        let library = self.library.clone();
+        self.in_background("import", move || {
+            let path = if folder { dialog.pick_folder() } else { dialog.pick_file() };
+            Done::Import { id, result: path.map(|p| commands::import_path(&library, &p, &mut |_, _| true)).transpose() }
+        })?;
+        self.importing = true;
+        Ok(())
     }
 
     fn parse_target(args: &Value) -> MonitorTarget {
@@ -719,27 +852,6 @@ impl App {
                 let force = args.get("force").and_then(Value::as_bool).unwrap_or(false);
                 self.apply(&str_arg("id"), Self::parse_target(args), force)
             }
-            "import" => {
-                let mut dialog = rfd::FileDialog::new()
-                    .set_title(tr!("Import wallpaper", "Impor wallpaper"))
-                    .add_filter("Wallpaper", &["mp4", "m4v", "mov", "webm", "mkv", "wmv", "glsl", "frag", "wgsl", "html", "htm"])
-                    .add_filter("Video", &["mp4", "m4v", "mov", "webm", "mkv", "wmv"])
-                    .add_filter("Shader", &["glsl", "frag", "wgsl"])
-                    .add_filter(tr!("Web page", "Halaman web"), &["html", "htm"]);
-                if let Some(p) = self.parent_hwnd() {
-                    dialog = dialog.set_parent(&p);
-                }
-                let Some(path) = dialog.pick_file() else { return Ok(Value::Null) };
-                self.import(&path)
-            }
-            "import_folder" => {
-                let mut dialog = rfd::FileDialog::new().set_title(tr!("Choose a folder with index.html", "Pilih folder berisi index.html"));
-                if let Some(p) = self.parent_hwnd() {
-                    dialog = dialog.set_parent(&p);
-                }
-                let Some(path) = dialog.pick_folder() else { return Ok(Value::Null) };
-                self.import(&path)
-            }
             "import_url" => {
                 let entry = commands::import_url(&self.library, &str_arg("url"), &str_arg("title"))?;
                 self.after_import(entry)
@@ -757,9 +869,6 @@ impl App {
             "settings" => {
                 let general: GeneralSettings =
                     serde_json::from_value(args.get("general").cloned().unwrap_or_default()).map_err(|e| e.to_string())?;
-                let audio_changed = general.mute != self.config.general.mute || general.volume != self.config.general.volume;
-                // A language switch alone must not restart the wallpapers.
-                let only_language = GeneralSettings { language: self.config.general.language, ..general.clone() } == self.config.general;
                 if general.autostart != autostart::is_enabled() {
                     autostart::set(general.autostart)?;
                 }
@@ -767,19 +876,8 @@ impl App {
                 commands::apply_language(&self.config);
                 self.report = commands::tier_report(&self.hw, &self.profiles, &self.config);
                 self.save_config();
-                if only_language {
-                    self.refresh_tray();
-                    return Ok(Value::Null);
-                }
-                if audio_changed {
-                    for h in self.hosts.iter_mut() {
-                        if let Some(r) = h.renderer.as_mut() {
-                            r.set_audio(self.config.general.mute, self.config.general.volume);
-                        }
-                    }
-                }
-                // Frame-rate / tier changes need fresh renderers.
-                self.load_wallpapers(true);
+                self.update_renderers();
+                self.update_pause();
                 self.refresh_tray();
                 Ok(Value::Null)
             }
@@ -807,6 +905,7 @@ impl App {
                 self.profiles = commands::load_profiles();
                 self.reprobe(true);
                 self.rescan_library();
+                self.sync_hosts();
                 Ok(self.state())
             }
             "open_library" => {
@@ -834,11 +933,6 @@ impl App {
             }
             other => Err(tr!("unknown command: {other}", "perintah tidak dikenal: {other}")),
         }
-    }
-
-    fn import(&mut self, path: &Path) -> Result<Value, String> {
-        let entry = commands::import_path(&self.library, path)?;
-        self.after_import(entry)
     }
 
     fn after_import(&mut self, entry: Entry) -> Result<Value, String> {
@@ -896,12 +990,8 @@ impl App {
         for ev in EVENTS.with(|e| std::mem::take(&mut *e.borrow_mut())) {
             match ev {
                 ControllerEvent::Command(c) => self.handle_command(&c),
-                ControllerEvent::DisplayChanged => {
-                    log::info!("display changed, attaching again");
-                    self.reprobe(false);
-                    self.attach();
-                    self.push_state();
-                }
+                // One change sends a burst of these; act when it is over.
+                ControllerEvent::DisplayChanged => self.display_changed.trigger(Instant::now()),
                 ControllerEvent::ExplorerRestarted => {
                     log::info!("Explorer restarted, attaching again");
                     self.attach();
@@ -929,6 +1019,9 @@ impl App {
         let pending: Vec<String> = std::mem::take(&mut *self.ipc.borrow_mut());
         for raw in pending {
             self.handle_ipc(&raw);
+        }
+        while let Ok(done) = self.done.1.try_recv() {
+            self.finish(done);
         }
         let actions = self.tray.as_ref().map(|t| t.poll()).unwrap_or_default();
         for a in actions {

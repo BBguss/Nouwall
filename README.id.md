@@ -68,7 +68,9 @@ Saat dimulai, nouwall memetakan GPU ke sebuah tier lewat [`profiles.toml`](crate
 |------|--------------|-----------:|-------------:|-------------------:|
 | low  | 1920×1080 @ 30 | 30 | 75%  | 2 |
 | mid  | 2560×1440 @ 60 | 60 | 100% | 3 |
-| high | 3840×2160 @ 60 | 60 | 100% | 5 |
+| high | 3840×2160 @ 60 | 144 | 100% | 5 |
+
+Shader berjalan hingga 60 fps kecuali batasnya Anda naikkan di **Pengaturan**, dan tidak pernah lebih cepat dari monitor.
 
 Ini yang terjadi ketika wallpaper melampaui batas tersebut, misalnya video 4K HEVC di Intel HD 620:
 
@@ -83,7 +85,7 @@ Tier GPU Anda keliru? [Kirim laporan hardware](https://github.com/BBguss/Nouwall
 nouwallctl probe [--json]            hardware, tier, dan kemampuan decode
 nouwallctl list                      wallpaper di library (* = aktif)
 nouwallctl apply <id> [--monitor N] [--force]
-nouwallctl import <file|folder>      tambah video, shader, atau halaman web
+nouwallctl import <file|folder>      tambah video, shader, halaman web, atau folder wallpaper
 nouwallctl settings | pause | resume | toggle | reload | quit
 nouwallctl paths                     lokasi config, library, dan log
 nouwallctl capture [folder]          simpan jendela wallpaper sebagai BMP (diagnostik)
