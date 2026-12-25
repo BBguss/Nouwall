@@ -11,7 +11,7 @@ use std::time::{Duration, Instant, SystemTime};
 use nouwall_core::hardware::unchanged_monitors;
 use nouwall_core::memory::MemoryGuard;
 use nouwall_core::pause::{self, PauseInputs};
-use nouwall_core::stats::{Rate, Stats};
+use nouwall_core::stats::{CpuLoad, Rate, Stats};
 use nouwall_core::tier::effective_shader_fps;
 use nouwall_core::timing::{Debounce, DeviceLoss, Recovery};
 use nouwall_core::update::Version;
@@ -306,6 +306,7 @@ pub struct App {
     /// Windows is signing out or shutting down.
     ending: bool,
     wakeups: Rate,
+    cpu: CpuLoad,
     windows: WindowEvents,
     /// Efficiency mode is on.
     efficient: bool,
@@ -419,6 +420,7 @@ impl App {
             quit: false,
             ending: false,
             wakeups: Rate::new(Instant::now()),
+            cpu: CpuLoad::default(),
             windows: WindowEvents::new(),
             efficient: false,
             tick: Duration::from_secs(1),
@@ -823,6 +825,7 @@ impl App {
             return;
         }
         self.next_memory_check = now + MEMORY_CHECK;
+        self.cpu.sample(now, usage::processor_time(), std::thread::available_parallelism().map_or(1, Into::into));
         let (low, scale) = (self.low_memory.is_low(), self.memory.scale());
         let rescaled = self.memory.check(now, self.gpus.iter().filter_map(|g| g.memory()));
         if !rescaled && low == self.memory_low {
@@ -1005,6 +1008,7 @@ impl App {
     pub fn stats(&self) -> Stats {
         let mut s = Stats {
             wakeups_per_second: self.wakeups.per_second(Instant::now()),
+            cpu_percent: self.cpu.percent(),
             ..Default::default()
         };
         for g in self.gpus.iter() {

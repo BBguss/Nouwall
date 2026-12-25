@@ -9,7 +9,7 @@ use std::sync::Arc;
 use nouwall_core::package::title_from;
 use nouwall_core::watch::Watch;
 use nouwall_core::{
-    channels, search, write_atomic, Adjust, Director, HotkeyProblem, MonitorStatus, Motion, Param, Playback, Playlist, Query, ShaderError,
+    channels, search, status::Decoder, write_atomic, Adjust, Director, HotkeyProblem, MonitorStatus, Motion, Param, Playback, Playlist, Query, ShaderError,
     Showing, Slideshow, Status, Step, Values,
 };
 use serde::de::DeserializeOwned;
@@ -223,6 +223,7 @@ impl App {
                 paused_by: showing.and_then(|s| s.paused_by.clone()),
                 muted: showing.is_some_and(|s| s.muted),
                 renderer: h.renderer.as_ref().map(|r| r.status()).unwrap_or_default(),
+                decoder: entry.and_then(|e| e.manifest.video.as_ref()).and_then(|v| Decoder::of(v, &self.hw)),
             }
         };
         Status {
@@ -231,6 +232,7 @@ impl App {
             paused: self.user_paused,
             monitors: self.hosts.iter().map(monitor).collect(),
             problems: self.problems(),
+            stats: self.stats(),
         }
     }
 
