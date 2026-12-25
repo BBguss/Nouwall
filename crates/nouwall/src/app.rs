@@ -1350,6 +1350,9 @@ impl App {
             "state" => {
                 let mut state = self.state();
                 state["open"] = json!(self.features.place.take());
+                if let Some(s) = &self.settings {
+                    s.listens.set(true);
+                }
                 Ok(state)
             }
             "apply" => {
