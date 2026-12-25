@@ -30,6 +30,7 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Slideshows from a folder of pictures, in order or shuffled, with a fade between pictures. `nouwallctl next` and `previous` step through them when no playlist runs.
 - Brightness, contrast, saturation, dimming and blur per wallpaper, for shaders and pictures.
 - Pictures for shaders: files named `iChannel0` to `iChannel3` in the wallpaper folder, or any file named in `wallpaper.toml`, with a choice of filter and wrap mode.
+- Speed (0.25x to 4x) and start and end of a video, changed while it plays. The cut part loops.
 
 ### Changed
 

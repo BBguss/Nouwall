@@ -596,7 +596,7 @@ impl App {
             Kind::Video => {
                 let gpu = self.gpus.get(device).map_err(LoadError::Device)?;
                 let stream = self.videos.open(&gpu, &path, entry.manifest.video.as_ref());
-                Box::new(VideoRenderer::new(stream, hwnd, size, display, opts).map_err(LoadError::Device)?)
+                Box::new(VideoRenderer::new(stream, hwnd, size, &entry.manifest, opts).map_err(LoadError::Device)?)
             }
             Kind::Image => {
                 let source = match entry.manifest.slideshow.clone() {
