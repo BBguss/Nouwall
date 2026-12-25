@@ -290,10 +290,14 @@ pre.code { margin: 0; padding: 12px 14px; border-radius: var(--r-sm); background
 .guide p { margin: 0 0 8px; color: var(--text-3); font-size: 12.5px; }
 
 /* Dialogs & toasts */
-.overlay { position: fixed; inset: 0; background: hsl(228 40% 3% / .62); backdrop-filter: blur(6px); display: grid; place-items: center; z-index: 50; padding: 20px; }
+.overlay { position: fixed; inset: 0; width: 100%; height: 100%; max-width: none; max-height: none; margin: 0; border: 0; color: inherit; background: hsl(228 40% 3% / .62); backdrop-filter: blur(6px); place-items: center; padding: 20px; }
+.overlay[open] { display: grid; }
+.overlay::backdrop { background: none; }
 .modal { width: min(540px, 100%); border-radius: 20px; background: hsl(226 16% 10% / .97); border: 1px solid var(--line-2); box-shadow: 0 30px 80px hsl(228 50% 2% / .7); padding: 22px 24px; display: grid; gap: 14px; animation: pop .16s ease-out; }
 .modal h2 { margin: 0; font: 650 18px/1.3 var(--font-display); display: flex; gap: 10px; align-items: center; }
 .modal .lead { color: var(--text-2); margin: 0; }
+.modal .err { margin: 0; color: var(--crit); }
+.modal .err:empty { display: none; }
 .modal .foot { display: flex; justify-content: flex-end; gap: 10px; margin-top: 4px; }
 .field { display: grid; gap: 6px; }
 .field label { color: var(--text-2); font-size: 13px; }
@@ -613,30 +617,31 @@ addEventListener('nouwall:resume', start);</pre></div>
   </main>
 </div>
 
-<div class="overlay" id="confirm" hidden role="dialog" aria-modal="true" aria-labelledby="confirmTitle">
+<dialog class="overlay" id="confirm" aria-labelledby="confirmTitle" aria-describedby="confirmLead">
   <div class="modal">
     <h2 id="confirmTitle"><svg class="i" style="color:var(--warn)"><use href="#i-alert"/></svg><span></span></h2>
     <p class="lead" id="confirmLead"></p>
     <div id="confirmList" style="display:grid;gap:8px"></div>
     <div class="foot"><button class="btn" id="confirmCancel" data-i18n="dlg.cancel"></button><button class="btn primary" id="confirmOk" data-i18n="dlg.useAnyway"></button></div>
   </div>
-</div>
-<div class="overlay" id="urlDlg" hidden role="dialog" aria-modal="true" aria-labelledby="urlTitle">
-  <div class="modal">
+</dialog>
+<dialog class="overlay" id="urlDlg" aria-labelledby="urlTitle">
+  <form class="modal" id="urlForm" novalidate>
     <h2 id="urlTitle"><svg class="i"><use href="#i-globe"/></svg><span data-i18n="url.title"></span></h2>
     <p class="lead" data-i18n="url.lead"></p>
-    <div class="field"><label for="urlInput" data-i18n="url.address"></label><input type="url" id="urlInput" placeholder="https://"></div>
+    <div class="field"><label for="urlInput" data-i18n="url.address"></label><input type="url" id="urlInput" placeholder="https://" aria-describedby="urlErr"></div>
     <div class="field"><label for="urlName" data-i18n="url.name"></label><input type="text" id="urlName" data-i18n-placeholder="url.optional"></div>
-    <div class="foot"><button class="btn" id="urlCancel" data-i18n="dlg.cancel"></button><button class="btn primary" id="urlOk" data-i18n="url.add"></button></div>
-  </div>
-</div>
-<div class="overlay" id="delDlg" hidden role="dialog" aria-modal="true" aria-labelledby="delTitle">
+    <p class="err" id="urlErr" role="alert"></p>
+    <div class="foot"><button class="btn" type="button" id="urlCancel" data-i18n="dlg.cancel"></button><button class="btn primary" id="urlOk" data-i18n="url.add"></button></div>
+  </form>
+</dialog>
+<dialog class="overlay" id="delDlg" aria-labelledby="delTitle" aria-describedby="delLead">
   <div class="modal">
     <h2 id="delTitle"><svg class="i" style="color:var(--crit)"><use href="#i-trash"/></svg><span data-i18n="del.title"></span></h2>
     <p class="lead" id="delLead"></p>
     <div class="foot"><button class="btn" id="delCancel" data-i18n="dlg.cancel"></button><button class="btn primary" id="delOk" data-i18n="del.ok"></button></div>
   </div>
-</div>
+</dialog>
 <div class="toasts" id="toasts" aria-live="polite"></div>
 
 <script>
@@ -1510,6 +1515,13 @@ struct NouwallUniforms { resolution: vec3<f32>, time: f32, mouse: vec4<f32>, tim
   });
 
   // ---------- apply / confirm / delete / import ----------
+  // Escape closes them, focus stays inside and goes back afterwards. The safe
+  // choice has the focus, so a stray Enter does no harm.
+  function openDialog(sel, focus) {
+    const d = $(sel);
+    if (!d.open) d.showModal();
+    $(focus).focus();
+  }
   let pendingApply = null;
   function showConfirm(id, monitor, warnings) {
     const e = entry(id);
@@ -1518,16 +1530,15 @@ struct NouwallUniforms { resolution: vec3<f32>, time: f32, mouse: vec4<f32>, tim
     $('#confirmTitle span').textContent = t(crit ? 'confirm.crit' : 'confirm.warn');
     $('#confirmLead').textContent = t('confirm.lead', { title: e ? titleOf(e) : id, tier: state ? state.tier.tier.toUpperCase() : '' });
     $('#confirmList').innerHTML = warnLines(warnings);
-    $('#confirm').hidden = false;
-    $('#confirmOk').focus();
+    openDialog('#confirm', '#confirmCancel');
   }
   on('confirm', p => showConfirm(p.id, p.monitor, p.warnings));
-  $('#confirmCancel').onclick = () => { $('#confirm').hidden = true; pendingApply = null; };
+  $('#confirmCancel').onclick = () => $('#confirm').close();
+  $('#confirm').onclose = () => { pendingApply = null; };
   $('#confirmOk').onclick = async () => {
-    $('#confirm').hidden = true;
-    if (!pendingApply) return;
-    const { id, monitor } = pendingApply; pendingApply = null;
-    await apply(id, monitor, true);
+    const p = pendingApply;
+    $('#confirm').close();
+    if (p) await apply(p.id, p.monitor, true);
   };
   async function apply(id, monitor, force = false) {
     try {
@@ -1543,13 +1554,15 @@ struct NouwallUniforms { resolution: vec3<f32>, time: f32, mouse: vec4<f32>, tim
     const e = entry(id);
     pendingDelete = id;
     $('#delLead').textContent = t('del.lead', { title: e ? titleOf(e) : id });
-    $('#delDlg').hidden = false;
+    openDialog('#delDlg', '#delCancel');
   }
-  $('#delCancel').onclick = () => { $('#delDlg').hidden = true; pendingDelete = null; };
+  $('#delCancel').onclick = () => $('#delDlg').close();
+  $('#delDlg').onclose = () => { pendingDelete = null; };
   $('#delOk').onclick = async () => {
-    $('#delDlg').hidden = true;
-    try { await call('remove', { id: pendingDelete }); thumbs.delete(pendingDelete); srcCache.delete(pendingDelete); toast(t('toast.removed')); } catch (err) { toast(err.message, true); }
-    pendingDelete = null;
+    const id = pendingDelete;
+    $('#delDlg').close();
+    if (!id) return;
+    try { await call('remove', { id }); thumbs.delete(id); srcCache.delete(id); toast(t('toast.removed')); } catch (err) { toast(err.message, true); }
   };
 
   function afterImport(r) {
@@ -1569,11 +1582,15 @@ struct NouwallUniforms { resolution: vec3<f32>, time: f32, mouse: vec4<f32>, tim
   }
   $('#importFile').onclick = () => importWith('import');
   $('#importFolder').onclick = () => importWith('import_folder');
-  $('#importUrl').onclick = () => { closeMenu(); $('#urlDlg').hidden = false; $('#urlInput').focus(); };
-  $('#urlCancel').onclick = () => { $('#urlDlg').hidden = true; };
-  $('#urlOk').onclick = async () => {
-    try { afterImport(await call('import_url', { url: $('#urlInput').value.trim(), title: $('#urlName').value })); $('#urlDlg').hidden = true; $('#urlInput').value = ''; $('#urlName').value = ''; }
-    catch (err) { toast(err.message, true); }
+  $('#importUrl').onclick = () => { closeMenu(); $('#importBtn').focus(); $('#urlErr').textContent = ''; openDialog('#urlDlg', '#urlInput'); };
+  $('#urlCancel').onclick = () => $('#urlDlg').close();
+  $('#urlForm').onsubmit = async ev => {
+    ev.preventDefault();
+    $('#urlErr').textContent = '';
+    $('#urlOk').disabled = true;
+    try { afterImport(await call('import_url', { url: $('#urlInput').value.trim(), title: $('#urlName').value })); $('#urlDlg').close(); $('#urlForm').reset(); }
+    catch (err) { $('#urlErr').textContent = err.message; $('#urlInput').focus(); }
+    $('#urlOk').disabled = false;
   };
 
   // ---------- navigation ----------
@@ -1602,7 +1619,7 @@ struct NouwallUniforms { resolution: vec3<f32>, time: f32, mouse: vec4<f32>, tim
   $('#openLog').onclick = () => call('open_log');
   $('#openRepo').onclick = () => call('open_url', { url: 'https://github.com/BBguss/Nouwall' });
   $('#quit').onclick = () => call('quit');
-  document.addEventListener('keydown', e => { if (e.key === 'Escape') { $$('.overlay').forEach(o => o.hidden = true); closeMenu(); } });
+  document.addEventListener('keydown', e => { if (e.key === 'Escape' && !$('#importMenu').hidden) { closeMenu(); $('#importBtn').focus(); } });
 
   applyStrings();
   { const tab = store.get('nouwall.tab'); showTab(TABS.includes(tab) ? tab : 'library'); }
