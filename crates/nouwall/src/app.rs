@@ -1508,6 +1508,8 @@ impl App {
                         s.fit();
                     }
                 }
+                // Windows is not done yet when it says so.
+                settings::WindowEvent::Moved => self.next_tick = self.next_tick.min(Instant::now() + WINDOW_DELAY),
                 settings::WindowEvent::Closed => {
                     self.settings = None;
                     log::info!("settings window closed");

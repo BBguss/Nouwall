@@ -172,6 +172,7 @@ impl App {
 
     /// Called with every tick of the engine.
     pub(super) fn features_tick(&mut self) {
+        self.tell_view();
         self.live_reload();
         let muted = |app: &App| app.hosts.iter().map(|h| app.features.muted(h.monitor.index)).collect::<Vec<_>>();
         let before = muted(self);

@@ -1,24 +1,28 @@
 //! Settings window: a top-level Win32 window hosting the embedded HTML UI in
 //! WebView2. Messages from the page are queued and handled by the app loop.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::{Arc, OnceLock};
 
 use nouwall_core::window::{self, Area};
-use windows::core::{w, PCWSTR};
-use windows::Win32::Foundation::{COLORREF, HINSTANCE, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
-use windows::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_USE_IMMERSIVE_DARK_MODE};
+use serde::Serialize;
+use windows::core::{w, BOOL, PCWSTR};
+use windows::Win32::Foundation::{COLORREF, FALSE, HINSTANCE, HWND, LPARAM, LRESULT, POINT, RECT, TRUE, WPARAM};
+use windows::Win32::Graphics::Dwm::{
+    DwmGetWindowAttribute, DwmSetWindowAttribute, DWMWA_EXTENDED_FRAME_BOUNDS, DWMWA_USE_IMMERSIVE_DARK_MODE,
+};
 use windows::Win32::Graphics::Gdi::{
-    CreateSolidBrush, DeleteObject, GetMonitorInfoW, MonitorFromPoint, MonitorFromWindow, HGDIOBJ, HMONITOR, MONITORINFO,
-    MONITOR_DEFAULTTONEAREST, MONITOR_DEFAULTTOPRIMARY,
+    CreateSolidBrush, DeleteObject, EnumDisplayMonitors, GetMonitorInfoW, MonitorFromPoint, MonitorFromWindow, HDC, HGDIOBJ, HMONITOR,
+    MONITORINFO, MONITOR_DEFAULTTONEAREST, MONITOR_DEFAULTTOPRIMARY,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::HiDpi::{GetDpiForMonitor, GetDpiForWindow, MDT_EFFECTIVE_DPI};
 use windows::Win32::UI::WindowsAndMessaging::*;
 use wry::{DragDropEvent, NewWindowResponse, WebContext, WebView};
 
+use crate::desktop;
 use crate::render::web;
 use crate::ui_server::{self, Files};
 use crate::util::{rect_size, Hwnd, Window};
@@ -30,6 +34,8 @@ const WM_FILES: u32 = WM_APP + 1;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum WindowEvent {
     Resized,
+    /// It came to the front, went behind another window or was moved.
+    Moved,
     Closed,
     /// Files are being dragged over the window, or no longer.
     Dragging(bool),
@@ -47,6 +53,10 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
         WM_SIZE => {
             EVENTS.with(|e| e.borrow_mut().push(WindowEvent::Resized));
             LRESULT(0)
+        }
+        WM_ACTIVATE | WM_EXITSIZEMOVE => {
+            EVENTS.with(|e| e.borrow_mut().push(WindowEvent::Moved));
+            DefWindowProcW(hwnd, msg, w, l)
         }
         WM_GETMINMAXINFO => {
             let info = &mut *(l.0 as *mut MINMAXINFO);
@@ -88,17 +98,74 @@ fn work_area(monitor: HMONITOR) -> Area {
             RECT { left: 0, top: 0, right: GetSystemMetrics(SM_CXSCREEN), bottom: GetSystemMetrics(SM_CYSCREEN) }
         }
     };
+    area(&r)
+}
+
+fn area(r: &RECT) -> Area {
     Area { x: r.left, y: r.top, width: r.right - r.left, height: r.bottom - r.top }
+}
+
+fn dpi_of(monitor: HMONITOR) -> u32 {
+    let (mut dpi, mut dpi_y) = (96, 96);
+    let _ = unsafe { GetDpiForMonitor(monitor, MDT_EFFECTIVE_DPI, &mut dpi, &mut dpi_y) };
+    dpi
 }
 
 /// Where to open: on the primary monitor, at its scale.
 fn initial_area() -> Area {
-    unsafe {
-        let monitor = MonitorFromPoint(POINT::default(), MONITOR_DEFAULTTOPRIMARY);
-        let (mut dpi, mut dpi_y) = (96, 96);
-        let _ = GetDpiForMonitor(monitor, MDT_EFFECTIVE_DPI, &mut dpi, &mut dpi_y);
-        window::initial(dpi, work_area(monitor))
+    let monitor = unsafe { MonitorFromPoint(POINT::default(), MONITOR_DEFAULTTOPRIMARY) };
+    window::initial(dpi_of(monitor), work_area(monitor))
+}
+
+/// What the page has to know so that it can rest while nobody looks at it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct View {
+    /// The window, or a dialog of it, is the one in use.
+    pub front: bool,
+    /// Nothing of it can be seen.
+    pub covered: bool,
+}
+
+/// The rectangle a window fills, without its shadow.
+fn drawn_area(hwnd: HWND) -> Option<Area> {
+    let mut r = RECT::default();
+    // SAFETY: writes one rectangle.
+    let done = unsafe { DwmGetWindowAttribute(hwnd, DWMWA_EXTENDED_FRAME_BOUNDS, (&raw mut r).cast(), std::mem::size_of::<RECT>() as u32) };
+    done.ok().map(|()| area(&r))
+}
+
+/// Whether other windows hide all of this one. When in doubt they do not.
+fn is_covered(hwnd: HWND) -> bool {
+    struct Above {
+        window: HWND,
+        found: bool,
+        areas: Vec<Area>,
     }
+    // Windows lists them from the top down.
+    unsafe extern "system" fn collect(hwnd: HWND, out: LPARAM) -> BOOL {
+        let out = &mut *(out.0 as *mut Above);
+        if hwnd == out.window {
+            out.found = true;
+            return FALSE;
+        }
+        if IsWindowVisible(hwnd).as_bool() && !IsIconic(hwnd).as_bool() && !desktop::is_see_through(hwnd) && !desktop::is_cloaked(hwnd) {
+            out.areas.extend(drawn_area(hwnd));
+        }
+        TRUE
+    }
+    unsafe extern "system" fn screen(monitor: HMONITOR, _: HDC, _: *mut RECT, out: LPARAM) -> BOOL {
+        (*(out.0 as *mut Vec<Area>)).push(work_area(monitor));
+        TRUE
+    }
+    let mut above = Above { window: hwnd, found: false, areas: Vec::new() };
+    let mut screens: Vec<Area> = Vec::new();
+    // SAFETY: both only write to the values above, before the calls return.
+    unsafe {
+        let _ = EnumWindows(Some(collect), LPARAM(&raw mut above as isize));
+        let _ = EnumDisplayMonitors(None, None, Some(screen), LPARAM(&raw mut screens as isize));
+    }
+    let known = above.found && !screens.is_empty();
+    known && drawn_area(hwnd).is_some_and(|w| window::is_covered(w, &screens, &above.areas))
 }
 
 fn register_class() -> HINSTANCE {
@@ -136,6 +203,8 @@ pub struct SettingsWindow {
     webview: WebView,
     window: Window,
     files: Arc<Files>,
+    /// What the page was told last.
+    told: Cell<Option<View>>,
 }
 
 impl Drop for SettingsWindow {
@@ -209,7 +278,17 @@ impl SettingsWindow {
             let _ = ShowWindow(hwnd, SW_SHOWNORMAL);
             let _ = SetForegroundWindow(hwnd);
         }
-        Ok(Self { webview, window, files })
+        Ok(Self { webview, window, files, told: Cell::new(None) })
+    }
+
+    pub fn view(&self) -> View {
+        let front = unsafe { GetAncestor(GetForegroundWindow(), GA_ROOTOWNER) } == self.window.0;
+        View { front, covered: !front && is_covered(self.window.0) }
+    }
+
+    /// True when the page was told something else before.
+    pub fn is_news(&self, view: View) -> bool {
+        self.told.replace(Some(view)) != Some(view)
     }
 
     pub fn hwnd(&self) -> HWND {

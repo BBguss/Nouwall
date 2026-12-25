@@ -34,6 +34,7 @@ const PAGE: &[(&str, &str, &[u8])] = &[
     ("/ui/library.js", "text/javascript; charset=utf-8", include_bytes!("../assets/ui/library.js")),
     ("/ui/logic.js", "text/javascript; charset=utf-8", include_bytes!("../assets/ui/logic.js")),
     ("/ui/monitors.js", "text/javascript; charset=utf-8", include_bytes!("../assets/ui/monitors.js")),
+    ("/ui/pace.js", "text/javascript; charset=utf-8", include_bytes!("../assets/ui/pace.js")),
     ("/ui/page.js", "text/javascript; charset=utf-8", include_bytes!("../assets/ui/page.js")),
     ("/ui/performance.js", "text/javascript; charset=utf-8", include_bytes!("../assets/ui/performance.js")),
     ("/ui/playlists.js", "text/javascript; charset=utf-8", include_bytes!("../assets/ui/playlists.js")),

@@ -1,6 +1,7 @@
 // The settings page: loads the screens, keeps them up to date and handles navigation.
 import { $, $$, actions, applyStrings, busy, call, esc, icon, on, onFree, run, store, t, toast, ui } from './page.js';
 import { gate, replaced } from './logic.js';
+import { look } from './pace.js';
 import { forgetThumb, refreshPreview } from './preview.js';
 import { renderLibrary, select } from './library.js';
 import { renderHardware } from './hardware.js';
@@ -65,6 +66,8 @@ function showProblems() {
 
 /** Use a new state of the app. */
 function take(s) {
+  // Later changes of the window come as events; a state may have waited for a while.
+  if (!ui.state && s.page.window) look(s.page.window);
   // What was kept for a wallpaper must not reach a new one that got its id.
   if (ui.state) for (const id of replaced(ui.state.library, s.library)) { forgetThumb(id); forgetEdits(id); }
   ui.state = s;
@@ -73,6 +76,7 @@ function take(s) {
 const states = gate(() => !!ui.state && busy(), take, () => refresh().catch(() => {}));
 async function refresh() { states.offer(await call('state')); }
 on('state', states.offer);
+on('window', look);
 onFree(states.check);
 
 // ---------- navigation ----------

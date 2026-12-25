@@ -1,7 +1,8 @@
 // The Performance tab: what the engine measures about itself, once a second and
-// only while the tab can be seen.
+// only while somebody can look at the tab.
 import { CODECS, chartScale, kindOf, linePath, measured } from './logic.js';
 import { $, actions, busy, call, chip, entry, esc, icon, kindName, monitorName, redraw, screens, spanned, t, titleOf, tx, ui, warnLine } from './page.js';
+import { awake, onAwake } from './pace.js';
 
 const SECONDS = 60;
 let host = null, timer = 0;
@@ -11,7 +12,7 @@ let chosen = 0;               // monitor in the chart
 const history = new Map();    // points of the last minute, by monitor
 let hover = null;             // seconds ago the pointer or the arrow keys are at
 
-const visible = () => host && host.isConnected && ui.tab === 'hardware' && !document.hidden;
+const visible = () => host && host.isConnected && ui.tab === 'hardware' && awake();
 export function renderPerformance(el) {
   if (host !== el) {
     host = el;
@@ -42,7 +43,7 @@ async function tick() {
   }
   if (!busy()) draw();
 }
-document.addEventListener('visibilitychange', () => { if (visible() && !timer) tick(); });
+onAwake(() => { if (visible() && !timer) tick(); });
 
 const num = (n, digits = 1) => n.toLocaleString(ui.lang, { minimumFractionDigits: digits, maximumFractionDigits: digits });
 const mb = bytes => `${num(bytes / 1048576, 0)} MB`;
@@ -54,10 +55,17 @@ function kindText(m, e) {
 }
 const why = m => (m.paused === 'app' && m.showing && m.showing.paused_by ? t('perf.byApp', { program: m.showing.paused_by }) : t('pause.' + m.paused));
 
+const drawn = new WeakMap();
+/** Much of it stays the same from one second to the next. */
+function put(el, html) {
+  if (drawn.get(el) === html) return;
+  drawn.set(el, html);
+  redraw(el, html);
+}
 function draw() {
   if (chosen >= screens().length) chosen = 0;
-  redraw($('#perfNow', host), nowHtml());
-  redraw($('#perfWhy', host), whyHtml());
+  put($('#perfNow', host), nowHtml());
+  put($('#perfWhy', host), whyHtml());
   drawChart();
 }
 function row(m) {
@@ -104,13 +112,13 @@ function whyHtml() {
 // ---------- the chart ----------
 function drawChart() {
   const m = screens()[chosen], el = $('#perfChart', host);
-  if (!m) { el.innerHTML = ''; return; }
+  if (!m) return put(el, '');
   const e = entry(m.wallpaper), f = frames(chosen), all = history.get(chosen) || [], points = all.filter(p => p.ms !== null);
-  $('#perfHead', host).innerHTML = `<div class="panel-h"><div class="ico">${icon('clock')}</div><div class="t"><h2>${tx('perf.chart', { monitor: monitorName(m) })}</h2><p>${e ? esc(titleOf(e)) + ', ' : ''}${tx('perf.minute')}</p></div></div>`;
+  put($('#perfHead', host), `<div class="panel-h"><div class="ico">${icon('clock')}</div><div class="t"><h2>${tx('perf.chart', { monitor: monitorName(m) })}</h2><p>${e ? esc(titleOf(e)) + ', ' : ''}${tx('perf.minute')}</p></div></div>`);
   const none = m.paused ? ['pause', `${why(m)}. ${t('perf.none.paused')}`] : !e ? ['monitor', t('mon.noWallpaper')] : e.kind === 'web' ? ['globe', t('perf.none.web')] : f && !f.target_fps && !points.length ? ['image', t('perf.none.still')] : points.length < 2 ? ['clock', t('perf.wait')] : null;
-  if (none) { el.innerHTML = `<div class="empty">${icon(none[0])}<div>${esc(none[1])}</div></div>`; return; }
+  if (none) return put(el, `<div class="empty">${icon(none[0])}<div>${esc(none[1])}</div></div>`);
   let c = $('.chart', el);
-  if (!c) { el.innerHTML = '<div class="chart" tabindex="0" role="img"><svg aria-hidden="true"></svg><div class="tip" hidden></div></div>'; c = $('.chart', el); listen(c); }
+  if (!c) { el.innerHTML = '<div class="chart" tabindex="0" role="img"><svg aria-hidden="true"></svg><div class="tip" hidden></div></div>'; c = $('.chart', el); drawn.delete(el); listen(c); }
   const W = c.clientWidth || 400, H = 178, L = 52, R = 6, B = 22, T = 8, end = (last || points[points.length - 1]).at;
   const { max, lines, limit } = chartScale(points.map(p => p.ms), f && f.target_fps);
   const X = ago => L + (W - L - R) * (1 - ago / SECONDS), Y = ms => T + (H - T - B) * (1 - ms / max);

@@ -5,6 +5,7 @@ use nouwall_core::slideshow::list_images;
 use nouwall_core::{Plan, Source, Tune};
 
 use super::*;
+use crate::settings::View;
 use crate::ui_server;
 
 /// Shader files that may be handed to the program Windows opens them with.
@@ -26,12 +27,33 @@ impl App {
     /// What the screens show on top of the state of the engine.
     pub(in crate::app) fn page_state(&self) -> Value {
         let all = &self.hw.monitors;
-        let plan = |m| json!({ "plan": self.config.plan(m, all), "other_rules": self.config.rules_beside_plan(m, all) });
+        let monitor = |m: &MonitorInfo| {
+            json!({
+                "plan": self.config.plan(m, all),
+                "other_rules": self.config.rules_beside_plan(m, all),
+            })
+        };
         json!({
-            "monitors": all.iter().map(plan).collect::<Vec<_>>(),
+            "window": self.view(),
+            "monitors": all.iter().map(monitor).collect::<Vec<_>>(),
             "windows_theme": environment::theme(),
             "hotkey_problems": self.features.hotkey_problems(),
         })
+    }
+
+    fn view(&self) -> Option<View> {
+        let mut view = self.settings.as_ref()?.view();
+        view.covered |= self.locked || self.display_off;
+        Some(view)
+    }
+
+    /// Tell the page when its window goes behind others and comes back, so that
+    /// nothing moves on it while nobody looks.
+    pub(super) fn tell_view(&self) {
+        let news = self.view().filter(|v| self.settings.as_ref().is_some_and(|s| s.is_news(*v)));
+        if let Some(view) = news {
+            self.emit("window", &json!(view));
+        }
     }
 
     /// Whether the settings window opens with light colours.

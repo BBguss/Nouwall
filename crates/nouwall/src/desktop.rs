@@ -271,7 +271,7 @@ pub fn is_cloaked(hwnd: HWND) -> bool {
 
 /// Overlays (recorders, chat, screen tools) often span a whole monitor while
 /// being invisible; none of them hides the wallpaper.
-fn is_see_through(hwnd: HWND) -> bool {
+pub fn is_see_through(hwnd: HWND) -> bool {
     unsafe {
         let ex = WINDOW_EX_STYLE(GetWindowLongPtrW(hwnd, GWL_EXSTYLE) as u32);
         let skip = WS_EX_TRANSPARENT | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_NOREDIRECTIONBITMAP;

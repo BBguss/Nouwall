@@ -1,7 +1,8 @@
 // The live preview on the Library screen and the small pictures in the lists.
-// Nothing runs while the window is hidden or another screen is open.
+// Nothing runs while nobody can look at the window or another screen is open.
 import { clamp, cssFilter, kindOf, moved, place, renderSize, shownAdjust } from './logic.js';
 import { $, $$, KIND_ICON, call, chip, entry, esc, icon, libUrl, quiet, t, titleOf, ui } from './page.js';
+import { awake, frames, onAwake, touch } from './pace.js';
 
 // ---------- shaders (WebGL2 for GLSL, WebGPU for WGSL) ----------
 const GLSL_HEAD = `#version 300 es
@@ -185,7 +186,8 @@ async function shaderView(canvas, e) {
 }
 
 // ---------- stage ----------
-/** What is on the stage; null while nothing runs. */
+const FPS = 30;
+/** What is on the stage; null while it is empty. */
 let live = null;
 let wanted = null;      // { e, draft, monitor } as last asked for
 let onStage = true;     // the stage is scrolled into view
@@ -193,14 +195,14 @@ const vp = () => $('#viewport');
 const visible = () => !document.hidden && onStage && ui.tab === 'library';
 
 const message = (ic, text) => `<div class="vp-msg">${icon(ic)}<div>${esc(text)}</div></div>`;
-const badges = () => `<div class="vp-badges">${chip(t('lib.live'), '', 'live')}<span class="chip" id="vpRes"></span></div>`;
+const badges = () => '<div class="vp-badges"><span class="chip" id="vpLive"></span><span class="chip" id="vpRes"></span></div>';
 
 function stop() {
   if (!live) return;
   const old = live;
   live = null;
   old.over = true;
-  cancelAnimationFrame(old.raf);
+  old.halt?.();
   clearTimeout(old.wait);
   old.view?.free();
   $$('video', vp()).forEach(v => { v.removeAttribute('src'); v.load(); });
@@ -212,9 +214,12 @@ const filesOf = e => JSON.stringify([e.channels, e.reloaded, e.added]);
 export function showPreview(e, draft, monitor) {
   const same = live && live.id === e.id && live.entry === e.entry && live.kind === kindOf(e), again = same && live.files === filesOf(e);
   // The shader was edited.
-  if (same && !again) forgetThumb(e.id);
+  const edited = same && !again;
+  if (edited) forgetThumb(e.id);
   wanted = { e, draft, monitor };
   if (again && live.subfolders === draft.slideshow?.subfolders) { live.e = e; update(); } else restart();
+  // The program it was edited with is in front, and this window next to it.
+  if (edited) touch();
 }
 export function clearPreview() { wanted = null; stop(); vp().innerHTML = message('layers', t('lib.pick')); }
 /** Start or stop after the window, the screen or the wallpaper file changed. */
@@ -229,19 +234,20 @@ export function refreshPreview() {
 function fail(l, ic, text) {
   if (l.over) return;
   l.view?.free(); l.view = null;
+  l.halt?.(); l.halt = null;
   vp().innerHTML = message(ic, text) + badges();
   update();
 }
 
 function start(e) {
-  const l = live = { e, id: e.id, entry: e.entry, kind: kindOf(e), files: filesOf(e), raf: 0, t0: performance.now(), over: false, picture: 0, values: '', subfolders: wanted.draft.slideshow?.subfolders };
+  const l = live = { e, id: e.id, entry: e.entry, kind: kindOf(e), files: filesOf(e), halt: null, time: 0, frame: 0, over: false, picture: 0, values: '', subfolders: wanted.draft.slideshow?.subfolders };
   const box = vp();
   box.innerHTML = badges();
   if (e.kind === 'video') {
     const v = l.el = document.createElement('video');
     v.muted = true; v.loop = true; v.playsInline = true; v.preload = 'auto'; v.src = libUrl(e);
     v.onerror = () => fail(l, 'film', t('lib.noVideo'));
-    v.onloadedmetadata = () => { update(); if (!quiet.matches) v.play().catch(() => {}); };
+    v.onloadedmetadata = update;
     box.prepend(v);
   } else if (e.kind === 'shader') {
     const c = l.el = document.createElement('canvas');
@@ -250,7 +256,7 @@ function start(e) {
       if (l.over) return view.free();
       l.view = view;
       await loadShader(l);
-      if (!l.over) loop(l);
+      if (!l.over) go(l);
     }).catch(err => fail(l, 'sparkles', t('lib.noPreview', { msg: err.message })));
   } else if (e.kind === 'image') {
     const i = l.el = document.createElement('img');
@@ -259,6 +265,9 @@ function start(e) {
     box.prepend(i);
     if (e.slideshow) pictures(e, l.subfolders).then(p => { l.pictures = p; if (!l.over) { p.files.length ? showPicture(l.picture) : fail(l, 'images', t('slides.none')); } }).catch(err => fail(l, 'images', err.message));
     else i.src = libUrl(e);
+  } else if (!awake()) {
+    // Nothing can hold a page still from outside, so it is taken away.
+    box.innerHTML = message('pause', t('lib.resting')) + badges();
   } else {
     const f = l.el = document.createElement('iframe');
     // Opaque origin: a wallpaper page must not reach window.ipc of the settings UI.
@@ -276,40 +285,40 @@ async function loadShader(l) {
   l.values = values;
   await l.view.load(await shaderSource(l.e, JSON.parse(values)));
 }
-/** Frames for what moves: a shader, a picture with a slow movement, a trimmed video. */
-function loop(l) {
-  cancelAnimationFrame(l.raf);
-  let last = 0, frame = 0;
-  const step = now => {
-    if (l.over) return;
-    const fps = Math.min(30, ui.state.tier.budget.shader_fps || 30);
-    if (now - last >= 1000 / fps - 4) { last = now; drawFrame(l, frame++); }
-    if (moves(l)) l.raf = requestAnimationFrame(step);
-  };
-  step(performance.now());
+/** Whether this kind of wallpaper moves at all. */
+const canMove = l => !quiet.matches && (l.e.kind !== 'image' || wanted.draft.motion.style !== 'none');
+/** Whether the page has to draw it again and again. A video or a web page does that by itself. */
+const needsFrames = l => awake() && canMove(l) && (l.e.kind === 'image' || !!l.view);
+/** Draw what is on the stage: once, or from now on, or no longer. The time of a wallpaper stands still in between. */
+function go(l) {
+  if (!needsFrames(l)) { l.halt?.(); l.halt = null; return drawFrame(l); }
+  if (l.halt) return;
+  const began = performance.now() - l.time * 1000;
+  l.halt = frames(() => { l.time = (performance.now() - began) / 1000; drawFrame(l); }, Math.min(FPS, ui.state.tier.budget.shader_fps || FPS));
 }
-const moves = l => !quiet.matches && (l.kind === 'shader' ? !!l.view : l.el instanceof HTMLImageElement && wanted.draft.motion.style !== 'none');
-function drawFrame(l, frame) {
-  const time = quiet.matches ? 0 : (performance.now() - l.t0) / 1000;
-  if (l.kind !== 'shader') return position(l, time);
+function drawFrame(l) {
+  if (l.kind !== 'shader') return position(l);
   if (!l.view) return;
   const c = l.el, r = c.getBoundingClientRect(), dpr = Math.min(devicePixelRatio || 1, 2), s = shaderScale(wanted.draft, wanted.monitor);
   const w = Math.max(1, Math.round(r.width * dpr * s)), h = Math.max(1, Math.round(r.height * dpr * s));
   if (c.width !== w || c.height !== h) { c.width = w; c.height = h; }
-  l.view.draw(w, h, time + 4, frame);
+  l.view.draw(w, h, l.time + 4, l.frame++);
 }
 export function shaderScale(draft, monitor) {
   return draft.display.resolution ? clamp(draft.display.resolution / monitor.height, 0.1, 1) : ui.state.tier.budget.render_scale;
 }
 
 /** Put the picture where the desktop would put it. */
-function position(l, time = 0) {
+function position(l) {
   const { draft, monitor: m } = wanted, el = l.el, k = (vp().clientWidth || 1) / m.width;
   const [w, h] = [el.videoWidth || el.naturalWidth, el.videoHeight || el.naturalHeight];
   if (!w) return;
-  const d = l.e.kind === 'image' && time ? moved(draft.motion, draft.display, time) : draft.display;
-  const r = place(d, w, h, m.width, m.height);
+  const at = d => place(d, w, h, m.width, m.height), r = at(draft.display), moves = l.e.kind === 'image' && canMove(l);
   Object.assign(el.style, { left: r.x * k + 'px', top: r.y * k + 'px', width: r.w * k + 'px', height: r.h * k + 'px' });
+  // Shifting a finished picture is cheap; with another size it would be drawn again for every frame.
+  const now = moves ? at(moved(draft.motion, draft.display, l.time)) : r;
+  el.style.willChange = moves ? 'transform' : '';
+  el.style.transform = moves ? `translate(${(now.x - r.x) * k}px, ${(now.y - r.y) * k}px) scale(${now.w / r.w}, ${now.h / r.h})` : '';
 }
 
 /** Take over the settings that changed. */
@@ -328,7 +337,11 @@ function update() {
       badge.textContent = t('lib.render', { w, h });
     }
   }
-  const l = live;
+  const l = live, rests = l && canMove(l) && !awake();
+  if (badge) {
+    $('#vpLive').textContent = t(rests ? 'lib.paused' : 'lib.live');
+    $('#vpLive').classList.toggle('live', !rests);
+  }
   if (!l || !l.el || !l.el.isConnected) return;
   if (e.can_adjust) l.el.style.filter = cssFilter(shownAdjust(e, draft.adjust), box.clientHeight);
   if (l.kind === 'web') {
@@ -338,11 +351,11 @@ function update() {
     if (l.view && JSON.stringify(draft.values) !== l.values) {
       clearTimeout(l.wait);
       // A slider sends many values; compile when it rests for a moment.
-      l.wait = setTimeout(() => loadShader(l).then(() => { if (!l.over && !moves(l)) drawFrame(l, 0); }).catch(err => fail(l, 'sparkles', t('lib.noPreview', { msg: err.message }))), 120);
-    } else if (l.view && !moves(l)) drawFrame(l, 0);
+      l.wait = setTimeout(() => loadShader(l).then(() => { if (!l.over) go(l); }).catch(err => fail(l, 'sparkles', t('lib.noPreview', { msg: err.message }))), 120);
+    } else go(l);
   } else {
     if (l.kind === 'video') playPart(l);
-    if (moves(l)) loop(l); else position(l);
+    go(l);
   }
 }
 
@@ -357,6 +370,7 @@ function playPart(l) {
   const end = () => wanted.draft.playback.end ?? v.duration;
   const inside = () => { const q = wanted.draft.playback; if (v.currentTime < q.start - 0.25 || v.currentTime > end() - 0.02) v.currentTime = q.start; };
   if (v.readyState) inside();
+  if (!awake()) v.pause(); else if (v.readyState && v.paused && !quiet.matches) v.play().catch(() => {});
   if (!v.ontimeupdate) v.ontimeupdate = () => { if (l.over) return; if (!v.seeking) inside(); onTime(v.currentTime); };
 }
 export function seek(s) { if (live && live.kind === 'video' && live.el.readyState) live.el.currentTime = s; }
@@ -381,6 +395,8 @@ export function showPicture(n) {
 
 // ---------- when to run ----------
 document.addEventListener('visibilitychange', () => { refreshPreview(); pumpThumbs(); });
+// The last frame stays, except of a web page.
+onAwake(() => { if (live?.kind === 'web') restart(); else refreshPreview(); });
 quiet.addEventListener('change', restart);
 new ResizeObserver(() => { if (live) update(); }).observe($('#viewport').parentElement);
 new IntersectionObserver(list => { onStage = list[list.length - 1].isIntersecting; refreshPreview(); }, { root: $('#content') }).observe($('#viewport').parentElement);

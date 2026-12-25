@@ -1,6 +1,7 @@
 // The Playlists screen: what each monitor shows and when it changes.
 import { EVERY, KINDS, bySlot, clamp, dayParts, editable, freeTime, hhmm, kindOf, minutes, moveItem, planOf, withItem, withKind } from './logic.js';
 import { $, $$, KIND_ICON, actions, call, chip, dialog, emptyHtml, entry, esc, icon, kindName, monitorName, openMenu, redraw, run, screens, segHtml, setRangeFill, settingRow, switchHtml, t, titleOf, toast, tx, ui, wallpaperOptions } from './page.js';
+import { awake, onAwake } from './pace.js';
 import { backAttr, thumbHtml } from './preview.js';
 
 let shown = 0;                // index of the monitor on the screen
@@ -22,6 +23,7 @@ export function renderPlaylists() {
     <div class="pl-grid"><div class="panel" id="plMain">${mainHtml()}</div><div class="stack pl-side"><div class="panel">${whenHtml()}</div><div class="panel stage">${nowHtml()}</div></div></div>`);
   const fade = $('[data-pl="fade_seconds"]', box);
   if (fade) setRangeFill(fade);
+  followClock();
 }
 
 // ---------- the list ----------
@@ -232,4 +234,10 @@ box.addEventListener('pointerdown', ev => {
   };
 });
 // The mark for "now" and the row it belongs to move with the clock.
-setInterval(() => { if (ui.tab === 'playlists' && !document.hidden && ui.state && plan().kind === 'time' && !box.contains(document.activeElement)) renderPlaylists(); }, 60000);
+let minute = 0;
+const showsNow = () => ui.tab === 'playlists' && !!ui.state && plan().kind === 'time' && awake();
+function followClock() {
+  clearTimeout(minute);
+  if (showsNow()) minute = setTimeout(() => { if (box.contains(document.activeElement)) followClock(); else if (showsNow()) renderPlaylists(); }, 60000);
+}
+onAwake(() => { if (showsNow() && !box.contains(document.activeElement)) renderPlaylists(); else followClock(); });
