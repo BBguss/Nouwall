@@ -98,7 +98,9 @@ Tier GPU Anda keliru? [Kirim laporan hardware](https://github.com/BBguss/Nouwall
 ```text
 nouwallctl status [--json]           isi tiap monitor, dan alasan bila dijeda
 nouwallctl probe [--json]            hardware, tier, dan kemampuan decode
-nouwallctl settings | pause | resume | toggle | reload | quit
+nouwallctl settings [library|playlists|monitors|hardware|settings|about]
+nouwallctl settings library <id>     buka jendela pengaturan dengan wallpaper ini terpilih
+nouwallctl pause | resume | toggle | reload | quit
 
 nouwallctl list [--search TEKS] [--tag TAG] [--kind JENIS] [--favourites] [--sort URUTAN] [--reverse] [--json]
 nouwallctl apply <id> [--monitor N] [--force]

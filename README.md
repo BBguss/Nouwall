@@ -405,6 +405,22 @@ Shadertoy shaders that use `mainImage`, the standard uniforms and picture channe
 Wallpaper Engine scene files are not supported. Their video and web wallpapers can usually be imported directly.
 </details>
 
+<details>
+<summary><b>Why does a wallpaper show only a plain colour after a power cut?</b></summary>
+
+nouwall does not start a wallpaper again by itself when it ended while that wallpaper was starting for the first time, because the wallpaper may be the reason.
+It cannot tell a crash from a power cut or from being ended in the Task Manager, so a good wallpaper can be held back too.
+Select it in the library and choose **Try again**, or apply it again.
+</details>
+
+<details>
+<summary><b>Why was the last picture not kept when I quit?</b></summary>
+
+**Keep the last picture** first makes a copy of your own Windows wallpaper, so that it can be put back.
+When that file is on a network drive that does not answer, nouwall stops waiting after a few seconds and closes, and the last picture may not be kept.
+A Windows wallpaper on a local drive avoids this.
+</details>
+
 ## Contributing
 
 Bug reports, GPU profiles, wallpapers, translations and code are all welcome.
