@@ -1347,7 +1347,11 @@ impl App {
     fn ipc_command(&mut self, cmd: &str, args: &Value) -> Result<Value, String> {
         let str_arg = |k: &str| args.get(k).and_then(Value::as_str).unwrap_or("").to_string();
         match cmd {
-            "state" => Ok(self.state()),
+            "state" => {
+                let mut state = self.state();
+                state["open"] = json!(self.features.place.take());
+                Ok(state)
+            }
             "apply" => {
                 let force = args.get("force").and_then(Value::as_bool).unwrap_or(false);
                 self.apply(&str_arg("id"), Self::parse_target(args), force)
@@ -1429,7 +1433,7 @@ impl App {
         log::info!("command: {cmd}");
         let mut parts = cmd.split_whitespace();
         match parts.next().unwrap_or("") {
-            "settings" => self.open_settings(),
+            "settings" => self.open_place(cmd.split_once(' ').map_or("", |(_, place)| place)),
             "pause" => self.set_user_paused(true),
             "resume" => self.set_user_paused(false),
             "toggle" => self.set_user_paused(!self.user_paused),

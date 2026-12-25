@@ -1,5 +1,5 @@
 // The settings page: loads the screens, keeps them up to date and handles navigation.
-import { $, $$, actions, applyStrings, busy, call, esc, icon, on, onFree, run, store, t, toast, ui } from './page.js';
+import { $, $$, actions, applyStrings, busy, call, entry, esc, icon, on, onFree, run, store, t, toast, ui } from './page.js';
 import { gate, replaced } from './logic.js';
 import { look } from './pace.js';
 import { forgetThumb, refreshPreview } from './preview.js';
@@ -71,12 +71,13 @@ function take(s) {
   // What was kept for a wallpaper must not reach a new one that got its id.
   if (ui.state) for (const id of replaced(ui.state.library, s.library)) { forgetThumb(id); forgetEdits(id); }
   ui.state = s;
-  render();
+  if (s.open) goTo(s.open); else render();
 }
 const states = gate(() => !!ui.state && busy(), take, () => refresh().catch(() => {}));
 async function refresh() { states.offer(await call('state')); }
 on('state', states.offer);
 on('window', look);
+on('open', place => { if (ui.state) goTo(place); });
 onFree(states.check);
 
 // ---------- navigation ----------
@@ -91,6 +92,11 @@ function showTab(tab) {
   refreshPreview();
   // Renderer status changes without a state event (loading -> playing); fetch a fresh copy.
   if (tab === 'monitors' && ui.state) refresh().catch(() => {});
+}
+/** Where `nouwallctl settings` was told to go. */
+function goTo({ screen, wallpaper }) {
+  showTab(screen);
+  if (entry(wallpaper)) select(wallpaper);
 }
 Object.assign(actions, {
   tab(b) { showTab(b.dataset.tab); },

@@ -7,6 +7,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
 use nouwall_core::package::title_from;
+use nouwall_core::place::Place;
 use nouwall_core::shader_job::Answer;
 use nouwall_core::shader_source::reads_audio_levels;
 use nouwall_core::watch::Watch;
@@ -46,6 +47,8 @@ pub(super) struct Features {
     edits: u64,
     /// Set to stop the import or export that is running.
     job: Option<Arc<AtomicBool>>,
+    /// Where the settings page goes when it asks for the state the first time.
+    pub(super) place: Option<Place>,
 }
 
 /// What the settings page needs to know about a shader, from its files.
