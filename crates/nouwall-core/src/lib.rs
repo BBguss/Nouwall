@@ -2,6 +2,7 @@
 //! hardware tier classification, warning policy, pause decisions and the
 //! frame-time governor. Everything here is pure and unit-tested on any OS.
 
+pub mod autostart;
 pub mod config;
 pub mod config_file;
 pub mod display;

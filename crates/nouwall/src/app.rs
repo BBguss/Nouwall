@@ -274,6 +274,7 @@ impl App {
         };
         let library = commands::library();
         library.clean_up(LEFTOVER_AGE);
+        autostart::repair();
         let changed = builtin::install(&library, &mut config) | config.bind_monitors(&hw.monitors);
         // Never write over a file that could not be read.
         if changed && config_error.is_none() {
