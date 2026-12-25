@@ -4,6 +4,7 @@
 
 pub mod adjust;
 pub mod app_rules;
+pub mod blur;
 pub mod autostart;
 pub mod cache;
 pub mod channels;

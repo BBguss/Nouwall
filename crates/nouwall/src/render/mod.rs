@@ -1,13 +1,16 @@
 //! Wallpaper renderers. Each host window owns one renderer; the app loop calls
 //! `frame` whenever the renderer's deadline passes.
 
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use nouwall_core::stats::FrameStats;
-use nouwall_core::{Display, Kind, Manifest};
+use nouwall_core::{Adjust, Display, Kind, Manifest, Step};
 
+pub mod blur;
+pub mod channels;
 pub mod gpu;
 pub mod hlsl;
+pub mod image;
 pub mod shader;
 pub mod solid;
 pub mod still;
@@ -41,6 +44,8 @@ pub trait Renderer {
     /// when nothing will change by itself: the renderer is paused, shows a still
     /// picture or drives itself (web).
     fn frame(&mut self, now: Instant) -> Option<Instant>;
+    /// The window lost the picture: hand it the last one again.
+    fn show_again(&self) {}
     /// Short human-readable status for the settings window.
     fn status(&self) -> String;
     /// Take new settings without restarting. The app calls `frame` once after this.
@@ -52,6 +57,10 @@ pub trait Renderer {
     /// cover, such as the parameters of a shader. The app calls `frame` once
     /// after this.
     fn set_manifest(&mut self, _manifest: &Manifest) {}
+    /// Show the next or previous picture of a slideshow. False when this is none.
+    fn step(&mut self, _step: Step) -> bool {
+        false
+    }
     /// Problems that appear after the start.
     fn health(&self) -> Health {
         Health::Ok
@@ -82,6 +91,8 @@ pub struct RenderOptions {
     pub monitor_y: i32,
     /// Main memory is short: do without what can be loaded again.
     pub save_memory: bool,
-    /// Colour adjustment of the finished picture, see `Extras::adjust`.
-    pub adjust: [f32; 4],
+    /// Colours and blur of the finished picture.
+    pub adjust: Adjust,
+    /// How long one picture takes to turn into the next; zero for no fade.
+    pub fade: Duration,
 }

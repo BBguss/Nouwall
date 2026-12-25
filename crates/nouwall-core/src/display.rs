@@ -69,6 +69,16 @@ pub struct Placement {
     pub dst: NormRect,
 }
 
+impl Placement {
+    /// Where a point of the monitor lies in the source, both as fractions:
+    /// `source = [0], [1] + monitor * [2], [3]`. Beyond 0 and 1 are the bars.
+    pub fn map(&self) -> [f32; 4] {
+        let (s, d) = (self.src, self.dst);
+        let (x, y) = ((s.right - s.left) / (d.right - d.left), (s.bottom - s.top) / (d.bottom - d.top));
+        [s.left - d.left * x, s.top - d.top * y, x, y]
+    }
+}
+
 impl Display {
     pub fn is_default(&self) -> bool {
         *self == Display::default()
@@ -145,6 +155,22 @@ mod tests {
         assert!(close(p.src.left, 0.25) && close(p.src.right, 0.75));
         assert!(close(p.src.top, 0.0) && close(p.src.bottom, 1.0));
         assert!(p.dst.is_full());
+    }
+
+    #[test]
+    fn map_leads_from_the_monitor_into_the_source() {
+        let at = |d: Display, source, monitor, x: f32, y: f32| {
+            let m = Display::place(&d, source, monitor).unwrap().map();
+            (m[0] + x * m[2], m[1] + y * m[3])
+        };
+        // Cropped left and right.
+        let (x, y) = at(Display::default(), (3840, 1080), (1920, 1080), 1.0, 0.5);
+        assert!(close(x, 0.75) && close(y, 0.5));
+        // Bars above and below: the edge of the monitor is outside the source.
+        let d = Display { fit: Fit::Contain, ..Display::default() };
+        let (x, y) = at(d, (1920, 1080), (1920, 1200), 0.25, 0.0);
+        assert!(close(x, 0.25) && y < -0.05);
+        assert!(close(at(d, (1920, 1080), (1920, 1200), 0.0, 0.05).1, 0.0));
     }
 
     #[test]

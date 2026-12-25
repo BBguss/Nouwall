@@ -207,6 +207,39 @@ impl VideoPacer {
     }
 }
 
+/// Time a wallpaper was visible: stands still during a pause.
+#[derive(Debug)]
+pub struct PlayClock {
+    start: Instant,
+    paused_at: Option<Instant>,
+    lost: Duration,
+}
+
+impl PlayClock {
+    pub fn new(now: Instant) -> Self {
+        Self { start: now, paused_at: None, lost: Duration::ZERO }
+    }
+
+    pub fn set_paused(&mut self, now: Instant, paused: bool) {
+        match (paused, self.paused_at) {
+            (true, None) => self.paused_at = Some(now),
+            (false, Some(at)) => {
+                self.lost += now.saturating_duration_since(at);
+                self.paused_at = None;
+            }
+            _ => {}
+        }
+    }
+
+    pub fn is_paused(&self) -> bool {
+        self.paused_at.is_some()
+    }
+
+    pub fn elapsed(&self, now: Instant) -> Duration {
+        self.paused_at.unwrap_or(now).saturating_duration_since(self.start).saturating_sub(self.lost)
+    }
+}
+
 /// Shadertoy's `iDate`: year, month counted from 0, day of the month counted
 /// from 1, and seconds since local midnight. `month` is 1 to 12.
 pub fn shader_date(year: u16, month: u16, day: u16, since_midnight: Duration) -> [f32; 4] {
@@ -218,6 +251,20 @@ mod tests {
     use super::*;
 
     const SEC: Duration = Duration::from_secs(1);
+
+    #[test]
+    fn the_play_clock_stands_still_during_a_pause() {
+        let t = Instant::now();
+        let mut c = PlayClock::new(t);
+        assert_eq!(c.elapsed(t + 5 * SEC), 5 * SEC);
+        c.set_paused(t + 5 * SEC, true);
+        c.set_paused(t + 8 * SEC, true);
+        assert!(c.is_paused());
+        assert_eq!(c.elapsed(t + 60 * SEC), 5 * SEC);
+        c.set_paused(t + 60 * SEC, false);
+        c.set_paused(t + 61 * SEC, false);
+        assert_eq!(c.elapsed(t + 62 * SEC), 7 * SEC);
+    }
 
     /// Follow a video for some seconds. Returns looks per frame, frames missed
     /// and the longest delay after a frame appeared.

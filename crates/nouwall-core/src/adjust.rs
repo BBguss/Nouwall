@@ -15,7 +15,7 @@ pub struct Adjust {
     pub saturation: f32,
     /// 0.0 = off, 0.9 = nearly black.
     pub dim: f32,
-    /// Blur radius in percent of the monitor height, up to 5.
+    /// Blur as standard deviation in percent of the monitor height, up to 5.
     pub blur: f32,
 }
 
@@ -57,16 +57,6 @@ impl Adjust {
         [a.brightness, a.contrast, a.saturation, 1.0 - a.dim]
     }
 
-    /// Blur radius in pixels on a surface of `height` pixels; 0 = no blur pass.
-    pub fn blur_px(self, height: u32) -> f32 {
-        let px = self.sanitized().blur / 100.0 * height as f32;
-        if px < 0.5 {
-            0.0
-        } else {
-            px
-        }
-    }
-
     /// Value for the CSS `filter` property, `"none"` when nothing changes.
     pub fn css_filter(self) -> String {
         let a = self.sanitized();
@@ -103,7 +93,6 @@ mod tests {
     fn default_changes_nothing() {
         let a = Adjust::default();
         assert_eq!(a.css_filter(), "none");
-        assert_eq!(a.blur_px(1080), 0.0);
         for (x, y) in a.apply([0.2, 0.5, 0.9]).iter().zip([0.2, 0.5, 0.9]) {
             assert!((x - y).abs() < 1e-5);
         }
@@ -129,7 +118,6 @@ mod tests {
     fn css_lists_only_what_changed() {
         let a = Adjust { brightness: 1.2, dim: 0.25, blur: 1.0, ..Default::default() };
         assert_eq!(a.css_filter(), "brightness(1.200) brightness(0.750) blur(1.000vh)");
-        assert!((a.blur_px(1080) - 10.8).abs() < 1e-3);
         assert!(!Adjust::supported(Kind::Video) && Adjust::supported(Kind::Web));
     }
 }

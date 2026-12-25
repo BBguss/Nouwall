@@ -17,7 +17,8 @@ use std::time::{Duration, Instant};
 use nouwall_core::policy::missing_decoder;
 use nouwall_core::stats::{FrameMeter, FrameStats};
 use nouwall_core::timing::VideoPacer;
-use nouwall_core::{tr, Codec, Display, Kind, VideoMeta};
+use nouwall_core::playback::{Playback, Trim};
+use nouwall_core::{tr, Codec, Display, Kind, Manifest, VideoMeta};
 use windows::core::{implement, Error, Interface, Result, BSTR, HRESULT};
 use windows::Win32::Foundation::{E_FAIL, HWND, RECT, S_OK};
 use windows::Win32::Media::MediaFoundation::*;
@@ -119,6 +120,21 @@ impl Engine {
         let p = unsafe { self.engine.GetCurrentTime() };
         if p.is_finite() { p.max(0.0) } else { 0.0 }
     }
+
+    /// Whether it plays what the user cut off.
+    fn cut_off(&self, trim: &Trim, pacer: &VideoPacer, speed: f64) -> bool {
+        let frame = pacer.period().as_secs_f64() * speed;
+        trim.wants_restart(self.position(), frame) && !unsafe { self.engine.IsSeeking() }.as_bool()
+    }
+
+    /// The file is open: decide where to begin. False for the very beginning.
+    fn starts_later(&self, playback: &Playback, position: &mut f64) -> bool {
+        let trim = playback.trim(unsafe { self.engine.GetDuration() });
+        if trim.wants_restart(*position, 0.0) {
+            *position = trim.start;
+        }
+        *position > 0.0
+    }
 }
 
 impl Drop for Engine {
@@ -166,6 +182,9 @@ struct State {
     /// Where to go on when the file is opened again, in seconds.
     position: f64,
     pacer: VideoPacer,
+    playback: Playback,
+    /// What `playback` means for this file, once its length is known.
+    trim: Trim,
     next: Instant,
     /// Counts frames; 0 means that this decoder has not delivered any.
     frame: u64,
@@ -194,6 +213,8 @@ impl Stream {
             playing: false,
             position: 0.0,
             pacer: VideoPacer::new(fps),
+            playback: Playback::default(),
+            trim: Playback::default().trim(f64::NAN),
             next: Instant::now(),
             frame: 0,
             size: (0, 0),
@@ -223,6 +244,15 @@ impl Stream {
         let mut s = self.state.borrow_mut();
         s.sound = (mute, f64::from(volume.clamp(0.0, 1.0)));
         self.settle(&mut s);
+    }
+
+    /// Speed and the part to play. Takes effect at once, on every monitor.
+    fn set_playback(&self, playback: Playback) {
+        let mut s = self.state.borrow_mut();
+        if s.playback != playback {
+            s.playback = playback;
+            self.settle(&mut s);
+        }
     }
 
     /// Make the decoder do what the monitors need.
@@ -262,6 +292,14 @@ impl Stream {
         unsafe {
             let _ = e.engine.SetMuted(s.sound.0 || wish != Wish::Play);
             let _ = e.engine.SetVolume(s.sound.1);
+            s.trim = s.playback.trim(e.engine.GetDuration());
+            let speed = s.playback.speed();
+            if e.engine.GetPlaybackRate() != speed {
+                if let Err(e) = e.engine.SetPlaybackRate(speed) {
+                    log::warn!("video speed: {e}");
+                }
+            }
+            s.pacer.set_rate(speed);
             if play != s.playing {
                 let changed = if play { e.engine.Play() } else { e.engine.Pause() };
                 if let Err(e) = changed {
@@ -295,7 +333,7 @@ impl Stream {
             Stage::Loading if !e.signals.loaded.load(Ordering::Acquire) => {
                 s.next = now + LOAD_POLL;
             }
-            Stage::Loading if s.position > 0.0 && unsafe { e.engine.SetCurrentTime(s.position) }.is_ok() => {
+            Stage::Loading if e.starts_later(&s.playback, &mut s.position) && unsafe { e.engine.SetCurrentTime(s.position) }.is_ok() => {
                 s.stage = Stage::Seeking { until: now + SEEK_LIMIT };
                 s.next = now + LOAD_POLL;
             }
@@ -307,6 +345,14 @@ impl Stream {
                 self.settle(s);
             }
             Stage::Running if !s.playing => return None,
+            Stage::Running if e.cut_off(&s.trim, &s.pacer, s.playback.speed()) => {
+                // The last picture stays until the first one of the part is there.
+                if let Err(e) = unsafe { e.engine.SetCurrentTime(s.trim.start) } {
+                    log::warn!("video loop: {e}");
+                    s.trim.whole = true;
+                }
+                s.next = now + LOAD_POLL;
+            }
             Stage::Running => match (e.new_frame(), e.size()) {
                 (Some(time), Some(size)) => {
                     s.frame += 1;
@@ -406,8 +452,9 @@ pub struct VideoRenderer {
 }
 
 impl VideoRenderer {
-    pub fn new(stream: Rc<Stream>, hwnd: HWND, size: (u32, u32), display: Display, opts: RenderOptions) -> Result<Self> {
-        let display = display.sanitized();
+    pub fn new(stream: Rc<Stream>, hwnd: HWND, size: (u32, u32), manifest: &Manifest, opts: RenderOptions) -> Result<Self> {
+        let display = manifest.display.sanitized();
+        stream.set_playback(manifest.playback);
         let surface = Surface::new(&stream.gpu, hwnd, display.render_size(size))?;
         let view = stream.join();
         stream.set_sound(opts.mute, opts.volume);
@@ -486,6 +533,10 @@ impl Renderer for VideoRenderer {
         next
     }
 
+    fn show_again(&self) {
+        let _ = self.surface.present();
+    }
+
     fn status(&self) -> String {
         if let Health::Failed(e) = self.stream.health() {
             tr!("error: {e}", "galat: {e}")
@@ -502,6 +553,10 @@ impl Renderer for VideoRenderer {
     fn set_display(&mut self, display: &Display, _opts: &RenderOptions) {
         self.display = display.sanitized();
         self.redraw();
+    }
+
+    fn set_manifest(&mut self, manifest: &Manifest) {
+        self.stream.set_playback(manifest.playback);
     }
 
     fn update(&mut self, opts: &RenderOptions) {

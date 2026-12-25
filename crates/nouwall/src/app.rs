@@ -8,10 +8,12 @@ use std::rc::Rc;
 use std::sync::mpsc;
 use std::time::{Duration, Instant, SystemTime};
 
+use nouwall_core::fade::{duration as fade_time, SECONDS as FADE_SECONDS};
 use nouwall_core::hardware::unchanged_monitors;
 use nouwall_core::memory::MemoryGuard;
 use nouwall_core::pause::{self, PauseInputs};
-use nouwall_core::stats::{Rate, Stats};
+use nouwall_core::span;
+use nouwall_core::stats::{CpuLoad, Rate, Stats};
 use nouwall_core::tier::effective_shader_fps;
 use nouwall_core::timing::{Debounce, DeviceLoss, Recovery};
 use nouwall_core::update::Version;
@@ -19,7 +21,7 @@ use nouwall_core::{
     Codec, Config, ConfigError, Display, Entry, GeneralSettings, HardwareInfo, Kind, Library, Manifest, MonitorInfo, MonitorTarget,
     PauseReason, PowerSource, Profiles, Severity, TierReport,
 };
-use nouwall_core::{i18n, tr};
+use nouwall_core::{channels, i18n, tr};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use windows::core::w;
@@ -38,6 +40,7 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 use wry::WebContext;
 
 use crate::render::gpu::GpuPool;
+use crate::render::image::{self, ImageRenderer};
 use crate::render::shader::{ShaderRenderer, Source};
 use crate::render::solid::Solid;
 use crate::render::video::{VideoPool, VideoRenderer};
@@ -50,7 +53,9 @@ use crate::util::{hstring, lower_priority, Hwnd};
 use crate::watch::{self, WindowEvents};
 use crate::{autostart, builtin, commands, desktop, hotkeys, instance, media_info, paths, probe, stills, update};
 
+mod fade;
 mod features;
+use fade::Leaving;
 use features::Features;
 
 /// A window that comes to the front or is minimized needs a moment to get there.
@@ -183,6 +188,10 @@ struct Host {
     paused: Option<Pause>,
     next: Option<Instant>,
     failure: Option<Failure>,
+    /// The wallpaper before this one, while it still shows.
+    leaving: Option<Leaving>,
+    /// Start the wallpaper again, although it is the same.
+    restart: bool,
 }
 
 struct Pause {
@@ -211,7 +220,17 @@ enum LoadError {
 impl Host {
     fn new(desk: &desktop::Desktop, monitor: MonitorInfo) -> Option<Host> {
         match desktop::create_host(desk, &monitor) {
-            Ok(hwnd) => Some(Host { hwnd, monitor, wallpaper: None, renderer: None, paused: None, next: None, failure: None }),
+            Ok(hwnd) => Some(Host {
+                hwnd,
+                monitor,
+                wallpaper: None,
+                renderer: None,
+                paused: None,
+                next: None,
+                failure: None,
+                leaving: None,
+                restart: false,
+            }),
             Err(e) => {
                 log::error!("host monitor {}: {e}", monitor.index);
                 None
@@ -266,6 +285,8 @@ pub struct App {
     timer: HANDLE,
     desktop: Option<desktop::Desktop>,
     hosts: Vec<Host>,
+    /// One window covers all monitors.
+    spanned: bool,
     hw: HardwareInfo,
     profiles: Profiles,
     report: TierReport,
@@ -303,9 +324,10 @@ pub struct App {
     display_changed: Debounce,
     power: PowerSource,
     quit: bool,
-    wakeups: Rate,
     /// Windows is signing out or shutting down.
     ending: bool,
+    wakeups: Rate,
+    cpu: CpuLoad,
     windows: WindowEvents,
     /// Efficiency mode is on.
     efficient: bool,
@@ -385,6 +407,7 @@ impl App {
             timer,
             desktop: None,
             hosts: Vec::new(),
+            spanned: false,
             hw,
             profiles,
             report,
@@ -417,8 +440,9 @@ impl App {
             display_changed: Debounce::new(Duration::from_millis(400)),
             power,
             quit: false,
-            wakeups: Rate::new(Instant::now()),
             ending: false,
+            wakeups: Rate::new(Instant::now()),
+            cpu: CpuLoad::default(),
             windows: WindowEvents::new(),
             efficient: false,
             tick: Duration::from_secs(1),
@@ -485,6 +509,29 @@ impl App {
         }
     }
 
+    /// What gets a window of its own: every monitor, or all of them together.
+    fn areas(&self) -> Vec<MonitorInfo> {
+        let all = self.config.general.span.then(|| span::canvas(&self.hw.monitors)).flatten();
+        all.map_or_else(|| self.hw.monitors.clone(), |canvas| vec![canvas])
+    }
+
+    /// The window that covers a monitor.
+    fn host_of(&self, monitor: usize) -> Option<&Host> {
+        self.hosts.iter().find(|h| self.spanned || h.monitor.index == monitor)
+    }
+
+    fn is_spanned(&self) -> bool {
+        self.config.general.span && self.hw.monitors.len() > 1
+    }
+
+    /// Start or stop to cover all monitors with one window after a change of the
+    /// settings.
+    fn follow_span(&mut self) {
+        if self.spanned != self.is_spanned() {
+            self.place_hosts();
+        }
+    }
+
     /// Find the desktop and (re)create every host.
     fn attach(&mut self) {
         self.hosts.clear();
@@ -494,8 +541,9 @@ impl App {
             return;
         };
         log::info!("desktop layout {:?}", desk.layout);
-        for m in self.hw.monitors.clone() {
-            self.hosts.extend(Host::new(&desk, m));
+        self.spanned = self.is_spanned();
+        for area in self.areas() {
+            self.hosts.extend(Host::new(&desk, area));
         }
         self.load_wallpapers(true);
     }
@@ -510,13 +558,23 @@ impl App {
             self.hw.monitors = before;
             return;
         }
-        let Some(desk) = self.desktop.filter(|d| d.is_alive()) else { return self.attach() };
         if self.hw.monitors != before {
             log::info!("monitors changed: {} connected", self.hw.monitors.len());
         }
+        self.place_hosts();
+    }
+
+    /// Make the windows fit the monitors and the settings. The ones that still fit
+    /// go on.
+    fn place_hosts(&mut self) {
+        let Some(desk) = self.desktop.filter(|d| d.is_alive()) else { return self.attach() };
+        self.hosts.iter_mut().for_each(Host::finish_change);
+        self.spanned = self.is_spanned();
+        let areas = self.areas();
         let shown: Vec<MonitorInfo> = self.hosts.iter().map(|h| h.monitor.clone()).collect();
         let mut old: Vec<Option<Host>> = std::mem::take(&mut self.hosts).into_iter().map(Some).collect();
-        for (m, same) in self.hw.monitors.clone().into_iter().zip(unchanged_monitors(&shown, &self.hw.monitors)) {
+        let kept = unchanged_monitors(&shown, &areas);
+        for (m, same) in areas.into_iter().zip(kept) {
             let host = same.and_then(|i| old[i].take()).filter(|h| desktop::place_host(&desk, h.hwnd, &m).is_ok());
             match host {
                 Some(mut h) => {
@@ -562,7 +620,8 @@ impl App {
             monitor_x: m.x,
             monitor_y: m.y,
             save_memory: self.memory_low,
-            adjust: wallpaper.map(|w| w.adjust).unwrap_or_default().uniform(),
+            adjust: wallpaper.map(|w| w.adjust.sanitized()).unwrap_or_default(),
+            fade: fade_time(FADE_SECONDS, g.crossfade, self.report.tier, self.power),
         }
     }
 
@@ -581,7 +640,9 @@ impl App {
         let renderer: Box<dyn Renderer> = match entry.manifest.kind {
             Kind::Shader => {
                 let shader = commands::Shader::read(&entry).map_err(LoadError::Wallpaper)?;
-                let source = Source { lang: shader.lang, text: shader.source, params: shader.params };
+                let (channels, problems) = channels::resolve(&entry.dir, &entry.manifest.channels);
+                problems.iter().for_each(|p| log::warn!("{id}: {p}"));
+                let source = Source { lang: shader.lang, text: shader.source, params: shader.params, channels };
                 let gpu = self.gpus.get(device).map_err(LoadError::Device)?;
                 let mut r = ShaderRenderer::new(&gpu, hwnd, size, source, opts).map_err(LoadError::Device)?;
                 r.set_params(&entry.manifest.values);
@@ -590,9 +651,19 @@ impl App {
             Kind::Video => {
                 let gpu = self.gpus.get(device).map_err(LoadError::Device)?;
                 let stream = self.videos.open(&gpu, &path, entry.manifest.video.as_ref());
-                Box::new(VideoRenderer::new(stream, hwnd, size, display, opts).map_err(LoadError::Device)?)
+                Box::new(VideoRenderer::new(stream, hwnd, size, &entry.manifest, opts).map_err(LoadError::Device)?)
             }
-            Kind::Image => return Err(LoadError::Wallpaper(tr!("pictures cannot be shown yet", "gambar belum bisa ditampilkan"))),
+            Kind::Image => {
+                let source = match entry.manifest.slideshow.clone() {
+                    Some(show) => {
+                        let chosen = self.config.slideshow_folders.get(id).map(PathBuf::from);
+                        image::Source::Folder { show, dir: entry.dir.clone(), chosen }
+                    }
+                    None => image::Source::File(path),
+                };
+                let gpu = self.gpus.get(device).map_err(LoadError::Device)?;
+                Box::new(ImageRenderer::new(&gpu, hwnd, size, source, &entry.manifest, opts).map_err(LoadError::Device)?)
+            }
             Kind::Web => {
                 let url = if entry.manifest.is_remote() { entry.manifest.entry.clone() } else { file_url(&path) };
                 Box::new(WebRenderer::new(&self.web_ctx, Hwnd(hwnd), size, &url, display.zoom, opts).map_err(LoadError::Wallpaper)?)
@@ -600,6 +671,18 @@ impl App {
         };
         log::info!("monitor {}: {} ({})", idx, entry.manifest.title, entry.manifest.kind.label());
         Ok(renderer)
+    }
+
+    /// The wallpaper does not work. A new version of the one that still shows is
+    /// dropped, anything else is replaced by a plain colour.
+    fn failed(&mut self, idx: usize, text: String) {
+        match self.hosts[idx].go_back() {
+            Some(id) => {
+                log::warn!("{id}: the new version does not work: {text}");
+                self.features.keep_error(id, text);
+            }
+            None => self.show_failure(idx, text, false),
+        }
     }
 
     /// Show a plain colour instead of a wallpaper that does not work.
@@ -624,11 +707,12 @@ impl App {
                 h @ (Health::DeviceLost | Health::Crashed) => {
                     crash |= h == Health::Crashed;
                     self.hosts[i].renderer = None;
+                    self.hosts[i].leaving = None;
                     self.hosts[i].next = None;
                     stopped.push(i);
                 }
                 Health::Failed(e) => {
-                    self.show_failure(i, e, false);
+                    self.failed(i, e);
                     failed = true;
                 }
             }
@@ -671,28 +755,36 @@ impl App {
         }
     }
 
+    /// How long the change to the wallpaper of a monitor takes.
+    fn fade_time(&self, monitor: usize) -> Duration {
+        let seconds = self.features.showing(monitor).map_or(FADE_SECONDS, |s| self.config.fade_seconds(&s.source));
+        fade_time(seconds, self.config.general.crossfade, self.report.tier, self.power)
+    }
+
     /// Start the configured wallpaper on every host whose assignment changed
     /// (or on all of them with `force`).
     fn load_wallpapers(&mut self, force: bool) {
         self.decide();
         for i in 0..self.hosts.len() {
             let want = self.features.wallpaper(self.hosts[i].monitor.index).map(str::to_string);
-            if !force && want == self.hosts[i].wallpaper && self.hosts[i].renderer.is_some() {
+            let same = want == self.hosts[i].wallpaper;
+            if !force && same && !self.hosts[i].restart && self.hosts[i].renderer.is_some() {
                 continue;
             }
+            let total = if same { Duration::ZERO } else { self.fade_time(self.hosts[i].monitor.index) };
+            let host = &mut self.hosts[i];
+            (host.failure, host.restart) = (None, false);
+            // Two wallpapers at a time only when somebody can see it.
+            let overlap = !self.memory_low && !host.paused.as_ref().is_some_and(|p| p.hidden);
             // Swap chains, WebView2 and GDI do not mix well in one window, so
             // every renderer gets a fresh one.
-            self.hosts[i].renderer = None;
-            self.hosts[i].failure = None;
             if let Some(desk) = self.desktop {
-                match desktop::create_host(&desk, &self.hosts[i].monitor) {
-                    Ok(hwnd) => {
-                        let old = std::mem::replace(&mut self.hosts[i].hwnd, hwnd);
-                        unsafe {
-                            let _ = DestroyWindow(old);
-                        }
+                match desktop::create_host(&desk, &host.monitor) {
+                    Ok(hwnd) => host.change_window(hwnd, overlap, total),
+                    Err(e) => {
+                        log::error!("host monitor {}: {e}", host.monitor.index);
+                        host.renderer = None;
                     }
-                    Err(e) => log::error!("host monitor {}: {e}", self.hosts[i].monitor.index),
                 }
             }
             let made = match &want {
@@ -705,7 +797,7 @@ impl App {
             host.next = Some(Instant::now());
             match made {
                 Ok(r) => host.renderer = Some(r),
-                Err(LoadError::Wallpaper(e)) => self.show_failure(i, e, false),
+                Err(LoadError::Wallpaper(e)) => self.failed(i, e),
                 Err(LoadError::Device(e)) => {
                     log::error!("monitor {i}: graphics device: {e}");
                     host.next = None;
@@ -725,13 +817,16 @@ impl App {
         let mut states = Vec::with_capacity(self.hosts.len());
         for host in self.hosts.iter_mut() {
             let inputs = PauseInputs {
-                coverage: pause::coverage(&host.monitor, &windows),
+                coverage: match self.spanned {
+                    true => span::coverage(&self.hw.monitors.iter().map(|m| pause::coverage(m, &windows)).collect::<Vec<_>>()),
+                    false => pause::coverage(&host.monitor, &windows),
+                },
                 power: Some(self.power),
                 session_locked: self.locked,
                 display_off: self.display_off,
                 user_paused: self.user_paused,
-                memory_low: self.memory_low,
                 app: self.features.showing(host.monitor.index).is_some_and(|s| s.paused_by.is_some()),
+                memory_low: self.memory_low,
             };
             let reason = pause::decide(&inputs, &g);
             states.push((inputs, reason));
@@ -743,6 +838,9 @@ impl App {
                     Some(p) => Pause { reason, hidden, ..p },
                     None => Pause { reason, hidden, since: now, resting: false },
                 });
+                if hidden {
+                    host.finish_change();
+                }
                 if let Some(r) = host.renderer.as_mut() {
                     r.set_hidden(hidden);
                     r.set_paused(reason.is_some());
@@ -810,8 +908,8 @@ impl App {
         if mtime(&paths::config_file()) != self.config_mtime {
             self.reload_config();
         }
-        self.check_memory();
         self.features_tick();
+        self.check_memory();
         self.update_pause();
         self.check_for_update();
     }
@@ -823,6 +921,7 @@ impl App {
             return;
         }
         self.next_memory_check = now + MEMORY_CHECK;
+        self.cpu.sample(now, usage::processor_time(), std::thread::available_parallelism().map_or(1, Into::into));
         let (low, scale) = (self.low_memory.is_low(), self.memory.scale());
         let rescaled = self.memory.check(now, self.gpus.iter().filter_map(|g| g.memory()));
         if !rescaled && low == self.memory_low {
@@ -876,6 +975,7 @@ impl App {
         self.report = commands::tier_report(&self.hw, &self.profiles, &self.config);
         self.rescan_library();
         self.apply_rules();
+        self.follow_span();
         self.load_wallpapers(false);
         self.update_renderers();
         self.refresh_tray();
@@ -962,7 +1062,7 @@ impl App {
             .monitors
             .iter()
             .map(|m| {
-                let host = self.hosts.iter().find(|h| h.monitor.index == m.index);
+                let host = self.host_of(m.index);
                 json!({
                     "index": m.index,
                     "device": m.device,
@@ -973,7 +1073,7 @@ impl App {
                     "refresh_hz": m.refresh_hz,
                     "primary": m.primary,
                     "wallpaper": self.features.wallpaper(m.index).or_else(|| self.config.wallpaper_for(m, &self.hw.monitors)),
-                    "showing": self.features.showing(m.index),
+                    "showing": self.features.showing(host.map_or(m.index, |h| h.monitor.index)),
                     "status": host.and_then(|h| h.renderer.as_ref()).map(|r| r.status()).unwrap_or_default(),
                     "paused": host.and_then(|h| h.paused.as_ref()).map(|p| p.reason),
                 })
@@ -1003,7 +1103,11 @@ impl App {
 
     /// What the engine measures about itself.
     pub fn stats(&self) -> Stats {
-        let mut s = Stats { wakeups_per_second: self.wakeups.per_second(Instant::now()), ..Default::default() };
+        let mut s = Stats {
+            wakeups_per_second: self.wakeups.per_second(Instant::now()),
+            cpu_percent: self.cpu.percent(),
+            ..Default::default()
+        };
         for g in self.gpus.iter() {
             let memory = g.memory().unwrap_or_default();
             s.video_memory += memory.used;
@@ -1167,6 +1271,7 @@ impl App {
                 commands::apply_language(&self.config);
                 self.report = commands::tier_report(&self.hw, &self.profiles, &self.config);
                 self.save_config();
+                self.follow_span();
                 self.update_renderers();
                 self.update_pause();
                 self.refresh_tray();
@@ -1342,6 +1447,7 @@ impl App {
                     trouble |= r.health() != Health::Ok;
                 }
             }
+            host.fade(now);
         }
         if trouble {
             self.check_health();
@@ -1350,7 +1456,8 @@ impl App {
 
     fn next_deadline(&self) -> Instant {
         let others = self.retry_at.into_iter().chain(self.display_changed.due());
-        self.hosts.iter().filter_map(|h| h.next).chain(others).fold(self.next_tick, Instant::min)
+        let leaving = self.hosts.iter().filter_map(|h| h.leaving.as_ref()).map(Leaving::deadline);
+        self.hosts.iter().filter_map(|h| h.next).chain(leaving).chain(others).fold(self.next_tick, Instant::min)
     }
 
     fn wait_until(&self, deadline: Instant) {
@@ -1414,6 +1521,7 @@ impl App {
         if let Some(s) = self.settings.take() {
             s.close();
         }
+        self.hosts.iter_mut().for_each(Host::finish_change);
         // There is no time for this when Windows signs out.
         let saved = self.config.general.still_on_quit && !self.ending && stills::save().inspect_err(|e| log::warn!("still: {e}")).is_ok();
         self.hosts.clear();

@@ -10,6 +10,8 @@ use serde::{Deserialize, Serialize};
 pub struct Stats {
     /// How often the engine loop woke up, over the last few seconds.
     pub wakeups_per_second: f32,
+    /// Processor time, in percent of the whole computer, over the last few seconds.
+    pub cpu_percent: f32,
     /// Pictures that went from main memory to the graphics card since the start.
     /// Shaders and videos do not need any.
     pub cpu_copies: u64,
@@ -166,6 +168,27 @@ impl Rate {
     }
 }
 
+/// Processor time of the process as a share of what the computer has.
+#[derive(Debug, Default)]
+pub struct CpuLoad {
+    last: Option<(Instant, Duration)>,
+    percent: f32,
+}
+
+impl CpuLoad {
+    /// `used` is the processor time since the start of the process.
+    pub fn sample(&mut self, now: Instant, used: Duration, processors: usize) {
+        if let Some((then, before)) = self.last.replace((now, used)) {
+            let available = now.saturating_duration_since(then).as_secs_f32() * processors.max(1) as f32;
+            self.percent = used.saturating_sub(before).as_secs_f32() / available.max(0.001) * 100.0;
+        }
+    }
+
+    pub fn percent(&self) -> f32 {
+        self.percent
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -216,6 +239,17 @@ mod tests {
         }
         assert_eq!(m.gaps.len(), FrameMeter::KEEP);
         assert!((m.stats(0, (0, 0), t).average_ms - 10.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn processor_time_is_a_share_of_all_processors() {
+        let (mut load, t) = (CpuLoad::default(), Instant::now());
+        load.sample(t, 700 * MS, 8);
+        assert_eq!(load.percent(), 0.0, "one sample says nothing");
+        load.sample(t + 5000 * MS, 1100 * MS, 8);
+        assert!((load.percent() - 1.0).abs() < 0.001, "{}", load.percent());
+        load.sample(t + 10_000 * MS, 1100 * MS, 8);
+        assert_eq!(load.percent(), 0.0);
     }
 
     #[test]
