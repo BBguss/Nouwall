@@ -11,16 +11,52 @@ use windows::Win32::System::Threading::{
 };
 use windows::Win32::UI::Accessibility::{SetWinEventHook, UnhookWinEvent, HWINEVENTHOOK};
 use windows::Win32::UI::WindowsAndMessaging::{
-    EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_MINIMIZEEND, EVENT_SYSTEM_MINIMIZESTART, EVENT_SYSTEM_MOVESIZEEND, WINEVENT_OUTOFCONTEXT,
-    WINEVENT_SKIPOWNPROCESS,
+    GetWindowThreadProcessId, EVENT_OBJECT_REORDER, EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_MINIMIZEEND, EVENT_SYSTEM_MINIMIZESTART,
+    EVENT_SYSTEM_MOVESIZEEND, WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS,
 };
 
 thread_local! {
     static CHANGED: Cell<bool> = const { Cell::new(false) };
+    /// The window whose children `DesktopEvents` is about.
+    static PROGMAN: Cell<HWND> = const { Cell::new(HWND(std::ptr::null_mut())) };
 }
 
 unsafe extern "system" fn on_event(_: HWINEVENTHOOK, _: u32, _: HWND, _: i32, _: i32, _: u32, _: u32) {
     CHANGED.with(|c| c.set(true));
+}
+
+unsafe extern "system" fn on_reorder(_: HWINEVENTHOOK, _: u32, window: HWND, _: i32, _: i32, _: u32, _: u32) {
+    if window == PROGMAN.with(Cell::get) {
+        CHANGED.with(|c| c.set(true));
+    }
+}
+
+/// Counts as a change for `WindowEvents` when Explorer orders the windows inside
+/// Progman in another way.
+pub struct DesktopEvents(HWINEVENTHOOK);
+
+impl DesktopEvents {
+    /// `None` when Windows refused. Somebody has to look from time to time anyway.
+    pub fn new(progman: HWND) -> Option<Self> {
+        PROGMAN.with(|p| p.set(progman));
+        let mut process = 0;
+        // SAFETY: the callback only touches thread-local values of this thread. Only
+        // the thread of the desktop is watched, so this is quiet.
+        let hook = unsafe {
+            let thread = GetWindowThreadProcessId(progman, Some(&mut process));
+            let flags = WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS;
+            SetWinEventHook(EVENT_OBJECT_REORDER, EVENT_OBJECT_REORDER, None, Some(on_reorder), process, thread, flags)
+        };
+        (!hook.is_invalid()).then_some(Self(hook))
+    }
+}
+
+impl Drop for DesktopEvents {
+    fn drop(&mut self) {
+        unsafe {
+            let _ = UnhookWinEvent(self.0);
+        }
+    }
 }
 
 /// Events about the windows of other programs. They arrive through the message

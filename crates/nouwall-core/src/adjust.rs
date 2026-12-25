@@ -27,16 +27,35 @@ impl Default for Adjust {
 
 pub const MAX_BLUR: f32 = 5.0;
 
+/// What can be adjusted for a kind of wallpaper.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Supported {
+    /// Brightness, contrast, saturation and dimming.
+    pub colours: bool,
+    pub blur: bool,
+}
+
 impl Adjust {
     pub fn is_default(&self) -> bool {
         *self == Self::default()
     }
 
-    /// Whether a kind of wallpaper can be adjusted. Video frames go from the
-    /// decoder straight to the window; colours would cost an extra GPU pass per
-    /// frame, which the low tier cannot spare.
-    pub fn supported(kind: Kind) -> bool {
-        kind != Kind::Video
+    /// Video frames go from the decoder straight to the window. Colours take one
+    /// more pass on the graphics card, only for videos that have some; a blur
+    /// would take three for every frame.
+    pub fn supported(kind: Kind) -> Supported {
+        Supported { colours: true, blur: kind != Kind::Video }
+    }
+
+    /// Without what this kind cannot show.
+    pub fn for_kind(self, kind: Kind) -> Self {
+        let blur = if Self::supported(kind).blur { self.blur } else { 0.0 };
+        Self { blur, ..self }
+    }
+
+    /// False when every pixel keeps its colour.
+    pub fn changes_colours(self) -> bool {
+        self.uniform() != [1.0; 4]
     }
 
     /// Bring hand-edited values into range.
@@ -118,6 +137,30 @@ mod tests {
     fn css_lists_only_what_changed() {
         let a = Adjust { brightness: 1.2, dim: 0.25, blur: 1.0, ..Default::default() };
         assert_eq!(a.css_filter(), "brightness(1.200) brightness(0.750) blur(1.000vh)");
-        assert!(!Adjust::supported(Kind::Video) && Adjust::supported(Kind::Web));
+    }
+
+    #[test]
+    fn a_video_has_colours_but_no_blur() {
+        let a = Adjust { saturation: 0.5, blur: 2.0, ..Default::default() };
+        assert_eq!(a.for_kind(Kind::Video), Adjust { blur: 0.0, ..a });
+        assert_eq!(a.for_kind(Kind::Web), a);
+        assert_eq!(Adjust::supported(Kind::Video), Supported { colours: true, blur: false });
+    }
+
+    #[test]
+    fn only_changed_colours_need_work() {
+        let colours = |a: Adjust| a.changes_colours();
+        assert!(!colours(Adjust::default()));
+        assert!(!colours(Adjust { blur: 3.0, ..Default::default() }));
+        // Out of range, and back to neutral when it is brought into range.
+        assert!(!colours(Adjust { contrast: f32::NAN, dim: -1.0, ..Default::default() }));
+        for a in [
+            Adjust { brightness: 1.1, ..Default::default() },
+            Adjust { contrast: 0.9, ..Default::default() },
+            Adjust { saturation: 0.0, ..Default::default() },
+            Adjust { dim: 0.1, ..Default::default() },
+        ] {
+            assert!(colours(a), "{a:?}");
+        }
     }
 }

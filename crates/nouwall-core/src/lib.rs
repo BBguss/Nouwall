@@ -18,6 +18,7 @@ pub mod governor;
 pub mod hardware;
 pub mod hotkeys;
 pub mod i18n;
+pub mod layers;
 pub mod library;
 pub mod manifest;
 pub mod memory;

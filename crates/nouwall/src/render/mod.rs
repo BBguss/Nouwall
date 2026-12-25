@@ -9,6 +9,7 @@ use nouwall_core::{Adjust, Display, Kind, Manifest, Step};
 
 pub mod blur;
 pub mod channels;
+pub mod colours;
 pub mod gpu;
 pub mod hlsl;
 pub mod image;
@@ -79,6 +80,10 @@ pub trait Renderer {
     }
     /// True while a paused wallpaper has given back what it used.
     fn released(&self) -> bool {
+        false
+    }
+    /// True while the frames of a video take an extra pass for their colours.
+    fn colour_pass(&self) -> bool {
         false
     }
     /// True once there is a picture on the screen.

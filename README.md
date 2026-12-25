@@ -229,12 +229,12 @@ pan_x = 0.0              # -1 .. 1 (video and image)
 pan_y = 0.0
 resolution = 1080        # render height; omit for native
 
-[adjust]                 # optional; not for videos
+[adjust]                 # optional
 brightness = 1.0         # 0 .. 2, like contrast and saturation
 contrast = 1.0
 saturation = 0.8
 dim = 0.2                # 0 .. 0.9
-blur = 0.0               # 0 .. 5, percent of the monitor height
+blur = 0.0               # 0 .. 5, percent of the monitor height; not for videos
 ```
 
 A video can be slower or faster, and play only a part of the file in a loop:
@@ -344,7 +344,7 @@ cargo xwin build --release --target x86_64-pc-windows-msvc
 nouwall sends the undocumented message `0x052C` to `Progman`. This makes Explorer create a `WorkerW` window between the static wallpaper and the icons.
 
 - Before Windows 11 24H2, that `WorkerW` is a top-level window, and wallpapers become its children.
-- On 24H2 and later, it is a child of `Progman`, so nouwall places a layered child window just above it.
+- On 24H2 and later, the icons (`SHELLDLL_DefView`) and that `WorkerW` with the static wallpaper are both children of `Progman`. nouwall places a layered child window between them: right below the icons, with `WorkerW` at the bottom. When Explorer changes this order, nouwall restores it.
 
 When nouwall exits, it re-applies your static wallpaper.
 

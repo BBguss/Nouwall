@@ -111,8 +111,8 @@ impl Features {
             "added": m.added,
             "used": self.recent.last_used(&e.id),
             "adjust": m.adjust,
-            "can_adjust": Adjust::supported(m.kind),
-            "can_blur": Adjust::supported(m.kind),
+            "can_adjust": Adjust::supported(m.kind).colours,
+            "can_blur": Adjust::supported(m.kind).blur,
             "playback": m.playback,
             "motion": m.motion,
             "slideshow": m.slideshow,
@@ -278,6 +278,7 @@ impl App {
                 muted: showing.is_some_and(|s| s.muted),
                 renderer: h.renderer.as_ref().map(|r| r.status()).unwrap_or_default(),
                 decoder: entry.and_then(|e| e.manifest.video.as_ref()).and_then(|v| Decoder::of(v, &self.hw)),
+                colour_pass: h.renderer.as_ref().is_some_and(|r| r.colour_pass()),
             })
         };
         Status {
