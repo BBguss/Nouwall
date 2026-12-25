@@ -1,15 +1,23 @@
-//! `nouwallctl capture <dir>`: save what each wallpaper window shows as BMP,
-//! for checking a running wallpaper without uncovering the desktop.
+//! `nouwallctl capture <dir>`: save what each monitor shows of the wallpapers as
+//! BMP, for checking a running wallpaper without uncovering the desktop.
 
 use std::fs;
 use std::path::Path;
 
 use nouwall_core::picture::Picture;
+use nouwall_core::shown::{shown_on, WallpaperWindow};
+use nouwall_core::window::Area;
+use nouwall_core::MonitorInfo;
 use windows::core::BOOL;
 use windows::Win32::Foundation::{HWND, LPARAM, RECT, TRUE};
 use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::Storage::Xps::{PrintWindow, PRINT_WINDOW_FLAGS};
-use windows::Win32::UI::WindowsAndMessaging::{EnumChildWindows, EnumWindows, FindWindowW, GetClassNameW, GetClientRect};
+use windows::Win32::UI::WindowsAndMessaging::{
+    EnumChildWindows, EnumWindows, FindWindowW, GetClassNameW, GetClientRect, GetLayeredWindowAttributes, GetWindowRect,
+    LAYERED_WINDOW_ATTRIBUTES_FLAGS, LWA_ALPHA,
+};
+
+use crate::probe;
 
 const PW_RENDERFULLCONTENT: u32 = 2;
 
@@ -31,17 +39,52 @@ unsafe extern "system" fn collect_top(hwnd: HWND, out: LPARAM) -> BOOL {
     TRUE
 }
 
-pub fn host_windows() -> Vec<HWND> {
-    let mut out: Vec<HWND> = Vec::new();
+/// Every wallpaper window, from the top one to the lowest: Windows lists windows
+/// that lie on each other in this order.
+fn wallpaper_windows() -> Vec<(HWND, WallpaperWindow)> {
+    let mut found: Vec<HWND> = Vec::new();
     unsafe {
-        let _ = EnumWindows(Some(collect_top), LPARAM(&mut out as *mut _ as isize));
+        let _ = EnumWindows(Some(collect_top), LPARAM(&mut found as *mut _ as isize));
     }
-    out.dedup();
+    found.dedup();
+    let place = |hwnd: HWND| {
+        let mut r = RECT::default();
+        unsafe { GetWindowRect(hwnd, &mut r) }.ok()?;
+        let area = Area { x: r.left, y: r.top, width: r.right - r.left, height: r.bottom - r.top };
+        Some((hwnd, WallpaperWindow { area, fading: is_fading(hwnd) }))
+    };
+    found.into_iter().filter_map(place).collect()
+}
+
+fn is_fading(hwnd: HWND) -> bool {
+    let (mut opacity, mut flags) = (255u8, LAYERED_WINDOW_ATTRIBUTES_FLAGS(0));
+    // An error means that it cannot be see-through.
+    let known = unsafe { GetLayeredWindowAttributes(hwnd, None, Some(&mut opacity), Some(&mut flags)) }.is_ok();
+    known && flags.contains(LWA_ALPHA) && opacity < 128
+}
+
+/// What every connected monitor shows of the wallpapers. Monitors without one
+/// are left out. Works from any process.
+pub fn monitors() -> Vec<(MonitorInfo, Result<Picture, String>)> {
+    let connected = probe::monitors();
+    let (handles, windows): (Vec<HWND>, Vec<WallpaperWindow>) = wallpaper_windows().into_iter().unzip();
+    let mut out = Vec::new();
+    for (i, hwnd) in handles.into_iter().enumerate() {
+        // One window can cover every monitor.
+        let here = connected.iter().filter_map(|m| Some((m, shown_on(m, &windows).filter(|(n, _)| *n == i)?.1)));
+        let here: Vec<_> = here.collect();
+        if here.is_empty() {
+            continue;
+        }
+        let whole = picture(hwnd);
+        out.extend(here.into_iter().map(|(m, (x, y))| (m.clone(), whole.as_ref().map(|p| p.crop(x, y, m.width, m.height)).map_err(Clone::clone))));
+    }
+    out.sort_by_key(|(m, _)| m.index);
     out
 }
 
-/// What a window shows: width, height and BGRA rows from bottom to top.
-fn pixels(hwnd: HWND) -> Result<(i32, i32, Vec<u8>), String> {
+/// What a window shows.
+fn picture(hwnd: HWND) -> Result<Picture, String> {
     unsafe {
         let mut r = RECT::default();
         GetClientRect(hwnd, &mut r).map_err(|e| e.to_string())?;
@@ -72,16 +115,12 @@ fn pixels(hwnd: HWND) -> Result<(i32, i32, Vec<u8>), String> {
         if !ok {
             return Err("PrintWindow failed".into());
         }
-        Ok((w, h, pixels))
+        Ok(Picture::from_bitmap(w as u32, h as u32, &pixels))
     }
 }
 
-pub fn picture(hwnd: HWND) -> Result<Picture, String> {
-    pixels(hwnd).map(|(w, h, bgra)| Picture::from_bitmap(w as u32, h as u32, &bgra))
-}
-
-fn capture_one(hwnd: HWND, path: &Path) -> Result<(u32, u32), String> {
-    let (w, h, pixels) = pixels(hwnd)?;
+fn save_bmp(picture: &Picture, path: &Path) -> Result<String, String> {
+    let pixels = picture.to_bitmap();
     // BMP file: 14-byte file header + 40-byte info header + bottom-up BGRA rows.
     let mut file = Vec::with_capacity(54 + pixels.len());
     let size = 54 + pixels.len() as u32;
@@ -90,30 +129,22 @@ fn capture_one(hwnd: HWND, path: &Path) -> Result<(u32, u32), String> {
     file.extend_from_slice(&0u32.to_le_bytes());
     file.extend_from_slice(&54u32.to_le_bytes());
     file.extend_from_slice(&40u32.to_le_bytes());
-    file.extend_from_slice(&w.to_le_bytes());
-    file.extend_from_slice(&h.to_le_bytes());
+    file.extend_from_slice(&picture.width.to_le_bytes());
+    file.extend_from_slice(&picture.height.to_le_bytes());
     file.extend_from_slice(&1u16.to_le_bytes());
     file.extend_from_slice(&32u16.to_le_bytes());
     file.extend_from_slice(&[0u8; 24]);
     file.extend_from_slice(&pixels);
     fs::write(path, file).map_err(|e| e.to_string())?;
-    Ok((w as u32, h as u32))
+    Ok(format!("{} ({}x{})", path.display(), picture.width, picture.height))
 }
 
-/// Capture every wallpaper window into `dir\monitor-N.bmp`, plus the
-/// settings window (`settings.bmp`) when it is open.
+/// Capture what each monitor shows into `dir\monitor-N.bmp`, plus the settings
+/// window (`settings.bmp`) when it is open.
 pub fn capture_all(dir: &Path) -> Vec<Result<String, String>> {
     let _ = fs::create_dir_all(dir);
-    let mut targets: Vec<(HWND, String)> =
-        host_windows().into_iter().enumerate().map(|(i, h)| (h, format!("monitor-{i}.bmp"))).collect();
-    if let Ok(h) = unsafe { FindWindowW(windows::core::w!("nouwall-settings"), None) } {
-        targets.push((h, "settings.bmp".into()));
-    }
-    targets
-        .into_iter()
-        .map(|(hwnd, name)| {
-            let path = dir.join(name);
-            capture_one(hwnd, &path).map(|(w, h)| format!("{} ({w}x{h})", path.display()))
-        })
-        .collect()
+    let shown = monitors().into_iter().map(|(m, picture)| (picture, format!("monitor-{}.bmp", m.index)));
+    let settings = unsafe { FindWindowW(windows::core::w!("nouwall-settings"), None) }.ok();
+    let settings = settings.map(|h| (picture(h), "settings.bmp".to_string()));
+    shown.chain(settings).map(|(picture, name)| save_bmp(&picture?, &dir.join(name))).collect()
 }

@@ -4,16 +4,14 @@
 use std::path::{Path, PathBuf};
 
 use nouwall_core::still::{frame_file, outdated, shared_picture, Journal, Picture};
-use nouwall_core::{tr, MonitorInfo};
+use nouwall_core::tr;
 use windows::core::PWSTR;
-use windows::Win32::Foundation::RECT;
 use windows::Win32::System::Com::{CoCreateInstance, CoTaskMemFree, CLSCTX_ALL};
 use windows::Win32::UI::Shell::{DesktopWallpaper, IDesktopWallpaper, DESKTOP_WALLPAPER_POSITION, DSS_SLIDESHOW, DWPOS_FILL};
-use windows::Win32::UI::WindowsAndMessaging::GetWindowRect;
 
 use crate::commands::unix_now;
 use crate::util::hstring;
-use crate::{capture, desktop, paths, probe};
+use crate::{capture, desktop, paths};
 
 fn folder() -> PathBuf {
     paths::local_dir().join("stills")
@@ -65,15 +63,8 @@ fn slideshow(d: &IDesktopWallpaper) -> bool {
     unsafe { d.GetStatus() }.is_ok_and(|s| s.0 & DSS_SLIDESHOW.0 != 0)
 }
 
-/// Whether a wallpaper window covers a monitor, and where the monitor begins in it.
-fn place_in(window: &RECT, m: &MonitorInfo) -> Option<(u32, u32)> {
-    let ends = m.x + m.width as i32 <= window.right && m.y + m.height as i32 <= window.bottom;
-    let (x, y) = (u32::try_from(m.x - window.left).ok()?, u32::try_from(m.y - window.top).ok()?);
-    ends.then_some((x, y))
-}
-
-/// Make what every wallpaper window shows now the Windows wallpaper of its
-/// monitor. Returns the number of monitors. Works from any process; needs COM.
+/// Make what every monitor shows of the wallpapers now its Windows wallpaper.
+/// Returns the number of monitors. Works from any process; needs COM.
 pub fn save() -> Result<usize, String> {
     let d = connect().map_err(|e| e.to_string())?;
     // Setting a picture would end the slideshow, and it could not be put back.
@@ -84,27 +75,17 @@ pub fn save() -> Result<usize, String> {
         ));
     }
     let names = monitor_names(&d).map_err(|e| e.to_string())?;
-    let connected = probe::monitors();
     let mut frames: Vec<(String, PathBuf)> = Vec::new();
-    for window in capture::host_windows() {
-        let mut r = RECT::default();
-        if unsafe { GetWindowRect(window, &mut r) }.is_err() {
+    for (m, frame) in capture::monitors() {
+        let frame = frame?;
+        let Some(name) = names.iter().find(|n| n.eq_ignore_ascii_case(&m.id)) else { continue };
+        if frame.is_plain() {
+            log::warn!("still: monitor {} shows nothing", m.index);
             continue;
         }
-        let whole = capture::picture(window)?;
-        // One window can cover every monitor.
-        for m in &connected {
-            let Some((x, y)) = place_in(&r, m) else { continue };
-            let Some(name) = names.iter().find(|n| n.eq_ignore_ascii_case(&m.id)) else { continue };
-            let frame = whole.crop(x, y, m.width, m.height);
-            if frame.is_plain() {
-                log::warn!("still: monitor {} shows nothing", m.index);
-                continue;
-            }
-            let file = frame_file(&folder(), m.index, unix_now());
-            frame.save_png(&file).map_err(|e| e.to_string())?;
-            frames.push((name.clone(), file));
-        }
+        let file = frame_file(&folder(), m.index, unix_now());
+        frame.save_png(&file).map_err(|e| e.to_string())?;
+        frames.push((name.clone(), file));
     }
     if frames.is_empty() {
         return Err(tr!("No wallpaper is visible right now", "Tidak ada wallpaper yang terlihat saat ini"));
