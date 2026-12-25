@@ -1,6 +1,6 @@
 //! `http://nouwall.localhost/`: the custom protocol behind the settings window.
 //!
-//! `/` serves the embedded UI (and `/logo.png`) and `/lib/<id>/<file>` serves files from the
+//! `/` serves the embedded page, `/ui/` its styles and scripts, and `/lib/<id>/<file>` files from the
 //! wallpaper library so the page can preview videos, shaders and web pages.
 //! Byte ranges are honoured so large videos stream instead of loading whole.
 
@@ -17,8 +17,15 @@ pub const SCHEME: &str = "nouwall";
 /// URL the settings page is loaded from (wry maps custom schemes to this on Windows).
 pub const ORIGIN: &str = "http://nouwall.localhost/";
 
-const UI_HTML: &str = include_str!("../assets/ui/settings.html");
-const LOGO_PNG: &[u8] = include_bytes!("../assets/icon/logo.png");
+/// Everything the settings page is made of, embedded in the program: path, type, content.
+const PAGE: &[(&str, &str, &[u8])] = &[
+    ("/", "text/html; charset=utf-8", include_bytes!("../assets/ui/settings.html")),
+    ("/index.html", "text/html; charset=utf-8", include_bytes!("../assets/ui/settings.html")),
+    ("/logo.png", "image/png", include_bytes!("../assets/icon/logo.png")),
+    ("/ui/settings.css", "text/css; charset=utf-8", include_bytes!("../assets/ui/settings.css")),
+    ("/ui/settings.js", "text/javascript; charset=utf-8", include_bytes!("../assets/ui/settings.js")),
+    ("/ui/strings.js", "text/javascript; charset=utf-8", include_bytes!("../assets/ui/strings.js")),
+];
 /// Largest slice returned for one range request.
 const MAX_CHUNK: u64 = 4 * 1024 * 1024;
 
@@ -26,11 +33,8 @@ type Resp = Response<Cow<'static, [u8]>>;
 
 pub fn handle(request: Request<Vec<u8>>) -> Resp {
     let path = request.uri().path();
-    if path == "/" || path == "/index.html" {
-        return respond(StatusCode::OK, "text/html; charset=utf-8", UI_HTML.as_bytes().to_vec());
-    }
-    if path == "/logo.png" {
-        return respond(StatusCode::OK, "image/png", LOGO_PNG.to_vec());
+    if let Some((_, mime, body)) = PAGE.iter().find(|(p, ..)| *p == path) {
+        return respond(StatusCode::OK, mime, Cow::Borrowed(body));
     }
     let Some(rest) = path.strip_prefix("/lib/") else {
         return not_found();
@@ -48,17 +52,17 @@ pub fn handle(request: Request<Vec<u8>>) -> Resp {
     }
 }
 
-fn respond(status: StatusCode, mime: &str, body: Vec<u8>) -> Resp {
+fn respond(status: StatusCode, mime: &str, body: Cow<'static, [u8]>) -> Resp {
     Response::builder()
         .status(status)
         .header(header::CONTENT_TYPE, mime)
         .header(header::CACHE_CONTROL, "no-cache")
-        .body(Cow::Owned(body))
+        .body(body)
         .unwrap_or_else(|_| Response::new(Cow::Borrowed(&[][..])))
 }
 
 fn not_found() -> Resp {
-    respond(StatusCode::NOT_FOUND, "text/plain", b"not found".to_vec())
+    respond(StatusCode::NOT_FOUND, "text/plain", Cow::Borrowed(b"not found"))
 }
 
 /// Map `<id>/<relative path>` into the library, refusing anything that could
@@ -187,6 +191,27 @@ mod tests {
         assert_eq!(parse_range("bytes=-10", 100), Some((90, 99)));
         assert_eq!(parse_range("bytes=100-", 100), None);
         assert_eq!(parse_range("items=0-1", 100), None);
+    }
+
+    /// Every file the page asks for is embedded, so a new script cannot be forgotten here.
+    #[test]
+    fn page_files_are_embedded() {
+        let get = |path: &str| PAGE.iter().find(|(p, ..)| *p == path).map(|(_, _, body)| std::str::from_utf8(body).unwrap_or(""));
+        let html = get("/").unwrap();
+        let mut wanted: Vec<String> = html.split('"').filter(|s| s.starts_with("/ui/")).map(str::to_string).collect();
+        assert!(wanted.len() >= 2, "{wanted:?}");
+        let mut seen = 0;
+        while seen < wanted.len() {
+            let body = get(&wanted[seen]).unwrap_or_else(|| panic!("{} is not embedded", wanted[seen]));
+            for line in body.lines().filter(|l| l.contains("from './")) {
+                let name = line.split("from './").nth(1).and_then(|r| r.split('\'').next()).unwrap();
+                let path = format!("/ui/{name}");
+                if !wanted.contains(&path) {
+                    wanted.push(path);
+                }
+            }
+            seen += 1;
+        }
     }
 
     #[test]

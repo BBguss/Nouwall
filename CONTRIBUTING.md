@@ -59,8 +59,10 @@ Include:
   `tr!("English {x}", "Indonesia {x}", x = ...)` from `nouwall_core`. In the
   settings UI, add the key to both `STRINGS.en` and `STRINGS.id` and reference it
   with `data-i18n="key"` or `t('key')`. Keep messages short and concrete.
-- The settings UI (`crates/nouwall/assets/ui/settings.html`) is a single file
-  with no build step. It uses inline Lucide SVG icons and no emoji.
+- The settings UI (`crates/nouwall/assets/ui/`) is plain HTML, CSS and JavaScript
+  modules with no build step and no packages. It uses inline Lucide SVG icons and
+  no emoji. `node --test crates/nouwall/assets/ui/tests/` checks its logic and
+  texts. List a new file in `PAGE` (`ui_server.rs`) so it is embedded.
 - The app icon is generated from the artwork in `docs/assets/brand/`. After
   changing it, run `python3 scripts/make-icons.py` (needs Pillow) and commit the
   generated files under `crates/nouwall/assets/icon/` and `docs/assets/`.
