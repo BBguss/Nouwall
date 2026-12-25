@@ -5,7 +5,7 @@ use std::cell::RefCell;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
-use std::sync::mpsc;
+use std::sync::{mpsc, Arc};
 use std::time::{Duration, Instant, SystemTime};
 
 use nouwall_core::fade::{duration as fade_time, SECONDS as FADE_SECONDS};
@@ -17,6 +17,7 @@ use nouwall_core::span;
 use nouwall_core::stats::{CpuLoad, Rate, Stats};
 use nouwall_core::tier::effective_shader_fps;
 use nouwall_core::timing::{Debounce, DeviceLoss, Recovery};
+use nouwall_core::trial::{self, Trials};
 use nouwall_core::update::Version;
 use nouwall_core::{
     Codec, Config, ConfigError, Display, Entry, GeneralSettings, HardwareInfo, Kind, Library, Manifest, MonitorInfo, MonitorTarget,
@@ -69,6 +70,8 @@ const PRECISE_WAIT: Duration = Duration::from_millis(50);
 const REPAINT_LIMIT: Duration = Duration::from_secs(3);
 const MEMORY_CHECK: Duration = Duration::from_secs(5);
 const ORDER_PAUSE: Duration = Duration::from_secs(1);
+/// How often to look whether a wallpaper that starts for the first time works.
+const TRIAL_CHECK: Duration = Duration::from_secs(1);
 /// Unfinished imports older than this are not running any more.
 const LEFTOVER_AGE: Duration = Duration::from_secs(3600);
 /// After sign-in the network needs a moment.
@@ -328,6 +331,8 @@ pub struct App {
     memory_low: bool,
     next_memory_check: Instant,
     device_loss: DeviceLoss,
+    /// Which wallpapers are known to work, and which ended nouwall.
+    trials: Arc<Trials>,
     /// When to start wallpapers again that stopped with the graphics device.
     retry_at: Option<Instant>,
     web_ctx: Rc<RefCell<WebContext>>,
@@ -451,6 +456,7 @@ impl App {
             memory_low: false,
             next_memory_check: Instant::now(),
             device_loss: DeviceLoss::default(),
+            trials: Arc::new(Trials::open(paths::trial_file(), |e| log::warn!("{e}"))),
             retry_at: None,
             web_ctx,
             settings: None,
@@ -503,6 +509,7 @@ impl App {
             log::warn!("library: {e}");
         }
         self.features.read_shaders(&entries);
+        self.trials.keep(|id| entries.iter().any(|e| e.id == id));
         self.entries = entries;
         self.read_videos();
     }
@@ -519,11 +526,16 @@ impl App {
         }
         self.codecs_read |= codecs;
         self.videos_read.extend(unknown.iter().map(|e| e.id.clone()));
-        let library = self.library.clone();
+        let (library, trials, system) = (self.library.clone(), self.trials.clone(), self.system());
         let started = self.in_background("video info", move || {
             lower_priority();
             let missing = codecs.then(media_info::missing_decoders);
-            unknown.iter_mut().for_each(|e| commands::refresh_video_meta(&library, e));
+            for e in &mut unknown {
+                if trials.read(&e.id, &trial::version(e, &system)) {
+                    commands::refresh_video_meta(&library, e);
+                    trials.read_done(&e.id);
+                }
+            }
             Done::Videos { entries: unknown, missing }
         });
         if let Err(e) = started {
@@ -654,6 +666,11 @@ impl App {
         }
     }
 
+    /// What may change how wallpapers work besides their files.
+    fn system(&self) -> String {
+        format!("{} {} {}", self.hw.gpu.name, self.hw.gpu.driver, self.hw.os_build)
+    }
+
     fn make_renderer(&mut self, idx: usize, id: &str) -> Result<Box<dyn Renderer>, LoadError> {
         let hwnd = self.hosts[idx].hwnd;
         let size = self.hosts[idx].size();
@@ -663,6 +680,12 @@ impl App {
             Err(_) if entry.manifest.is_remote() => PathBuf::new(),
             Err(e) => return Err(LoadError::Wallpaper(e.to_string())),
         };
+        if !self.trials.start(id, &trial::version(&entry, &self.system())) {
+            return Err(LoadError::Wallpaper(tr!(
+                "nouwall ended while it was starting, so it stays off. \"Try again\" in the settings, or applying it again, starts it",
+                "nouwall berhenti saat wallpaper ini dimulai, jadi tidak dimulai lagi. \"Coba lagi\" di pengaturan, atau memasangnya lagi, akan memulainya"
+            )));
+        }
         let display = entry.manifest.display.sanitized();
         let opts = self.options(&self.hosts[idx].monitor, Some(&entry.manifest));
         let device = &self.hosts[idx].monitor.device;
@@ -671,7 +694,7 @@ impl App {
                 let shader = commands::Shader::read(&entry).map_err(LoadError::Wallpaper)?;
                 let (channels, problems) = channels::resolve(&entry.dir, &entry.manifest.channels);
                 problems.iter().for_each(|p| log::warn!("{id}: {p}"));
-                let source = Source { lang: shader.lang, text: shader.source, params: shader.params, channels };
+                let source = Source { shader: shader.full(), params: shader.params, channels };
                 let gpu = self.gpus.get(device).map_err(LoadError::Device)?;
                 let mut r = ShaderRenderer::new(&gpu, hwnd, size, source, opts).map_err(LoadError::Device)?;
                 r.set_params(&entry.manifest.values);
@@ -705,6 +728,9 @@ impl App {
     /// The wallpaper does not work. A new version of the one that still shows is
     /// dropped, anything else is replaced by a plain colour.
     fn failed(&mut self, idx: usize, text: String) {
+        if let Some(id) = &self.hosts[idx].wallpaper {
+            self.trials.gave_up(id);
+        }
         match self.hosts[idx].go_back() {
             Some(id) => {
                 log::warn!("{id}: the new version does not work: {text}");
@@ -751,6 +777,19 @@ impl App {
         }
         if failed {
             self.push_state();
+        }
+    }
+
+    /// Tell what became of the wallpapers that started for the first time.
+    fn settle_trials(&self) {
+        for id in self.trials.trying() {
+            let hosts: Vec<&Host> = self.hosts.iter().filter(|h| h.wallpaper.as_ref() == Some(&id)).collect();
+            if hosts.iter().any(|h| h.failure.is_none() && h.renderer.as_ref().is_some_and(|r| r.ready())) {
+                self.trials.works(&id);
+            } else if hosts.iter().all(|h| h.failure.is_some()) {
+                // Another wallpaper took its place, or it cannot be shown.
+                self.trials.gave_up(&id);
+            }
         }
     }
 
@@ -895,6 +934,9 @@ impl App {
             self.gpus.iter().for_each(|g| g.trim());
         }
         self.tick = pause::check_every(&states, self.windows.is_complete());
+        if !self.trials.trying().is_empty() {
+            self.tick = self.tick.min(TRIAL_CHECK);
+        }
         self.next_tick = self.next_tick.min(now + self.tick);
         self.update_efficiency();
     }
@@ -934,6 +976,7 @@ impl App {
         }
         self.gpus.tidy(Instant::now());
         self.check_health();
+        self.settle_trials();
         if self.desktop.is_none() || self.hosts.is_empty() {
             self.attach();
         } else if self.desktop.is_some_and(|d| !d.is_alive()) {
@@ -1054,6 +1097,7 @@ impl App {
         commands::assign(&mut self.config, &self.hw, target.clone(), id);
         self.picked(&target);
         self.save_config();
+        self.try_again(id);
         self.load_wallpapers(false);
         self.refresh_tray();
         Ok(json!({ "applied": true, "warnings": warnings }))
@@ -1095,6 +1139,7 @@ impl App {
                     "description": e.manifest.description,
                     "video": e.manifest.video,
                     "shader_cost": e.manifest.shader_cost,
+                    "held": self.trials.is_held(&e.id),
                     "remote": e.manifest.is_remote(),
                     "warnings": commands::warnings(e, &self.hw, &self.report, &target),
                 });
@@ -1592,6 +1637,7 @@ impl App {
             }
             self.render_due(Instant::now());
         }
+        self.trials.close();
         let mut steps = Steps::begin();
         self.settings = None;
         steps.done("settings window closed");

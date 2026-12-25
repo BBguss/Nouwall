@@ -10,6 +10,7 @@ use nouwall_core::{Adjust, Display, Kind, Manifest, Step};
 pub mod blur;
 pub mod channels;
 pub mod colours;
+pub mod compile;
 pub mod gpu;
 pub mod hlsl;
 pub mod image;

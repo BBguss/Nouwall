@@ -12,7 +12,7 @@ use naga::back::hlsl;
 use naga::valid::{Capabilities, ModuleInfo, ValidationFlags, Validator};
 use naga::{Block, Expression, Function, Handle, Module, ResourceBinding, SampleLevel, Statement};
 
-use crate::shader_source::{FullShader, ShaderError};
+use crate::shader_source::{with_deep_stack, FullShader, ShaderError};
 use crate::tr;
 
 /// Textures a shader can read (`iChannel0` to `iChannel3`).
@@ -41,6 +41,21 @@ pub struct Reads {
 }
 
 impl Reads {
+    fn flags(&mut self) -> [&mut bool; 5 + CHANNELS] {
+        let [a, b, c, d] = &mut self.channels;
+        [&mut self.time, &mut self.date, &mut self.mouse, &mut self.audio, &mut self.params, a, b, c, d]
+    }
+
+    pub(crate) fn to_bits(mut self) -> u16 {
+        self.flags().into_iter().rev().fold(0, |bits, on| bits << 1 | u16::from(*on))
+    }
+
+    pub(crate) fn from_bits(bits: u16) -> Self {
+        let mut r = Self::default();
+        r.flags().into_iter().enumerate().for_each(|(i, on)| *on = bits >> i & 1 == 1);
+        r
+    }
+
     /// The picture changes by itself, without any input.
     pub fn animated(&self) -> bool {
         self.time || self.date
@@ -136,6 +151,10 @@ impl Program {
 
     /// Write the shader for `ps_5_0`.
     pub fn hlsl(&self, variant: Variant) -> Result<Hlsl, String> {
+        with_deep_stack(|| self.write(variant))?
+    }
+
+    fn write(&self, variant: Variant) -> Result<Hlsl, String> {
         let internal = |e: &dyn fmt::Display| tr!("cannot translate the shader: {e}", "shader tidak bisa diterjemahkan: {e}");
         let (module, info) = if variant.top_mip {
             let module = with_top_mip(self.module.clone());

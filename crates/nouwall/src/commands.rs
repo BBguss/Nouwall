@@ -8,7 +8,8 @@ use nouwall_core::policy::{self, Warning};
 use nouwall_core::tier::{classify, TierReport};
 use nouwall_core::library::{inspect_folder, FolderContent, FolderError, LibraryError};
 use nouwall_core::package::{self, title_from, Limits, PackageError};
-use nouwall_core::shader_source::{assemble, standalone};
+use nouwall_core::shader_limits;
+use nouwall_core::shader_source::{assemble, standalone, FullShader};
 use nouwall_core::{
     params, picture, slideshow, Config, ConfigFile, Entry, HardwareInfo, Kind, Library, Manifest, MonitorInfo, MonitorTarget, Param,
     ParamValue, Profiles, Progress, ShaderError, ShaderLang, Slideshow, Values, VideoMeta,
@@ -229,17 +230,18 @@ pub struct Shader {
 impl Shader {
     pub fn read(entry: &Entry) -> Result<Self, String> {
         let path = entry.entry_path().map_err(|e| e.to_string())?;
+        if fs::metadata(&path).is_ok_and(|m| m.len() > shader_limits::MAX_BYTES as u64) {
+            return Err(shader_limits::too_long());
+        }
         let source = fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
         let (params, mistakes) = params::collect(&source, &entry.manifest.params);
         let mistakes = mistakes.into_iter().map(|e| ShaderError { line: e.line, column: 0, message: e.message }).collect();
         Ok(Self { lang: ShaderLang::from_path(&path), source, params, mistakes })
     }
 
-    /// Every error in the shader, with the author's line numbers.
-    pub fn errors(&self) -> Vec<ShaderError> {
-        let mut out = self.mistakes.clone();
-        out.extend(assemble(self.lang, &self.source, &self.params).check().err().unwrap_or_default());
-        out
+    /// What the compiler gets.
+    pub fn full(&self) -> FullShader {
+        assemble(self.lang, &self.source, &self.params)
     }
 
     /// The source with `values` filled in.

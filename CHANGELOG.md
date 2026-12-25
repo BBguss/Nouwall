@@ -13,6 +13,7 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - A `wallpaper.toml` can only name files inside its own folder. Entries that point anywhere else are refused.
 - The settings window stays on its own page and accepts commands only from there.
 - Shared `.zip` wallpapers are checked before anything reaches the library: file names, number and size of files, and no programs.
+- A shader is checked for its size and nesting first, and compiled in a process of its own with a limit on time and memory. A shader that the compiler cannot take is an error with a line number and no longer ends Nouwall.
 
 ### Added
 
@@ -53,6 +54,7 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Shaders are compiled in the background and the result is kept, so the next start does not compile them again.
 - Shaders that do not move by themselves are drawn once instead of all the time.
 - Errors in a shader point to the line in your own file.
+- A wallpaper that ended Nouwall while it started for the first time is not started again by itself. It keeps its place; "Try again" in the settings or applying it again starts it.
 - Videos share one graphics device with the other wallpapers, and monitors that show the same video share one decoder. New frames are shown without waiting for the screen.
 - A paused video gives back its decoder after a minute, or at once when the session is locked or the display is off. The picture stays and the video goes on where it stopped.
 - A paused web page goes to sleep behind a picture of itself and gives back most of its memory. It wakes up behind that picture, so nothing flashes.

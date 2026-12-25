@@ -41,6 +41,11 @@ pub fn recent_file() -> PathBuf {
     local_dir().join("recent.toml")
 }
 
+/// Which wallpapers are known to work, see `nouwall_core::trial`.
+pub fn trial_file() -> PathBuf {
+    local_dir().join("trial.toml")
+}
+
 /// The engine's answer to `status <token>`, read and deleted by `nouwallctl`.
 pub fn status_file(token: u32) -> PathBuf {
     local_dir().join(format!("status-{token}.json"))

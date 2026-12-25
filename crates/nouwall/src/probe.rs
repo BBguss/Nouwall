@@ -10,7 +10,7 @@ use windows::Win32::Graphics::Direct3D::{
 };
 use windows::Win32::Graphics::Direct3D11::*;
 use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_NV12;
-use windows::Win32::Graphics::Dxgi::{CreateDXGIFactory1, IDXGIAdapter1, IDXGIFactory1, DXGI_ADAPTER_FLAG_SOFTWARE};
+use windows::Win32::Graphics::Dxgi::{CreateDXGIFactory1, IDXGIAdapter1, IDXGIDevice, IDXGIFactory1, DXGI_ADAPTER_FLAG_SOFTWARE};
 use windows::Win32::Graphics::Gdi::{
     EnumDisplayDevicesW, EnumDisplayMonitors, EnumDisplaySettingsW, GetMonitorInfoW, DEVMODEW, DISPLAY_DEVICEW,
     DISPLAY_DEVICE_ACTIVE, ENUM_CURRENT_SETTINGS, HDC, HMONITOR, MONITORINFOEXW,
@@ -56,6 +56,7 @@ fn probe_gpu() -> (GpuInfo, Option<ID3D11Device>) {
         kind: GpuKind::Software,
         dedicated_vram_mb: 0,
         feature_level: 0,
+        driver: String::new(),
     };
     let Ok(factory) = (unsafe { CreateDXGIFactory1::<IDXGIFactory1>() }) else {
         return (unknown, None);
@@ -78,6 +79,7 @@ fn probe_gpu() -> (GpuInfo, Option<ID3D11Device>) {
     let name = from_wide(&desc.Description);
     let vendor_id = desc.VendorId;
     let dedicated_vram_mb = (desc.DedicatedVideoMemory / (1024 * 1024)) as u64;
+    let driver = driver_version(&adapter).unwrap_or_default();
     let (device, feature_level) = create_d3d11(&adapter).unzip();
     let kind = if software || vendor_id == VENDOR_MICROSOFT {
         GpuKind::Software
@@ -91,7 +93,13 @@ fn probe_gpu() -> (GpuInfo, Option<ID3D11Device>) {
         }
     };
     let feature_level = feature_level.map_or(0, |l| l.0 as u32);
-    (GpuInfo { name, vendor_id, kind, dedicated_vram_mb, feature_level }, device)
+    (GpuInfo { name, vendor_id, kind, dedicated_vram_mb, feature_level, driver }, device)
+}
+
+fn driver_version(adapter: &IDXGIAdapter1) -> windows::core::Result<String> {
+    // SAFETY: the interface id is valid for the call.
+    let version = unsafe { adapter.CheckInterfaceSupport(&IDXGIDevice::IID) }?;
+    Ok([48, 32, 16, 0].map(|shift| (version >> shift & 0xffff).to_string()).join("."))
 }
 
 /// Integrated GPUs share their memory with the processor.

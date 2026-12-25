@@ -98,6 +98,7 @@ impl App {
             "edit_shader" => self.edit_shader(args),
             "plan" => self.set_plan(args),
             "look" => self.look(args),
+            "try_again" => arg::<String>(args, "id").map(|id| self.try_again(&id)).map(|()| Value::Null),
             _ => return None,
         })
     }
