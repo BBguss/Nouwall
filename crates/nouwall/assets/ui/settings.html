@@ -563,6 +563,7 @@ pre.code { margin: 0; padding: 12px 14px; border-radius: var(--r-sm); background
               <div class="rows">
                 <div class="srow"><div class="t"><b data-i18n="set.autostart"></b><span data-i18n="set.autostart.sub"></span></div><div class="ctrl"><label class="switch"><input type="checkbox" data-key="autostart" data-i18n-aria="set.autostart"><span></span></label></div></div>
                 <div class="srow"><div class="t"><b data-i18n="set.suppress"></b><span data-i18n="set.suppress.sub"></span></div><div class="ctrl"><label class="switch"><input type="checkbox" data-key="suppress_warnings" data-i18n-aria="set.suppress"><span></span></label></div></div>
+                <div class="srow"><div class="t"><b data-i18n="set.updates"></b><span data-i18n="set.updates.sub"></span></div><div class="ctrl"><label class="switch"><input type="checkbox" data-key="check_updates" data-i18n-aria="set.updates"><span></span></label></div></div>
               </div>
             </div>
           </div>
@@ -578,8 +579,10 @@ pre.code { margin: 0; padding: 12px 14px; border-radius: var(--r-sm); background
               <div class="t">
                 <h2>nouwall <span class="chip accent" id="ver"></span></h2>
                 <p data-i18n="about.lead"></p>
+                <p id="latest" hidden></p>
               </div>
               <div class="btns">
+                <button class="btn primary" id="openRelease" data-i18n="about.release" hidden></button>
                 <button class="btn" id="openRepo"><svg class="i"><use href="#i-code"/></svg>GitHub</button>
                 <button class="btn danger" id="quit"><svg class="i"><use href="#i-x"/></svg><span data-i18n="about.quit"></span></button>
               </div>
@@ -706,6 +709,7 @@ addEventListener('nouwall:resume', start);</pre></div>
       'set.audio': 'Audio', 'set.audio.sub': 'For videos and web pages', 'set.mute': 'Mute wallpapers', 'set.mute.sub': 'No sound from videos and web pages', 'set.volume': 'Volume',
       'set.general': 'General', 'set.autostart': 'Start with Windows', 'set.autostart.sub': 'Run nouwall when you sign in to Windows',
       'set.suppress': 'Skip hardware warnings', 'set.suppress.sub': 'Apply right away even beyond what the device handles well',
+      'set.updates': 'Check for new versions', 'set.updates.sub': 'Asks GitHub once a day. Nothing is downloaded or installed.',
       'about.lead': 'Open-source live wallpapers for Windows. Shaders, videos and web pages run behind your desktop icons, with automatic warnings based on what your hardware can handle.',
       'about.quit': 'Quit', 'about.files': 'File locations', 'about.openLib': 'Library folder', 'about.copy': 'Copy', 'about.copyAria': 'Copy {k} location',
       'about.make': 'Making wallpapers', 'about.make.sub': 'Each wallpaper is a folder with a wallpaper.toml',
@@ -713,6 +717,8 @@ addEventListener('nouwall:resume', start);</pre></div>
       'about.wgsl': 'Uniforms are available in <span class="mono">u</span>: resolution, time, mouse, frame, date.',
       'about.web': 'Any page. While the wallpaper is paused the page receives these events.',
       'about.license': 'Licensed under MIT or Apache-2.0.',
+      'about.latest': 'This is the latest version.', 'about.newer': 'Version {v} is available.', 'about.release': 'Open release page',
+      'toast.newer': 'nouwall {v} is available. The link is under About.',
       'dlg.cancel': 'Cancel', 'dlg.useAnyway': 'Use anyway',
       'confirm.crit': 'This device does not handle this wallpaper well', 'confirm.warn': 'Your device may not run this smoothly',
       'confirm.lead': '{title} is beyond what is recommended for this device (tier {tier}).',
@@ -779,6 +785,7 @@ addEventListener('nouwall:resume', start);</pre></div>
       'set.audio': 'Audio', 'set.audio.sub': 'Untuk video dan halaman web', 'set.mute': 'Bisukan wallpaper', 'set.mute.sub': 'Tanpa suara dari video dan halaman web', 'set.volume': 'Volume',
       'set.general': 'Umum', 'set.autostart': 'Mulai bersama Windows', 'set.autostart.sub': 'Jalankan nouwall saat masuk ke Windows',
       'set.suppress': 'Lewati peringatan hardware', 'set.suppress.sub': 'Langsung pasang walau melebihi kemampuan perangkat',
+      'set.updates': 'Cek versi baru', 'set.updates.sub': 'Menanyakan GitHub sekali sehari. Tidak ada yang diunduh atau dipasang.',
       'about.lead': 'Live wallpaper open source untuk Windows. Shader, video, dan halaman web berjalan di belakang ikon desktop, dengan peringatan otomatis sesuai kemampuan hardware.',
       'about.quit': 'Keluar', 'about.files': 'Lokasi berkas', 'about.openLib': 'Folder library', 'about.copy': 'Salin', 'about.copyAria': 'Salin lokasi {k}',
       'about.make': 'Membuat wallpaper', 'about.make.sub': 'Setiap wallpaper adalah folder dengan wallpaper.toml',
@@ -786,6 +793,8 @@ addEventListener('nouwall:resume', start);</pre></div>
       'about.wgsl': 'Uniform tersedia di <span class="mono">u</span>: resolution, time, mouse, frame, date.',
       'about.web': 'Halaman biasa. Saat wallpaper dijeda, halaman menerima event berikut.',
       'about.license': 'Dilisensikan MIT atau Apache-2.0.',
+      'about.latest': 'Ini versi terbaru.', 'about.newer': 'Versi {v} sudah tersedia.', 'about.release': 'Buka halaman rilis',
+      'toast.newer': 'nouwall {v} sudah tersedia. Tautannya ada di Tentang.',
       'dlg.cancel': 'Batal', 'dlg.useAnyway': 'Tetap pakai',
       'confirm.crit': 'Perangkat tidak mendukung wallpaper ini dengan baik', 'confirm.warn': 'Perangkat Anda mungkin tidak mendukung ini dengan lancar',
       'confirm.lead': '{title} melebihi kemampuan yang disarankan untuk perangkat ini (tier {tier}).',
@@ -1464,8 +1473,14 @@ struct NouwallUniforms { resolution: vec3<f32>, time: f32, mouse: vec4<f32>, tim
   $('#tierOverride').addEventListener('change', async () => { await saveSettings(); toast(t('toast.tier')); });
 
   // ---------- about ----------
+  let toldVersion = store.get('nouwall.newer');
   function renderAbout() {
     $('#ver').textContent = 'v' + state.version;
+    const l = state.latest;
+    $('#latest').hidden = !l;
+    $('#latest').textContent = l ? t(l.newer ? 'about.newer' : 'about.latest', { v: l.version }) : '';
+    $('#openRelease').hidden = !(l && l.newer);
+    if (l && l.newer && toldVersion !== l.version) { toldVersion = l.version; store.set('nouwall.newer', l.version); toast(t('toast.newer', { v: l.version })); }
     $('#paths').innerHTML = [['Library', state.paths.library], ['Config', state.paths.config], ['Log', state.paths.log]]
       .map(([k, p]) => `<div class="path"><span class="k">${k}</span><code>${esc(p)}</code><button class="btn ghost sm icon" data-copy="${esc(p)}" title="${esc(t('about.copy'))}" aria-label="${esc(t('about.copyAria', { k }))}">${icon('copy')}</button></div>`).join('');
   }
@@ -1618,6 +1633,7 @@ struct NouwallUniforms { resolution: vec3<f32>, time: f32, mouse: vec4<f32>, tim
   $('#openLib').onclick = () => call('open_library');
   $('#openLog').onclick = () => call('open_log');
   $('#openRepo').onclick = () => call('open_url', { url: 'https://github.com/BBguss/Nouwall' });
+  $('#openRelease').onclick = () => call('open_url', { url: state.latest.url });
   $('#quit').onclick = () => call('quit');
   document.addEventListener('keydown', e => { if (e.key === 'Escape' && !$('#importMenu').hidden) { closeMenu(); $('#importBtn').focus(); } });
 

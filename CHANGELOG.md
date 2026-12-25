@@ -11,6 +11,10 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - A `wallpaper.toml` can only name files inside its own folder. Entries that point anywhere else are refused.
 - The settings window stays on its own page and accepts commands only from there.
 
+### Added
+
+- An optional check for new versions (Settings > General, off by default). It asks GitHub once a day and shows a link; nothing is downloaded or installed.
+
 ### Changed
 
 - When quality was lowered because frames ran late, Nouwall now raises it again after a quiet period instead of staying low until a restart.

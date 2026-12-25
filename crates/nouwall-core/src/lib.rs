@@ -17,6 +17,7 @@ pub mod policy;
 pub mod safe_path;
 pub mod tier;
 pub mod timing;
+pub mod update;
 pub mod window;
 
 pub use display::{Display, Fit, NormRect, Placement};
