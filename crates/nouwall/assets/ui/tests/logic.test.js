@@ -154,6 +154,17 @@ test('a new slot gets a time of its own', () => {
   assert.equal(L.freeTime([{ from: '08:00' }, { from: '21:15' }]), '14:30');
 });
 
+test('a wallpaper is put into a plan or taken out', () => {
+  assert.deepEqual(L.withItem(plan, 'd', true).items, ['a', 'b', 'c', 'd']);
+  assert.deepEqual(L.withItem(plan, 'b', true).items, ['a', 'b', 'c'], 'once is enough');
+  assert.deepEqual(L.withItem(plan, 'b', false).items, ['a', 'c']);
+  assert.equal(L.withItem({ ...plan, mode: 'interval', items: ['a'] }, 'a', false).mode, 'off', 'nothing left to show');
+  const draft = { ...L.editable({ ...plan, mode: 'interval', items: ['a'] }), interval_minutes: 60 };
+  assert.deepEqual([L.withItem(draft, 'd', true).items, L.withItem(draft, 'd', true).interval_minutes], [['a', 'd'], 60]);
+  assert.equal(L.withItem(draft, 'a', false).on, false);
+  assert.equal(L.withItem({ ...draft, kind: 'time' }, 'a', false).on, true, 'the times do not need the list');
+});
+
 test('moving an item', () => {
   assert.deepEqual(L.moveItem(['a', 'b', 'c'], 0, 2), ['b', 'c', 'a']);
   assert.deepEqual(L.moveItem(['a', 'b', 'c'], 2, 0), ['c', 'a', 'b']);

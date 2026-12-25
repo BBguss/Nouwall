@@ -185,6 +185,13 @@ export function withKind(p, kind) {
   if (kind === 'theme' && !p.light && !p.dark) [next.light, next.dark] = [p.items[0] || null, p.items[1] || p.items[0] || null];
   return next;
 }
+/** Put one wallpaper into the list of a plan, saved or being edited, or take it out. */
+export function withItem(p, id, there) {
+  const items = there ? [...new Set([...p.items, id])] : p.items.filter(x => x !== id), next = { ...p, items };
+  if (!items.length && p.mode === 'interval') next.mode = 'off';
+  if (!items.length && p.kind === 'interval') next.on = false;
+  return next;
+}
 export const minutes = time => { const m = /^(\d{1,2}):(\d{2})/.exec(time || ''); return m ? m[1] * 60 + +m[2] : 0; };
 export const hhmm = m => `${String(Math.floor(m / 60) % 24).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
 export const bySlot = slots => [...slots].sort((a, b) => minutes(a.from) - minutes(b.from));

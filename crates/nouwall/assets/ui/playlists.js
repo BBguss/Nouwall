@@ -1,5 +1,5 @@
 // The Playlists screen: what each monitor shows and when it changes.
-import { EVERY, KINDS, bySlot, clamp, dayParts, editable, freeTime, hhmm, kindOf, minutes, moveItem, planOf, withKind } from './logic.js';
+import { EVERY, KINDS, bySlot, clamp, dayParts, editable, freeTime, hhmm, kindOf, minutes, moveItem, planOf, withItem, withKind } from './logic.js';
 import { $, $$, KIND_ICON, actions, call, chip, dialog, emptyHtml, entry, esc, icon, kindName, monitorName, openMenu, redraw, run, screens, segHtml, setRangeFill, settingRow, switchHtml, t, titleOf, toast, tx, ui, wallpaperOptions } from './page.js';
 import { backAttr, thumbHtml } from './preview.js';
 
@@ -133,8 +133,9 @@ export function addToPlaylist(e) {
       for (const box of $$('[data-m]', d)) {
         const i = Number(box.dataset.m), p = saved(i), has = p.items.includes(e.id);
         if (box.disabled || box.checked === has) continue;
-        const items = box.checked ? [...p.items, e.id] : p.items.filter(x => x !== e.id);
-        await call('plan', { monitor: i, plan: { ...p, items, mode: items.length ? p.mode : 'off' } });
+        await call('plan', { monitor: i, plan: withItem(p, e.id, box.checked) });
+        // Changes that are not saved yet would take it back later.
+        if (drafts.has(i)) drafts.set(i, withItem(drafts.get(i), e.id, box.checked));
       }
       toast(t('pl.updated'));
     },
