@@ -3,7 +3,7 @@
 
 use std::path::Path;
 
-use nouwall_core::shader_source::{assemble, reads_audio_levels, ShaderLang};
+use nouwall_core::shader_source::{assemble, reads_audio_levels, standalone, ShaderLang};
 use nouwall_core::{params, ParamValue, Values};
 
 #[test]
@@ -24,6 +24,13 @@ fn built_in_shaders_compile() {
             panic!("{name}: {e:?}");
         }
         assert_eq!(reads_audio_levels(&source), name == "strings.glsl", "{name}");
+        // With constants instead of uniforms, as the preview runs it. `assemble`
+        // already has the audio levels, so those constants are left out.
+        let alone = standalone(full.lang, &source, &list, &Values::new());
+        let alone: Vec<&str> = alone.lines().filter(|l| !l.starts_with("const vec4 iAudio")).collect();
+        if let Err(e) = assemble(full.lang, &alone.join("\n"), &[]).check() {
+            panic!("{name} with constants: {e:?}");
+        }
         // Saved values of the wrong kind fall back to the defaults.
         let odd: Values = list.iter().map(|p| (p.name.clone(), ParamValue::Text("?".into()))).collect();
         assert_eq!(params::pack(&list, &odd), params::pack(&list, &Values::new()), "{name}");

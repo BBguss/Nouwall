@@ -11,7 +11,7 @@ use naga::front::{glsl, wgsl};
 use naga::valid::{Capabilities, ValidationFlags, Validator};
 use serde::Serialize;
 
-use crate::params::{self, Param};
+use crate::params::{self, Param, Values};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -201,6 +201,22 @@ pub fn assemble(lang: ShaderLang, source: &str, params: &[Param]) -> FullShader 
         body.push('\n');
     }
     FullShader { lang, offset: head.matches('\n').count() as u32, lines: body.matches('\n').count() as u32, code: format!("{head}{body}{epilogue}") }
+}
+
+/// The author's `source` with its parameters as constants and silent audio
+/// levels, for a renderer that only offers the Shadertoy values: the preview in
+/// the settings window.
+pub fn standalone(lang: ShaderLang, source: &str, params: &[Param], values: &Values) -> String {
+    let mut head = params::constants(params, values, lang);
+    if reads_audio_levels(source) {
+        head += match lang {
+            ShaderLang::Glsl => "const vec4 iAudio = vec4(0.0);\n",
+            ShaderLang::Wgsl => "struct NouwallExtras { audio: vec4<f32> };\nconst nouwall = NouwallExtras(vec4<f32>(0.0));\n",
+        };
+    }
+    let source = source.trim_start_matches('\u{feff}');
+    let version = |l: &&str| lang == ShaderLang::Glsl && l.trim_start().starts_with("#version");
+    source.lines().filter(|l| !version(l)).fold(head, |code, l| code + l + "\n")
 }
 
 /// Whether the shader reads the audio levels (`iAudio` or `nouwall.audio`).
