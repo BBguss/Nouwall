@@ -48,7 +48,9 @@ pub fn bounds(width: u32, height: u32) -> Rect {
 }
 
 pub struct WebRenderer {
+    // Closed first, so that nothing asks for files any more.
     webview: WebView,
+    _reading: Option<site::Reading>,
     host: HWND,
     page: Page,
     /// Set when the page finished loading.
@@ -85,8 +87,10 @@ impl WebRenderer {
             log::info!("web wallpaper: download refused");
             false
         });
+        let mut reading = None;
         if let Some(site) = site {
-            page = site::stay_on(site, page)?;
+            let (on_site, files) = site::stay_on(site, page, hwnd);
+            (page, reading) = (on_site, Some(files));
         }
         if opts.adjust != Adjust::default() {
             page = page.with_initialization_script(filter_script(opts.adjust));
@@ -104,6 +108,7 @@ impl WebRenderer {
             .map_err(|e| e.to_string())?;
         let r = Self {
             webview,
+            _reading: reading,
             host: hwnd.0,
             page: Page::new(Instant::now()),
             loaded,

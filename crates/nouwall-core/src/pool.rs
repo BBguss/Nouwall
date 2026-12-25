@@ -61,8 +61,12 @@ impl<T: Send + 'static, R: Send + 'static> Pool<T, R> {
             };
             drop(s);
             let result = job();
-            self.state().done.push((id, result));
-            (self.wake)();
+            let mut s = self.state();
+            if s.tickets.contains_key(&id) {
+                s.done.push((id, result));
+                drop(s);
+                (self.wake)();
+            }
         }
     }
 
@@ -136,13 +140,19 @@ mod tests {
     #[test]
     fn nothing_comes_after_clear() {
         let (p, woken) = pool(1);
-        let (go, wait) = channel();
-        p.add(1, move || wait.recv_timeout(LONG).map_or(0, |()| 1));
+        let ((go, wait), (began, running)) = (channel(), channel());
+        p.add(1, move || {
+            began.send(()).unwrap();
+            wait.recv_timeout(LONG).map_or(0, |()| 1)
+        });
         p.add(2, || 2);
+        running.recv_timeout(LONG).unwrap();
         p.clear();
-        // The first one may have been taken out before it began.
-        let _ = go.send(());
-        let _ = woken.recv_timeout(Duration::from_millis(200));
+        go.send(()).unwrap();
+        while Arc::strong_count(&p) > 1 {
+            std::thread::yield_now();
+        }
+        assert!(p.state().done.is_empty(), "a large file must not stay in memory");
         assert_eq!(p.finished(), []);
         p.add(3, || 3);
         while p.finished().is_empty() {
