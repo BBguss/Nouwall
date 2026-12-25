@@ -78,7 +78,9 @@ Each tier has a budget:
 |------|-------------|-----------:|-------------:|----------------:|
 | low  | 1920×1080 @ 30 | 30 | 75%  | 2 |
 | mid  | 2560×1440 @ 60 | 60 | 100% | 3 |
-| high | 3840×2160 @ 60 | 60 | 100% | 5 |
+| high | 3840×2160 @ 60 | 144 | 100% | 5 |
+
+Shaders run at up to 60 fps unless you raise the cap in **Settings**, and never faster than the monitor.
 
 Here is what happens when a wallpaper goes past that budget, for example a 4K HEVC video on an Intel HD 620:
 

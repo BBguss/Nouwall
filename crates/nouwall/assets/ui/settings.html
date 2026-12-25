@@ -98,6 +98,7 @@ header.top .sub { color: var(--text-3); font-size: 13px; overflow: hidden; text-
 .seg { display: inline-flex; padding: 3px; gap: 2px; border-radius: 11px; background: var(--bg-raised); border: 1px solid var(--line); max-width: 100%; overflow-x: auto; scrollbar-width: none; }
 .seg button { border: 0; background: transparent; height: 28px; padding: 0 12px; border-radius: 8px; color: var(--text-3); cursor: pointer; white-space: nowrap; font-size: 13px; font-weight: 500; transition: color .15s, background .15s; }
 .seg button:hover { color: var(--text); }
+.seg button:disabled { opacity: .4; cursor: default; color: var(--text-3); }
 .seg button[aria-pressed="true"] { background: var(--surface-3); color: var(--text); box-shadow: 0 1px 0 hsl(0 0% 100% / .05) inset, 0 2px 8px hsl(228 50% 2% / .35); }
 .seg.full { display: flex; width: 100%; }
 .seg.full button { flex: 1; }
@@ -695,7 +696,7 @@ addEventListener('nouwall:resume', start);</pre></div>
       'set.battery': 'Pause on battery', 'set.battery.sub': 'Stop completely when the laptop is unplugged',
       'set.saver': 'Battery saver', 'set.saver.sub': 'Halve the shader frame rate on battery',
       'set.downgrade': 'Lower quality automatically', 'set.downgrade.sub': 'Reduce render resolution, then fps, when frames run late',
-      'set.fps': 'Shader frame rate cap', 'set.fps.sub': 'The device tier may lower it further',
+      'set.fps': 'Shader frame rate cap', 'set.fps.sub': 'The device tier may lower it further', 'set.fps.limit': 'Tier {tier} allows up to {n} fps',
       'set.language': 'Language', 'set.language.sub': 'Bahasa antarmuka', 'set.language.auto': 'Same as Windows',
       'set.audio': 'Audio', 'set.audio.sub': 'For videos and web pages', 'set.mute': 'Mute wallpapers', 'set.mute.sub': 'No sound from videos and web pages', 'set.volume': 'Volume',
       'set.general': 'General', 'set.autostart': 'Start with Windows', 'set.autostart.sub': 'Run nouwall when you sign in to Windows',
@@ -768,7 +769,7 @@ addEventListener('nouwall:resume', start);</pre></div>
       'set.battery': 'Jeda saat memakai baterai', 'set.battery.sub': 'Berhenti total ketika laptop tidak dicolok',
       'set.saver': 'Mode hemat baterai', 'set.saver.sub': 'Frame rate shader dibagi dua saat memakai baterai',
       'set.downgrade': 'Turunkan kualitas otomatis', 'set.downgrade.sub': 'Kurangi resolusi render, lalu fps, bila frame terlambat',
-      'set.fps': 'Batas frame rate shader', 'set.fps.sub': 'Tier perangkat dapat menurunkannya lagi',
+      'set.fps': 'Batas frame rate shader', 'set.fps.sub': 'Tier perangkat dapat menurunkannya lagi', 'set.fps.limit': 'Tier {tier} mengizinkan hingga {n} fps',
       'set.language': 'Bahasa', 'set.language.sub': 'Interface language', 'set.language.auto': 'Ikuti Windows',
       'set.audio': 'Audio', 'set.audio.sub': 'Untuk video dan halaman web', 'set.mute': 'Bisukan wallpaper', 'set.mute.sub': 'Tanpa suara dari video dan halaman web', 'set.volume': 'Volume',
       'set.general': 'Umum', 'set.autostart': 'Mulai bersama Windows', 'set.autostart.sub': 'Jalankan nouwall saat masuk ke Windows',
@@ -1427,7 +1428,15 @@ struct NouwallUniforms { resolution: vec3<f32>, time: f32, mouse: vec4<f32>, tim
       const v = el.dataset.key === 'autostart' ? state.autostart : g[el.dataset.key];
       if (el.type === 'checkbox') el.checked = !!v; else el.value = String(v);
     });
-    $$('#fpsSeg button').forEach(b => b.setAttribute('aria-pressed', String(Number(b.dataset.fps) === g.fps_cap)));
+    // Show the rate that is really used; rates above the tier's limit cannot be chosen.
+    const limit = state.tier.budget.shader_fps, rates = $$('#fpsSeg button').map(b => Number(b.dataset.fps));
+    const used = Math.max(...rates.filter(r => r <= Math.min(g.fps_cap, limit)), rates[0]);
+    $$('#fpsSeg button').forEach(b => {
+      const fps = Number(b.dataset.fps);
+      b.disabled = fps > limit && fps !== rates[0];
+      b.title = b.disabled ? t('set.fps.limit', { tier: state.tier.tier.toUpperCase(), n: limit }) : '';
+      b.setAttribute('aria-pressed', String(fps === used));
+    });
     $$('#langSeg button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.lang === (g.language || 'auto'))));
     $('#volLabel').textContent = Math.round(g.volume * 100) + '%';
     $$('#tab-settings input[type=range]').forEach(setRangeFill);

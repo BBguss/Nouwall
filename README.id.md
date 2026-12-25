@@ -68,7 +68,9 @@ Saat dimulai, nouwall memetakan GPU ke sebuah tier lewat [`profiles.toml`](crate
 |------|--------------|-----------:|-------------:|-------------------:|
 | low  | 1920×1080 @ 30 | 30 | 75%  | 2 |
 | mid  | 2560×1440 @ 60 | 60 | 100% | 3 |
-| high | 3840×2160 @ 60 | 60 | 100% | 5 |
+| high | 3840×2160 @ 60 | 144 | 100% | 5 |
+
+Shader berjalan hingga 60 fps kecuali batasnya Anda naikkan di **Pengaturan**, dan tidak pernah lebih cepat dari monitor.
 
 Ini yang terjadi ketika wallpaper melampaui batas tersebut, misalnya video 4K HEVC di Intel HD 620:
 
