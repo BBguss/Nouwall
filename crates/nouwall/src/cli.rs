@@ -246,7 +246,7 @@ fn list_cmd(out: &Out) -> i32 {
         let _ = commands::save_config(&config);
     }
     let (entries, errors) = lib.scan();
-    let current = config.wallpaper_for(0).map(str::to_string);
+    let current = commands::primary_wallpaper(&config, &probe::monitors()).map(str::to_string);
     for e in &entries {
         let mark = if current.as_deref() == Some(e.id.as_str()) { "*" } else { " " };
         let extra = match &e.manifest.video {
@@ -311,7 +311,8 @@ fn apply_cmd(out: &Out, args: &[String]) -> i32 {
         out.line(tr!("Not applied. Run again with --force to use this wallpaper anyway.", "Tidak dipasang. Ulangi dengan --force untuk tetap memakai wallpaper ini."));
         return 3;
     }
-    config.assign(target, id.as_str());
+    config.bind_monitors(&hw.monitors);
+    commands::assign(&mut config, &hw, target, id);
     if let Err(e) = commands::save_config(&config) {
         out.line(tr!("cannot save config: {e}", "gagal menyimpan config: {e}"));
         return 1;

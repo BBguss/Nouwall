@@ -76,18 +76,24 @@ pub fn target_monitor(hw: &HardwareInfo, target: &MonitorTarget) -> Option<Monit
     .or_else(|| hw.monitors.first().cloned())
 }
 
+/// Put a wallpaper on all monitors, or on one of the connected ones.
+pub fn assign(config: &mut Config, hw: &HardwareInfo, target: MonitorTarget, id: &str) {
+    match &target {
+        MonitorTarget::Index(i) => match hw.monitors.get(*i) {
+            Some(m) => config.assign_to(m, id),
+            None => config.assign(target, id),
+        },
+        MonitorTarget::All(_) => config.assign(target, id),
+    }
+}
+
+/// The wallpaper on the primary monitor.
+pub fn primary_wallpaper<'a>(config: &'a Config, monitors: &[MonitorInfo]) -> Option<&'a str> {
+    config.wallpaper_for(monitors.first()?, monitors)
+}
+
 pub fn warnings(entry: &Entry, hw: &HardwareInfo, report: &TierReport, target: &MonitorTarget) -> Vec<Warning> {
-    let fallback = MonitorInfo {
-        index: 0,
-        device: String::new(),
-        x: 0,
-        y: 0,
-        width: 1920,
-        height: 1080,
-        refresh_hz: 60,
-        primary: true,
-    };
-    let monitor = target_monitor(hw, target).unwrap_or(fallback);
+    let monitor = target_monitor(hw, target).unwrap_or_else(MonitorInfo::placeholder);
     policy::evaluate(&entry.manifest, hw, report, &monitor)
 }
 

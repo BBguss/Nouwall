@@ -248,8 +248,9 @@ impl App {
             }
         };
         let library = commands::library();
+        let changed = builtin::install(&library, &mut config) | config.bind_monitors(&hw.monitors);
         // Never write over a file that could not be read.
-        if builtin::install(&library, &mut config) && config_error.is_none() {
+        if changed && config_error.is_none() {
             let _ = commands::save_config(&config);
         }
         let report = commands::tier_report(&hw, &profiles, &config);
@@ -304,7 +305,7 @@ impl App {
     }
 
     fn current_all(&self) -> Option<&str> {
-        self.config.wallpaper_for(0)
+        commands::primary_wallpaper(&self.config, &self.hw.monitors)
     }
 
     fn rescan_library(&mut self) {
@@ -430,7 +431,7 @@ impl App {
     /// (or on all of them with `force`).
     fn load_wallpapers(&mut self, force: bool) {
         for i in 0..self.hosts.len() {
-            let want = self.config.wallpaper_for(self.hosts[i].monitor.index).map(str::to_string);
+            let want = self.config.wallpaper_for(&self.hosts[i].monitor, &self.hw.monitors).map(str::to_string);
             if !force && want == self.hosts[i].wallpaper && self.hosts[i].renderer.is_some() {
                 continue;
             }
@@ -492,6 +493,7 @@ impl App {
         } else {
             self.hw.monitors = probe::monitors();
         }
+        self.config.bind_monitors(&self.hw.monitors);
         self.report = commands::tier_report(&self.hw, &self.profiles, &self.config);
     }
 
@@ -547,6 +549,7 @@ impl App {
         }
         self.config_mtime = modified;
         self.config_error = None;
+        self.config.bind_monitors(&self.hw.monitors);
         commands::apply_language(&self.config);
         self.report = commands::tier_report(&self.hw, &self.profiles, &self.config);
         self.rescan_library();
@@ -582,7 +585,7 @@ impl App {
         if serious && !force && !self.config.general.suppress_warnings {
             return Ok(json!({ "applied": false, "warnings": warnings }));
         }
-        self.config.assign(target, id);
+        commands::assign(&mut self.config, &self.hw, target, id);
         self.save_config();
         self.load_wallpapers(false);
         self.refresh_tray();
@@ -643,7 +646,7 @@ impl App {
                     "height": m.height,
                     "refresh_hz": m.refresh_hz,
                     "primary": m.primary,
-                    "wallpaper": self.config.wallpaper_for(m.index),
+                    "wallpaper": self.config.wallpaper_for(m, &self.hw.monitors),
                     "status": host.and_then(|h| h.renderer.as_ref()).map(|r| r.status()).unwrap_or_default(),
                     "paused": host.and_then(|h| h.paused),
                 })

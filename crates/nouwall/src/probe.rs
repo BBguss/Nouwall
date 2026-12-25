@@ -15,15 +15,15 @@ use windows::Win32::Graphics::Direct3D12::{
 use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_NV12;
 use windows::Win32::Graphics::Dxgi::{CreateDXGIFactory1, IDXGIAdapter1, IDXGIFactory1, DXGI_ADAPTER_FLAG_SOFTWARE};
 use windows::Win32::Graphics::Gdi::{
-    EnumDisplayMonitors, EnumDisplaySettingsW, GetMonitorInfoW, DEVMODEW, ENUM_CURRENT_SETTINGS, HDC, HMONITOR,
-    MONITORINFOEXW,
+    EnumDisplayDevicesW, EnumDisplayMonitors, EnumDisplaySettingsW, GetMonitorInfoW, DEVMODEW, DISPLAY_DEVICEW,
+    DISPLAY_DEVICE_ACTIVE, ENUM_CURRENT_SETTINGS, HDC, HMONITOR, MONITORINFOEXW,
 };
 use windows::Win32::System::Power::{GetSystemPowerStatus, SYSTEM_POWER_STATUS};
 use windows::Win32::System::Registry::{RegGetValueW, HKEY_LOCAL_MACHINE, RRF_RT_REG_SZ};
 use windows::Win32::System::SystemInformation::{GetSystemInfo, GlobalMemoryStatusEx, MEMORYSTATUSEX, SYSTEM_INFO};
-use windows::Win32::UI::WindowsAndMessaging::MONITORINFOF_PRIMARY;
+use windows::Win32::UI::WindowsAndMessaging::{EDD_GET_DEVICE_INTERFACE_NAME, MONITORINFOF_PRIMARY};
 
-use crate::util::{from_wide, wide};
+use crate::util::{from_wide, pcwstr, wide};
 
 const VENDOR_INTEL: u32 = 0x8086;
 const VENDOR_MICROSOFT: u32 = 0x1414;
@@ -168,6 +168,27 @@ fn probe_decode(adapter: &IDXGIAdapter1) -> Vec<DecodeCaps> {
     caps
 }
 
+/// Device interface path of the monitor shown on a display (`\\.\DISPLAY1`).
+fn monitor_id(display: &str) -> Option<String> {
+    let display = wide(display);
+    let mut first = None;
+    for i in 0.. {
+        let mut d = DISPLAY_DEVICEW { cb: std::mem::size_of::<DISPLAY_DEVICEW>() as u32, ..Default::default() };
+        if !unsafe { EnumDisplayDevicesW(pcwstr(&display), i, &mut d, EDD_GET_DEVICE_INTERFACE_NAME) }.as_bool() {
+            break;
+        }
+        let id = from_wide(&d.DeviceID);
+        if id.is_empty() {
+            continue;
+        }
+        if d.StateFlags.contains(DISPLAY_DEVICE_ACTIVE) {
+            return Some(id);
+        }
+        first.get_or_insert(id);
+    }
+    first
+}
+
 pub fn monitors() -> Vec<MonitorInfo> {
     unsafe extern "system" fn collect(h: HMONITOR, _: HDC, _: *mut RECT, data: LPARAM) -> BOOL {
         let list = &mut *(data.0 as *mut Vec<HMONITOR>);
@@ -188,6 +209,7 @@ pub fn monitors() -> Vec<MonitorInfo> {
             }
             let r = info.monitorInfo.rcMonitor;
             let device = from_wide(&info.szDevice);
+            let id = monitor_id(&device).unwrap_or_default();
             let mut mode = DEVMODEW { dmSize: std::mem::size_of::<DEVMODEW>() as u16, ..Default::default() };
             let dev = wide(&device);
             let refresh = if EnumDisplaySettingsW(windows::core::PCWSTR(dev.as_ptr()), ENUM_CURRENT_SETTINGS, &mut mode).as_bool() {
@@ -198,6 +220,7 @@ pub fn monitors() -> Vec<MonitorInfo> {
             Some(MonitorInfo {
                 index: 0,
                 device,
+                id,
                 x: r.left,
                 y: r.top,
                 width: (r.right - r.left) as u32,
