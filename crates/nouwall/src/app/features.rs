@@ -7,6 +7,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
 use nouwall_core::package::title_from;
+use nouwall_core::shader_source::reads_audio_levels;
 use nouwall_core::watch::Watch;
 use nouwall_core::{
     search, status::Decoder, write_atomic, Adjust, Director, HotkeyProblem, MonitorStatus, Motion, Param, Playback, Playlist, Query, ShaderError,
@@ -36,9 +37,27 @@ pub(super) struct Features {
     shader_errors: BTreeMap<String, Vec<ShaderError>>,
     /// When a shader was reloaded because its files changed, in Unix seconds.
     reloaded: BTreeMap<String, u64>,
-    params: BTreeMap<String, Vec<Param>>,
+    shaders: BTreeMap<String, ShaderFacts>,
     /// Set to stop the import or export that is running.
     job: Option<Arc<AtomicBool>>,
+}
+
+/// What the settings page needs to know about a shader, from its files.
+struct ShaderFacts {
+    params: Vec<Param>,
+    /// Pictures and sound for the preview.
+    channels: [Option<channels::Preview>; channels::COUNT],
+    /// It moves with the sound the computer plays.
+    sound: bool,
+}
+
+impl ShaderFacts {
+    fn read(e: &Entry) -> Option<Self> {
+        let shader = Shader::read(e).ok()?;
+        let channels = channels::previews(&e.dir, &e.manifest.channels);
+        let heard = channels.iter().flatten().any(|c| c.file.is_none());
+        Some(Self { sound: heard || reads_audio_levels(&shader.source), params: shader.params, channels })
+    }
 }
 
 impl Features {
@@ -75,15 +94,15 @@ impl Features {
         self.job.is_some()
     }
 
-    /// Read the parameters of every shader once per library scan.
-    pub(super) fn read_params(&mut self, entries: &[Entry]) {
+    /// Read every shader once per library scan.
+    pub(super) fn read_shaders(&mut self, entries: &[Entry]) {
         let shaders = entries.iter().filter(|e| e.manifest.kind == Kind::Shader);
-        self.params = shaders.filter_map(|e| Some((e.id.clone(), Shader::read(e).ok()?.params))).collect();
+        self.shaders = shaders.filter_map(|e| Some((e.id.clone(), ShaderFacts::read(e)?))).collect();
     }
 
     /// What the settings page needs to know about a wallpaper on top of the basics.
     pub(super) fn describe(&self, e: &Entry) -> Value {
-        let m = &e.manifest;
+        let (m, shader) = (&e.manifest, self.shaders.get(&e.id));
         json!({
             "tags": m.tags,
             "favourite": m.favourite,
@@ -93,7 +112,9 @@ impl Features {
             "playback": m.playback,
             "motion": m.motion,
             "slideshow": m.slideshow,
-            "params": self.params.get(&e.id),
+            "params": shader.map(|s| &s.params),
+            "channels": shader.map(|s| &s.channels),
+            "sound": shader.is_some_and(|s| s.sound),
             "values": m.values,
             "errors": self.shader_errors.get(&e.id),
             "reloaded": self.reloaded.get(&e.id),

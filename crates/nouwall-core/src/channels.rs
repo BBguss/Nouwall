@@ -73,6 +73,28 @@ pub struct Bound {
     pub wrap: Wrap,
 }
 
+/// A channel as the preview in the settings window needs it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Preview {
+    /// Picture in the wallpaper folder; `None` is the sound.
+    pub file: Option<String>,
+    pub filter: Filter,
+    pub wrap: Wrap,
+    pub flip: bool,
+}
+
+/// What [`resolve`] finds, with file names relative to `dir`.
+pub fn previews(dir: &Path, declared: &[Channel]) -> [Option<Preview>; COUNT] {
+    resolve(dir, declared).0.map(|bound| {
+        let Bound { input, filter, wrap } = bound?;
+        let (file, flip) = match input {
+            Input::Image { path, flip } => (Some(path.strip_prefix(dir).ok()?.to_str()?.replace('\\', "/")), flip),
+            Input::Audio => (None, false),
+        };
+        Some(Preview { file, filter, wrap, flip })
+    })
+}
+
 /// Find the input of every channel. Problems are messages for the user; the
 /// channel in question stays black.
 pub fn resolve(dir: &Path, declared: &[Channel]) -> ([Option<Bound>; COUNT], Vec<String>) {
@@ -142,6 +164,22 @@ mod tests {
         let (c, problems) = resolve(&dir, &[channel(0, "../secret.png"), channel(2, "gone.png"), channel(9, "audio")]);
         assert_eq!(problems.len(), 3);
         assert!(c.iter().all(Option::is_none));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn the_preview_gets_names_inside_the_folder() {
+        let dir = tmp("channels-preview");
+        std::fs::create_dir_all(dir.join("img")).unwrap();
+        std::fs::write(dir.join("img/noise 1.png"), b"x").unwrap();
+        std::fs::write(dir.join("iChannel3.png"), b"x").unwrap();
+        let noise = Channel { filter: Filter::Nearest, wrap: Wrap::Mirror, flip: false, ..channel(0, "img/noise 1.png") };
+        let shown = previews(&dir, &[noise, channel(1, "audio"), channel(2, "../secret.png")]);
+        let text = |i: usize| serde_json::to_string(&shown[i]).unwrap();
+        assert_eq!(text(0), r#"{"file":"img/noise 1.png","filter":"nearest","wrap":"mirror","flip":false}"#);
+        assert_eq!(text(1), r#"{"file":null,"filter":"linear","wrap":"repeat","flip":false}"#);
+        assert_eq!(text(2), "null");
+        assert_eq!(shown[3].as_ref().unwrap().file.as_deref(), Some("iChannel3.png"));
         std::fs::remove_dir_all(dir).unwrap();
     }
 
