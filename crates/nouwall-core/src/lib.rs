@@ -2,6 +2,7 @@
 //! hardware tier classification, warning policy, pause decisions and the
 //! frame-time governor. Everything here is pure and unit-tested on any OS.
 
+pub mod app_rules;
 pub mod config;
 pub mod display;
 pub mod governor;
@@ -16,6 +17,7 @@ pub mod safe_path;
 pub mod schedule;
 pub mod tier;
 
+pub use app_rules::{AppAction, AppRule, AppWhen, Programs};
 pub use display::{Display, Fit, NormRect, Placement};
 pub use config::{Assignment, Config, GeneralSettings, MonitorTarget};
 pub use governor::Governor;
