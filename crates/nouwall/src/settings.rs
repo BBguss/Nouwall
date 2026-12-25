@@ -2,6 +2,7 @@
 //! WebView2. Messages from the page are queued and handled by the app loop.
 
 use std::cell::RefCell;
+use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::OnceLock;
 
@@ -16,7 +17,7 @@ use windows::Win32::Graphics::Gdi::{
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::HiDpi::{GetDpiForMonitor, GetDpiForWindow, MDT_EFFECTIVE_DPI};
 use windows::Win32::UI::WindowsAndMessaging::*;
-use wry::{NewWindowResponse, WebContext, WebView};
+use wry::{DragDropEvent, NewWindowResponse, WebContext, WebView};
 
 use crate::render::web;
 use crate::ui_server;
@@ -24,10 +25,13 @@ use crate::util::{rect_size, Hwnd};
 
 const CLASS: PCWSTR = w!("nouwall-settings");
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum WindowEvent {
     Resized,
     Closed,
+    /// Files are being dragged over the window, or no longer.
+    Dragging(bool),
+    Dropped(Vec<PathBuf>),
 }
 
 thread_local! {
@@ -164,6 +168,16 @@ impl SettingsWindow {
                 // The page can control the engine, so nothing else may take its place.
                 .with_navigation_handler(|url| url.starts_with(ui_server::ORIGIN))
                 .with_new_window_req_handler(|_, _| NewWindowResponse::Deny)
+                .with_drag_drop_handler(|event| {
+                    let event = match event {
+                        DragDropEvent::Enter { .. } => WindowEvent::Dragging(true),
+                        DragDropEvent::Leave => WindowEvent::Dragging(false),
+                        DragDropEvent::Drop { paths, .. } => WindowEvent::Dropped(paths),
+                        _ => return true,
+                    };
+                    EVENTS.with(|e| e.borrow_mut().push(event));
+                    true
+                })
                 .with_ipc_handler(move |req| {
                     if req.uri().to_string().starts_with(ui_server::ORIGIN) {
                         queue.borrow_mut().push(req.body().clone());

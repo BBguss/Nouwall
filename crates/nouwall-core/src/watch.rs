@@ -31,6 +31,10 @@ impl Watch {
         Self { files, used, seen: None }
     }
 
+    pub fn files(&self) -> &[PathBuf] {
+        &self.files
+    }
+
     /// True once for every finished change.
     pub fn poll(&mut self, now: Instant) -> bool {
         let stamps: Vec<Stamp> = self.files.iter().map(|f| stamp(f)).collect();

@@ -1,5 +1,6 @@
 //! Operations shared by the CLI, the tray and the settings window.
 
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
 
@@ -7,8 +8,11 @@ use nouwall_core::policy::{self, Warning};
 use nouwall_core::tier::{classify, TierReport};
 use nouwall_core::library::{inspect_folder, FolderContent, FolderError, LibraryError};
 use nouwall_core::package::{self, title_from, Limits, PackageError};
-use nouwall_core::{Config, ConfigFile, Entry, HardwareInfo, Kind, Library, Manifest, MonitorInfo, MonitorTarget, Profiles, Progress, VideoMeta};
-
+use nouwall_core::shader_source::{assemble, standalone};
+use nouwall_core::{
+    params, picture, slideshow, Config, ConfigFile, Entry, HardwareInfo, Kind, Library, Manifest, MonitorInfo, MonitorTarget, Param,
+    ParamValue, Profiles, Progress, ShaderError, ShaderLang, Slideshow, Values, VideoMeta,
+};
 use nouwall_core::{i18n, tr, Lang};
 
 use crate::{media_info, paths};
@@ -179,12 +183,86 @@ pub fn import_path(lib: &Library, path: &Path, progress: Progress) -> Result<Ent
     lib.import_file(path, manifest, progress).map_err(import_error)
 }
 
+/// Add a slideshow of the pictures in a folder that stays where it is. The
+/// library only gets a small cover; the caller notes the folder in
+/// `Config::slideshow_folders`.
+pub fn add_slideshow(lib: &Library, folder: &Path, show: Slideshow) -> Result<Entry, String> {
+    let pictures = slideshow::list_images(folder, show.subfolders);
+    let Some(first) = pictures.first() else {
+        return Err(tr!("There are no pictures (png, jpg, webp) in this folder", "Tidak ada gambar (png, jpg, webp) di folder ini"));
+    };
+    let manifest = Manifest { added: unix_now(), slideshow: Some(show), ..Manifest::new(title_from(folder), Kind::Image, "cover.jpg") };
+    lib.install(&manifest, |dir| picture::save_cover(&folder.join(first), &dir.join("cover.jpg")).map_err(std::io::Error::other)).map_err(import_error)
+}
+
+/// Write a wallpaper to a zip that `import_path` reads back.
+pub fn export(entry: &Entry, config: &Config, out: &Path, progress: Progress) -> Result<(), String> {
+    let pictures = config.slideshow_folders.get(&entry.id).map(Path::new);
+    package::export(entry, pictures, out, progress).map_err(|e| tr!("The wallpaper was not exported: {e}", "Wallpaper tidak diekspor: {e}"))
+}
+
 pub fn import_url(lib: &Library, url: &str, title: &str) -> Result<Entry, String> {
     if !(url.starts_with("https://") || url.starts_with("http://")) {
         return Err(tr!("The URL must start with http:// or https://", "URL harus diawali http:// atau https://"));
     }
     let title = if title.trim().is_empty() { url } else { title.trim() };
     lib.install(&Manifest { added: unix_now(), ..Manifest::new(title, Kind::Web, url) }, |_| Ok(())).map_err(import_error)
+}
+
+/// Change the `wallpaper.toml` of a wallpaper.
+pub fn edit_manifest(lib: &Library, id: &str, edit: impl FnOnce(&mut Manifest) -> Result<(), String>) -> Result<Entry, String> {
+    let mut entry = lib.get(id).map_err(|e| e.to_string())?;
+    edit(&mut entry.manifest)?;
+    lib.update_manifest(id, &entry.manifest).map_err(|e| e.to_string())?;
+    Ok(entry)
+}
+
+/// Source and parameters of a shader wallpaper.
+pub struct Shader {
+    pub lang: ShaderLang,
+    pub source: String,
+    pub params: Vec<Param>,
+    /// `@param` lines that cannot be used.
+    pub mistakes: Vec<ShaderError>,
+}
+
+impl Shader {
+    pub fn read(entry: &Entry) -> Result<Self, String> {
+        let path = entry.entry_path().map_err(|e| e.to_string())?;
+        let source = fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+        let (params, mistakes) = params::collect(&source, &entry.manifest.params);
+        let mistakes = mistakes.into_iter().map(|e| ShaderError { line: e.line, column: 0, message: e.message }).collect();
+        Ok(Self { lang: ShaderLang::from_path(&path), source, params, mistakes })
+    }
+
+    /// Every error in the shader, with the author's line numbers.
+    pub fn errors(&self) -> Vec<ShaderError> {
+        let mut out = self.mistakes.clone();
+        out.extend(assemble(self.lang, &self.source, &self.params).check().err().unwrap_or_default());
+        out
+    }
+
+    /// The source with `values` filled in.
+    pub fn with_values(&self, values: &Values) -> String {
+        standalone(self.lang, &self.source, &self.params, values)
+    }
+
+    /// Check `values` against the declared parameters and merge them into
+    /// `saved`. `None` puts a parameter back to its default.
+    pub fn merge(&self, saved: &mut Values, values: BTreeMap<String, Option<ParamValue>>) -> Result<(), String> {
+        for (name, value) in values {
+            let p = self.params.iter().find(|p| p.name == name);
+            let p = p.ok_or_else(|| tr!("This wallpaper has no parameter \"{name}\"", "Wallpaper ini tidak punya parameter \"{name}\""))?;
+            match value {
+                None => drop(saved.remove(&name)),
+                Some(v) if p.accepts(&v) => drop(saved.insert(name, v)),
+                Some(_) => return Err(tr!("This value does not fit \"{name}\"", "Nilai ini tidak cocok untuk \"{name}\"")),
+            }
+        }
+        // Values of parameters that no longer exist.
+        saved.retain(|name, _| self.params.iter().any(|p| p.name == *name));
+        Ok(())
+    }
 }
 
 /// Re-read video metadata for entries imported before the info was available.

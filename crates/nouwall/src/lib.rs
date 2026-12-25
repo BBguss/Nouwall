@@ -20,6 +20,10 @@ pub mod commands;
 #[cfg(windows)]
 pub mod desktop;
 #[cfg(windows)]
+pub mod environment;
+#[cfg(windows)]
+pub mod hotkeys;
+#[cfg(windows)]
 pub mod instance;
 #[cfg(windows)]
 pub mod logging;
@@ -33,6 +37,8 @@ pub mod probe;
 pub mod render;
 #[cfg(windows)]
 pub mod settings;
+#[cfg(windows)]
+pub mod stills;
 #[cfg(windows)]
 pub mod tray;
 #[cfg(windows)]
