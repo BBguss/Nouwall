@@ -123,7 +123,7 @@ fn tidy(d: &IDesktopWallpaper, needed: impl IntoIterator<Item = PathBuf>) {
     let used = monitor_names(d).and_then(|names| names.iter().map(|n| Ok(current(d, n)?.path.into())).collect());
     let Ok::<Vec<PathBuf>, windows::core::Error>(mut keep) = used else { return };
     let Ok(journal) = journal() else { return };
-    keep.extend(journal.before.into_iter().map(|b| b.copy.into()));
+    keep.extend(journal.before.into_iter().chain(journal.behind).map(|b| b.copy.into()));
     keep.extend(needed);
     for old in [folder(), copies()].iter().flat_map(|dir| outdated(dir, &keep)) {
         let _ = std::fs::remove_file(old);
@@ -247,6 +247,33 @@ fn set_back(d: &IDesktopWallpaper, p: &Picture) -> Result<(), String> {
     set(d, &p.monitor, p.file().ok_or_else(|| format!("{} is gone", p.path))?)
 }
 
+/// Turn the background off, and then set the pictures again that were behind the
+/// colour. Nobody may see them: with the background on none is set. Returns false when
+/// it stays on.
+fn turn_off(d: &IDesktopWallpaper, behind: &[Picture]) -> bool {
+    let is_off = || background(d) == Some(Background::Plain);
+    enable(d, false);
+    if !is_off() {
+        return false;
+    }
+    let blank = colour(d).and_then(|c| colour_frame(&folder(), c).map_err(|e| e.to_string()));
+    for p in behind {
+        // Should Windows turn the background on for a picture, it is one of the colour.
+        let tried = blank.clone().and_then(|b| set(d, &p.monitor, &b));
+        let done = tried.and_then(|()| if is_off() { set_back(d, p) } else { Ok(()) });
+        if let Err(e) = done {
+            log::warn!("still: behind the colour: {e}");
+        }
+        if !is_off() {
+            log::warn!("still: Windows turned the background on, so nothing is set behind the colour");
+            desktop::clear_static_wallpaper();
+            enable(d, false);
+            break;
+        }
+    }
+    true
+}
+
 /// Put back the wallpaper from before the first saved frame, on every monitor that
 /// still shows a frame.
 pub fn restore() -> Result<(), String> {
@@ -258,15 +285,12 @@ pub fn restore() -> Result<(), String> {
     let names = monitor_names(&d).map_err(|e| e.to_string())?;
     let pictures = names.iter().map(|n| current(&d, n)).collect::<Result<_, _>>().map_err(|e| e.to_string())?;
     let now = Shown { pictures, position: None, background: background(&d).unwrap_or(Background::Pictures) };
-    let back = journal.put_back(&now, &folder());
+    let connected = probe::monitors();
+    let back = journal.put_back(&now, &folder(), |name| connected.iter().any(|m| m.id.eq_ignore_ascii_case(name)));
     let (mut failed, mut away) = (Vec::new(), Vec::new());
     if back.clear {
         desktop::clear_static_wallpaper();
-        if journal.plain {
-            enable(&d, false);
-        }
     } else {
-        let connected = probe::monitors();
         for p in &back.monitors {
             let Err(e) = set_back(&d, p) else { continue };
             log::warn!("still: put back: {e}");
@@ -277,18 +301,26 @@ pub fn restore() -> Result<(), String> {
     if let Some(position) = back.position {
         let _ = unsafe { d.SetPosition(DESKTOP_WALLPAPER_POSITION(position)) };
     }
+    // Last, so that nothing after it can turn the background on.
+    let is_on = back.clear && journal.plain && !turn_off(&d, &back.behind);
     let nothing_done = !back.clear && back.monitors.len() == failed.len() + away.len();
     let waiting = !away.is_empty();
     let name = |p: &Picture| if p.path.is_empty() { tr!("plain colour", "warna polos") } else { p.path.clone() };
     let lost = failed.iter().map(name).collect::<Vec<_>>().join(", ");
     // What is left can be tried again: a drive or a monitor may come back.
-    journal.before = [failed, away, back.hidden].concat();
+    let set: Vec<PathBuf> = back.behind.iter().flat_map(|p| [&p.path, &p.copy]).map(PathBuf::from).collect();
+    if is_on && !back.behind.is_empty() {
+        journal.behind = back.behind;
+    } else {
+        journal.before = [failed, away, back.hidden].concat();
+        journal.behind = Vec::new();
+    }
     if journal.before.is_empty() {
         let _ = std::fs::remove_file(journal_file());
     } else {
         journal.save(&journal_file()).map_err(|e| e.to_string())?;
     }
-    tidy(&d, []);
+    tidy(&d, set);
     if !lost.is_empty() {
         return Err(tr!("This picture could not be put back: {lost}", "Gambar ini tidak bisa dikembalikan: {lost}"));
     }

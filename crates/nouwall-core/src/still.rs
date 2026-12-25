@@ -72,6 +72,11 @@ impl Picture {
         self.monitor.eq_ignore_ascii_case(monitor)
     }
 
+    /// A picture of the user, not a frame from `ours`.
+    fn is_own(&self, ours: &Path) -> bool {
+        !self.path.is_empty() && !same_folder(&self.path, ours)
+    }
+
     /// It has a copy of what is at `path`, or was there before the file went away.
     fn is_copy_of(&self, path: &str) -> bool {
         let (file, copy) = (Path::new(path), Path::new(&self.copy));
@@ -92,6 +97,9 @@ pub struct Shown {
 pub struct Journal {
     /// What was set before nouwall saved its first frame.
     pub before: Vec<Picture>,
+    /// Pictures that were set as well, but not seen: the background was turned off.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub behind: Vec<Picture>,
     /// How Windows fitted the image before (`DESKTOP_WALLPAPER_POSITION`).
     pub position: Option<i32>,
     /// The background was turned off.
@@ -109,10 +117,13 @@ pub struct NoCopy {
 /// What to do to put the earlier wallpaper back.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct PutBack {
-    /// Take the pictures off every monitor: all of them had the colour.
+    /// Take the pictures off every monitor: all of them had the colour. When the
+    /// background was off, turn it off again.
     pub clear: bool,
     /// Otherwise what these monitors had. The others stay as they are.
     pub monitors: Vec<Picture>,
+    /// Set these again once the background is off, so that nobody sees them.
+    pub behind: Vec<Picture>,
     pub position: Option<i32>,
     /// The user chose something else for a monitor since, and that stays.
     pub kept: bool,
@@ -191,10 +202,19 @@ impl Journal {
     /// read now: nothing it names may be deleted or written over.
     pub fn load(file: &Path) -> io::Result<Self> {
         match std::fs::read(file) {
-            Ok(text) => Ok(toml::from_str(&String::from_utf8_lossy(&text)).unwrap_or_default()),
+            Ok(text) => Ok(toml::from_str::<Self>(&String::from_utf8_lossy(&text)).unwrap_or_default().sorted()),
             Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(Self::default()),
             Err(e) => Err(e),
         }
+    }
+
+    /// Older journals have the pictures behind the colour among those that were seen.
+    fn sorted(mut self) -> Self {
+        for b in self.before.iter_mut().filter(|b| self.plain && !b.path.is_empty()) {
+            let seen = Picture::new(&b.monitor, String::new());
+            self.behind.push(std::mem::replace(b, seen));
+        }
+        self
     }
 
     pub fn save(&self, file: &Path) -> io::Result<()> {
@@ -217,6 +237,10 @@ impl Journal {
         let plain = now.background == Background::Plain;
         // Turning the background off is a choice of the user as well, for all monitors.
         let mut before = if plain && !self.plain { Vec::new() } else { self.before.clone() };
+        let copy = |p: &Picture| {
+            let copy = copy_picture(Path::new(&p.path), copies).or_else(|e| cached(p).map_or(Err(e), |c| copy_picture(&c, copies)));
+            copy.map(|c| Picture { copy: c.to_string_lossy().into_owned(), ..p.clone() })
+        };
         for p in &now.pictures {
             if !plain && same_folder(&p.path, ours) {
                 continue;
@@ -228,26 +252,55 @@ impl Journal {
                     continue;
                 }
                 // The user picked another wallpaper since: that one is theirs now.
-                let copy = copy_picture(Path::new(&p.path), copies).or_else(|e| cached(p).map_or(Err(e), |c| copy_picture(&c, copies)));
-                let copy = copy.map_err(|source| NoCopy { path: p.path.clone(), source })?;
-                (new.path, new.copy) = (p.path.clone(), copy.to_string_lossy().into_owned());
+                new = copy(p).map_err(|source| NoCopy { path: p.path.clone(), source })?;
             }
             match known {
                 Some(i) => before[i] = new,
                 None => before.push(new),
             }
         }
-        let changed = (plain && !self.plain) || before != self.before;
+        let chosen = (plain && !self.plain) || before != self.before;
+        let behind = match plain {
+            true => self.behind_colour(now, ours, copy),
+            // With a picture on the screen, what was behind the colour is history.
+            false if chosen => Vec::new(),
+            false => self.behind.clone(),
+        };
+        let changed = chosen || behind != self.behind;
         if changed {
-            *self = Self { before, position: now.position, plain };
+            let position = if chosen { now.position } else { self.position };
+            *self = Self { before, behind, position, plain };
         }
         Ok(changed)
     }
 
+    /// The pictures of the user that are set while the background is off. Nobody sees
+    /// them, so one that cannot be copied is no reason to refuse.
+    fn behind_colour(&self, now: &Shown, ours: &Path, copy: impl Fn(&Picture) -> io::Result<Picture>) -> Vec<Picture> {
+        // Where Windows has our frame or names nothing, it is what we know already.
+        let known = if self.plain { &self.behind } else { &self.before };
+        let mut behind: Vec<Picture> = known.iter().filter(|b| !b.path.is_empty()).cloned().collect();
+        for p in now.pictures.iter().filter(|p| p.is_own(ours)) {
+            let known = behind.iter().position(|b| b.is_on(&p.monitor));
+            if known.is_some_and(|i| behind[i].is_copy_of(&p.path)) {
+                continue;
+            }
+            let new = copy(p).unwrap_or_else(|_| p.clone());
+            match known {
+                Some(i) => behind[i] = new,
+                None => behind.push(new),
+            }
+        }
+        behind
+    }
+
     /// How to put back what was there. `now` has every monitor that Windows knows;
-    /// only those that show a frame from `ours` change.
-    pub fn put_back(&self, now: &Shown, ours: &Path) -> PutBack {
+    /// only those that show a frame from `ours` change. When the background was off, a
+    /// monitor that is not `connected` has no say in turning it off again.
+    pub fn put_back(&self, now: &Shown, ours: &Path, connected: impl Fn(&str) -> bool) -> PutBack {
         let is_frame = |p: &Picture| now.background == Background::Pictures && same_folder(&p.path, ours);
+        let any = now.pictures.iter().any(|p| connected(&p.monitor));
+        let is_away = |p: &Picture| self.plain && any && !connected(&p.monitor);
         let mut back = PutBack::default();
         for old in &self.before {
             // Windows forgot this monitor, and our frame with it.
@@ -265,15 +318,28 @@ impl Journal {
                 Background::Plain => old.path.is_empty(),
                 Background::Changing => false,
             };
-            back.kept |= !is_back;
+            back.kept |= !is_back && !is_away(shown);
             if !is_back && now.background == Background::Plain && same_folder(&shown.path, ours) {
                 back.hidden.push(old.clone());
             }
         }
         // The colour without any picture is there for all monitors or for none.
-        back.clear = !back.monitors.is_empty()
-            && back.monitors.iter().all(|m| m.path.is_empty())
-            && now.pictures.iter().all(|p| p.path.is_empty() || is_frame(p));
+        let free = now.pictures.iter().all(|p| p.path.is_empty() || is_frame(p) || is_away(p));
+        back.clear = !back.monitors.is_empty() && back.monitors.iter().all(|m| m.path.is_empty()) && free;
+        // Whatever is set may be seen for a moment, so nothing of the user can stay.
+        let empty = now.background != Background::Changing && now.pictures.iter().all(|p| !p.is_own(ours));
+        if self.plain && (back.clear || empty) {
+            let behind = now.pictures.iter().filter_map(|p| {
+                let known = self.behind.iter().find(|b| b.is_on(&p.monitor));
+                match p.is_own(ours) {
+                    false => known,
+                    // Of a monitor that is away: it is cleared with the others.
+                    true => known.filter(|b| normal(&b.path) == normal(&p.path)).or(Some(p)),
+                }
+            });
+            back.behind = behind.cloned().collect();
+            back.clear |= !back.behind.is_empty();
+        }
         // The way pictures are fitted is the same everywhere, also for what stays.
         back.position = self.position.filter(|_| !back.kept);
         back
@@ -372,7 +438,11 @@ mod tests {
         }
 
         fn put_back(&self, now: &Shown) -> PutBack {
-            self.journal.put_back(now, &self.ours())
+            self.put_back_on(now, &["m1", "m2", "m3"])
+        }
+
+        fn put_back_on(&self, now: &Shown, connected: &[&str]) -> PutBack {
+            self.journal.put_back(now, &self.ours(), |m| connected.contains(&m))
         }
     }
 
@@ -454,7 +524,7 @@ mod tests {
         assert_eq!(d.journal, Journal::default(), "nothing is noted that cannot be put back");
 
         // A journal that was written without the copy gets one now.
-        d.journal = Journal { before: vec![pic("m1", &gone)], position: Some(4), plain: false };
+        d.journal = Journal { before: vec![pic("m1", &gone)], position: Some(4), ..Journal::default() };
         assert!(d.journal.remember(&now, &ours, &copies, |_| Some(kept.clone())).unwrap());
         std::fs::remove_file(&kept).unwrap();
         let back = d.put_back(&shown(&[("m1", &d.frame(0))], 4));
@@ -520,6 +590,91 @@ mod tests {
         // Turned off while our frame was the wallpaper, on one monitor only.
         assert!(d.remember(&off(&["m2"])).unwrap());
         assert!(d.journal.plain && paths(&d.journal.before) == [("m2", "")]);
+    }
+
+    #[test]
+    fn a_picture_behind_the_colour_is_remembered_and_never_seen() {
+        let mut d = Desk::new("still-behind");
+        let (a, new) = (d.file("a.png", PNG), d.file("new.jpg", JPG));
+        let gone = d.dir.join("gone.png").to_string_lossy().into_owned();
+        let frames = [d.frame(0), d.frame(1)];
+        let plain = |now| Shown { background: Background::Plain, ..now };
+        let ours = shown(&[("m1", &frames[0]), ("m2", &frames[1]), ("m3", &frames[1])], 4);
+
+        // One that is gone was not on the screen, so it is no reason to refuse.
+        assert!(d.remember(&plain(shown(&[("m1", &a), ("m2", ""), ("m3", &gone)], 4))).unwrap());
+        assert!(d.journal.plain && paths(&d.journal.before) == [("m1", ""), ("m2", ""), ("m3", "")]);
+        assert_eq!(paths(&d.journal.behind), [("m1", a.as_str()), ("m3", &gone)]);
+        assert_eq!(std::fs::read(&d.journal.behind[0].copy).unwrap(), PNG);
+        let file = d.dir.join("still.toml");
+        d.journal.save(&file).unwrap();
+        assert_eq!(Journal::load(&file).unwrap(), d.journal);
+
+        // Saved again, also after the background was turned off over our frames.
+        let first = d.journal.clone();
+        assert!(!d.remember(&ours).unwrap());
+        assert!(!d.remember(&plain(shown(&[("m1", &frames[0]), ("m2", &frames[1]), ("m3", "")], 4))).unwrap());
+        assert_eq!(d.journal, first);
+
+        // The pictures are never among those that are set while the background is on.
+        let all = PutBack { clear: true, monitors: first.before.clone(), behind: first.behind.clone(), position: Some(4), ..PutBack::default() };
+        assert_eq!(d.put_back(&ours), all);
+        // The last attempt stopped after the clear, with the background on or off.
+        let rest = PutBack { monitors: Vec::new(), ..all };
+        let empty = [("m1", ""), ("m2", ""), ("m3", "")];
+        assert_eq!((d.put_back(&shown(&empty, 4)), d.put_back(&plain(shown(&empty, 4)))), (rest.clone(), rest));
+        // The user has another one behind the colour now, which would be cleared.
+        let back = d.put_back(&plain(shown(&[("m1", &new), ("m2", &frames[1]), ("m3", "")], 4)));
+        assert_eq!((back.clear, back.kept, back.behind), (false, false, vec![]));
+
+        // A picture that is seen again: what was behind the colour is history.
+        let one = shown(&[("m1", &new), ("m2", &frames[1]), ("m3", &frames[1])], 4);
+        let back = d.put_back(&one);
+        assert_eq!((back.clear, back.kept, back.behind), (false, true, vec![]));
+        assert!(d.remember(&one).unwrap());
+        assert!(!d.journal.plain && d.journal.behind.is_empty());
+
+        // Turned off over a frame: the picture from before it is behind the colour now.
+        assert!(d.remember(&plain(shown(&[("m1", &frames[0]), ("m2", "")], 4))).unwrap());
+        assert_eq!((paths(&d.journal.before), paths(&d.journal.behind)), (vec![("m1", ""), ("m2", "")], vec![("m1", new.as_str())]));
+        // Another one behind it says nothing about how the first ones were fitted.
+        assert!(d.remember(&plain(shown(&[("m1", &frames[0]), ("m2", &a)], 3))).unwrap());
+        assert_eq!((paths(&d.journal.behind), d.journal.position), (vec![("m1", new.as_str()), ("m2", &a)], Some(4)));
+    }
+
+    #[test]
+    fn a_monitor_that_is_not_connected_does_not_keep_the_background_on() {
+        let mut d = Desk::new("still-away");
+        let a = d.file("a.png", PNG);
+        d.remember(&off(&["m1", "m2"])).unwrap();
+        // It has a picture of its own, and would not take ours.
+        let now = shown(&[("m1", &d.frame(0)), ("m2", &a)], 3);
+        let back = d.put_back_on(&now, &["m1"]);
+        assert_eq!((back.clear, back.kept, back.position), (true, false, Some(4)));
+        assert_eq!(paths(&back.behind), [("m2", a.as_str())], "it is cleared with the others");
+        // Connected, the user sees that picture.
+        let back = d.put_back(&now);
+        assert_eq!((back.clear, back.kept, back.position, back.behind), (false, true, None, vec![]));
+        // Without any name of a connected monitor nothing says which one is away.
+        assert_eq!(d.put_back_on(&now, &[]), d.put_back(&now));
+        // The background was on: the picture would be lost.
+        d.journal = Journal { before: vec![pic("m1", "")], ..Journal::default() };
+        let back = d.put_back_on(&now, &["m1"]);
+        assert_eq!((back.clear, paths(&back.monitors), back.behind), (false, vec![("m1", "")], vec![]));
+    }
+
+    #[test]
+    fn journals_that_mix_the_colour_with_what_is_behind_it_still_load() {
+        let mut d = Desk::new("still-mixed");
+        let (file, a) = (d.dir.join("still.toml"), d.file("a.png", PNG));
+        let write = |path: &str| std::fs::write(&file, format!("position = 4\nplain = true\n\n[[before]]\nmonitor = \"m1\"\npath = '{path}'\ncopy = '{path}'\n")).unwrap();
+        write(&a);
+        d.journal = Journal::load(&file).unwrap();
+        let back = d.put_back(&shown(&[("m1", &d.frame(0))], 4));
+        assert_eq!((back.clear, paths(&back.monitors), paths(&back.behind)), (true, vec![("m1", "")], vec![("m1", a.as_str())]));
+        write("");
+        let j = Journal::load(&file).unwrap();
+        assert_eq!((j.plain, paths(&j.before), j.behind), (true, vec![("m1", "")], vec![]));
     }
 
     #[test]
