@@ -13,6 +13,7 @@ pub mod hardware;
 pub mod i18n;
 pub mod library;
 pub mod manifest;
+pub mod page;
 pub mod params;
 pub mod pause;
 pub mod policy;

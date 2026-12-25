@@ -56,6 +56,13 @@ pub struct PauseInputs {
     pub user_paused: bool,
 }
 
+impl PauseInputs {
+    /// Nobody can see this wallpaper right now, whether it is paused or not.
+    pub fn is_hidden(&self) -> bool {
+        self.session_locked || self.display_off || self.coverage != Coverage::None
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PauseReason {
@@ -129,6 +136,15 @@ mod tests {
         for i in [PauseInputs { session_locked: true, user_paused: true, ..covered }, PauseInputs { display_off: true, ..covered }] {
             assert_eq!(rest_after(&i), Duration::ZERO);
         }
+    }
+
+    #[test]
+    fn hidden_is_about_the_screen_not_the_reason() {
+        let user = PauseInputs { user_paused: true, power: Some(PowerSource::Battery), ..Default::default() };
+        assert!(!user.is_hidden());
+        assert!(PauseInputs { session_locked: true, ..user }.is_hidden());
+        assert!(PauseInputs { display_off: true, ..user }.is_hidden());
+        assert!(PauseInputs { coverage: Coverage::Maximized, ..Default::default() }.is_hidden());
     }
 
     #[test]

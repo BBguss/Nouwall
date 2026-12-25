@@ -166,6 +166,8 @@ struct Host {
 
 struct Pause {
     reason: PauseReason,
+    /// Nobody can see the wallpaper.
+    hidden: bool,
     since: Instant,
     /// The renderer gave back what it does not need for a while.
     resting: bool,
@@ -520,16 +522,17 @@ impl App {
         host.failure = Some(Failure { text, device });
     }
 
-    /// Replace renderers that cannot go on. When the graphics device was lost
-    /// their wallpapers start again a little later.
+    /// Replace renderers that cannot go on. When the graphics device or the
+    /// browser was lost their wallpapers start again a little later.
     fn check_health(&mut self) {
         let hang = self.gpus.take_lost();
         let mut stopped = Vec::new();
-        let mut failed = false;
+        let (mut failed, mut crash) = (false, false);
         for i in 0..self.hosts.len() {
             match self.hosts[i].renderer.as_ref().map_or(Health::Ok, |r| r.health()) {
                 Health::Ok => {}
-                Health::DeviceLost => {
+                h @ (Health::DeviceLost | Health::Crashed) => {
+                    crash |= h == Health::Crashed;
                     self.hosts[i].renderer = None;
                     self.hosts[i].next = None;
                     stopped.push(i);
@@ -541,7 +544,7 @@ impl App {
             }
         }
         if !stopped.is_empty() || hang.is_some() {
-            failed |= self.device_lost(&stopped, hang.unwrap_or(false));
+            failed |= self.device_lost(&stopped, crash || hang.unwrap_or(false));
         }
         if failed {
             self.push_state();
@@ -557,7 +560,7 @@ impl App {
             }
             Recovery::GiveUp => {
                 for i in stopped {
-                    let text = tr!("the graphics device keeps failing with this wallpaper", "perangkat grafis terus gagal dengan wallpaper ini");
+                    let text = tr!("it keeps stopping, so it was not started again", "terus berhenti, jadi tidak dimulai lagi");
                     self.show_failure(*i, text, true);
                 }
                 true
@@ -636,14 +639,16 @@ impl App {
                 user_paused: self.user_paused,
             };
             let reason = pause::decide(&inputs, &g);
-            if reason != host.paused.as_ref().map(|p| p.reason) {
+            let hidden = inputs.is_hidden();
+            if reason.map(|r| (r, hidden)) != host.paused.as_ref().map(|p| (p.reason, p.hidden)) {
                 log::info!("monitor {} pause: {:?}", host.monitor.index, reason);
                 let before = host.paused.take();
                 host.paused = reason.map(|reason| match before {
-                    Some(p) => Pause { reason, ..p },
-                    None => Pause { reason, since: now, resting: false },
+                    Some(p) => Pause { reason, hidden, ..p },
+                    None => Pause { reason, hidden, since: now, resting: false },
                 });
                 if let Some(r) = host.renderer.as_mut() {
+                    r.set_hidden(hidden);
                     r.set_paused(reason.is_some());
                 }
                 host.next = Some(now);

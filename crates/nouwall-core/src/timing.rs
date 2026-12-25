@@ -123,8 +123,9 @@ impl DeviceLoss {
     const MAX_HANGS: usize = 3;
     const HANG_WINDOW: Duration = Duration::from_secs(600);
 
-    /// Note a loss. `hang` means our own work was too much for the GPU; anything
-    /// else (driver update, sleep, another program) deserves more patience.
+    /// Note a loss. `hang` means our own work was too much for the GPU, or a page
+    /// broke its browser; anything else (driver update, sleep, another program)
+    /// deserves more patience.
     pub fn lost(&mut self, now: Instant, hang: bool) -> Recovery {
         if hang {
             if self.last_hang.is_some_and(|t| now.saturating_duration_since(t) >= Self::HANG_WINDOW) {

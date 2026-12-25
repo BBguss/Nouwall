@@ -9,6 +9,7 @@ pub mod gpu;
 pub mod hlsl;
 pub mod shader;
 pub mod solid;
+pub mod still;
 pub mod video;
 pub mod web;
 
@@ -18,6 +19,8 @@ pub enum Health {
     Ok,
     /// The graphics device is gone: make a new renderer later.
     DeviceLost,
+    /// The process that shows the page is gone: make a new renderer later.
+    Crashed,
     /// The wallpaper itself does not work, with the reason for the user.
     Failed(String),
 }
@@ -27,6 +30,9 @@ pub trait Renderer {
     fn resize(&mut self, width: u32, height: u32);
     /// The app calls `frame` once after this.
     fn set_paused(&mut self, paused: bool);
+    /// Whether anybody can see the wallpaper while it is paused: `true` when it is
+    /// covered, or the screen is locked or off. Comes before `set_paused`.
+    fn set_hidden(&mut self, _hidden: bool) {}
     /// The pause takes longer: give back what can be built again, such as a video
     /// decoder. The picture stays on the screen; `set_paused(false)` ends this.
     fn rest(&mut self) {}

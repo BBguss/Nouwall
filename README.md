@@ -167,8 +167,8 @@ Texture channels (`iChannel0..3`) are not supported yet.
 (`u.resolution`, `u.time`, `u.mouse`, `u.time_delta`, `u.frame`, `u.date`).
 See [`starfield.wgsl`](crates/nouwall/assets/shaders/starfield.wgsl).
 
-**Web** wallpapers are ordinary pages. Audio follows the mute setting.
-While the wallpaper is paused, the page receives `nouwall:pause` and `nouwall:resume` events.
+**Web** wallpapers are ordinary pages. The mute setting silences them; the volume setting is for videos only.
+The page receives `nouwall:pause` and `nouwall:resume` events. While it is paused, a picture of the page is shown and the page itself, including its timers, is suspended.
 Use `requestAnimationFrame` instead of timers that run forever.
 
 ## Building from source
