@@ -1,5 +1,5 @@
 // The stage on the Library screen and the settings of the wallpaper on it.
-import { changesOf, clamp, cleared, draftOf, excerpt, kindOf, mmss, place, renderSize, stepOf, tabsOf, totalArea, trimmed } from './logic.js';
+import { changesOf, clamp, cleared, draftOf, excerpt, fitted, kindOf, mmss, place, renderSize, stepOf, tabsOf, totalArea, trimmed } from './logic.js';
 import { $, $$, actions, call, emptyHtml, entry, esc, icon, libUrl, monitorName, primary, redraw, screens, segHtml, setRangeFill, settingRow, spanned, store, switchHtml, t, toast, tx, ui, warnLine } from './page.js';
 import { clearPreview, forgetThumb, pictures, pictureUrl, seek, shaderScale, showPicture, showPreview, shownPicture, smallPicture, videoLength, whenPlaying } from './preview.js';
 
@@ -28,9 +28,10 @@ export function renderStage() {
   if (!e) { draft = draftId = null; drawn = ''; return clearPreview(); }
   if (draftId !== e.id) {
     if (draftId && dirty) kept.set(draftId, draft); else kept.delete(draftId);
-    draft = kept.get(e.id) || draftOf(e);
+    draft = kept.has(e.id) ? fitted(e, kept.get(e.id)) : draftOf(e);
     draftId = e.id;
-  } else if (!dirty) {
+  } else if (dirty) draft = fitted(e, draft);
+  else {
     const saved = draftOf(e);
     if (JSON.stringify(saved) !== JSON.stringify(draft)) draft = saved;
   }

@@ -49,6 +49,12 @@ export function draftOf(e) {
   d.values = Object.fromEntries((e.params || []).map(p => [p.name, paramValue(p, (e.values || {})[p.name])]));
   return d;
 }
+/** Unsaved edits after the parameters of the shader changed: new ones get their value, those that are gone are dropped. */
+export function fitted(e, draft) {
+  if (!e.params) return draft;
+  const saved = e.values || {}, values = Object.fromEntries(e.params.map(p => [p.name, paramValue(p, p.name in draft.values ? draft.values[p.name] : saved[p.name])]));
+  return JSON.stringify(values) === JSON.stringify(draft.values) ? draft : { ...draft, values };
+}
 /** The same wallpaper with every setting at its default. */
 export function cleared(e) {
   const keep = e.slideshow && { folder: e.slideshow.folder || '.', subfolders: !!e.slideshow.subfolders };

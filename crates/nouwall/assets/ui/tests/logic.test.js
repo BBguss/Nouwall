@@ -44,6 +44,16 @@ test('only what changed is sent, and defaults are sent as nothing', () => {
   assert.equal(change.display.zoom, 1.5);
 });
 
+test('unsaved edits follow a shader that was edited', () => {
+  const draft = L.draftOf(shader), edited = { ...draft, values: { ...draft.values, speed: 3, mode: 0 }, display: { ...draft.display, zoom: 1.5 } };
+  assert.equal(L.fitted(shader, edited), edited, 'the same object, so nothing is drawn again');
+  const [speed, tint] = shader.params, width = { name: 'width', kind: 'float', default: 0.5, min: 0, max: 1 };
+  const now = L.fitted({ ...shader, params: [{ ...speed, max: 2 }, tint, width] }, edited);
+  assert.deepEqual(now.values, { speed: 2, tint: '#112233', width: 0.5 });
+  assert.equal(now.display.zoom, 1.5);
+  assert.equal(L.fitted({ ...shader, params: null }, edited), edited, 'a file that cannot be read right now takes nothing away');
+});
+
 test('reset leads to the defaults and counts as a change', () => {
   const clean = L.cleared(shader);
   assert.equal(clean.values.speed, 1);
