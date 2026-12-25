@@ -3,7 +3,6 @@
 
 use std::time::Instant;
 
-use nouwall_core::shader::ColorMatrix;
 use nouwall_core::{Display, Kind};
 
 pub mod blt;
@@ -60,6 +59,6 @@ pub struct RenderOptions {
     pub volume: f32,
     pub monitor_x: i32,
     pub monitor_y: i32,
-    /// Applied to the finished picture.
-    pub color: ColorMatrix,
+    /// Colour adjustment of the finished picture, see `Extras::adjust`.
+    pub adjust: [f32; 4],
 }

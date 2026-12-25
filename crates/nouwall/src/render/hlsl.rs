@@ -8,7 +8,8 @@ use std::ffi::{c_void, CString};
 use std::sync::{Condvar, Mutex, PoisonError};
 
 use nouwall_core::cache::{content_key, DiskCache};
-use nouwall_core::shader::{translate, Hlsl, Language, Param, Reads, VARIANTS};
+use nouwall_core::shader::{Hlsl, Reads, VARIANTS};
+use nouwall_core::shader_source::FullShader;
 use nouwall_core::tr;
 use windows::core::{s, w, HRESULT, PCSTR};
 use windows::Win32::Foundation::{FreeLibrary, HMODULE};
@@ -184,9 +185,9 @@ pub struct Compiled {
 }
 
 /// Check and compile a wallpaper shader.
-pub fn wallpaper(lang: Language, source: &str, params: &[Param]) -> Result<Compiled, String> {
-    let program = translate(lang, source, params).map_err(|e| e.to_string())?;
-    let mut candidates = VARIANTS.iter().map(|v| program.hlsl(*v).map_err(|e| e.to_string()));
+pub fn wallpaper(source: &FullShader) -> Result<Compiled, String> {
+    let program = source.compile().map_err(|e| source.explain(&e))?;
+    let mut candidates = VARIANTS.iter().map(|v| program.hlsl(*v));
     let (key, code) = bytecode(PIXEL, &mut candidates)
         .map_err(|e| tr!("the shader compiler of Windows reports: {e}", "compiler shader Windows melaporkan: {e}"))?;
     Ok(Compiled { key, code, reads: program.reads() })
@@ -202,13 +203,15 @@ Vertex fullscreen(uint i : SV_VertexID) {
 }";
 
 const PICTURE: &str = "
-cbuffer Picture : register(b0) { float4 source; float4 color[3]; };
+cbuffer Picture : register(b0) { float4 source; float4 adjust; };
 Texture2D picture : register(t0);
 SamplerState smooth : register(s0);
 struct Vertex { float4 position : SV_Position; float2 uv : TEXCOORD0; };
 float4 draw(Vertex v) : SV_Target {
-    float4 c = float4(picture.Sample(smooth, source.xy + v.uv * source.zw).rgb, 1.0);
-    return float4(dot(c, color[0]), dot(c, color[1]), dot(c, color[2]), 1.0);
+    float3 c = saturate(picture.Sample(smooth, source.xy + v.uv * source.zw).rgb * adjust.x);
+    c = saturate((c - 0.5) * adjust.y + 0.5);
+    float l = dot(c, float3(0.213, 0.715, 0.072));
+    return float4(saturate(l + (c - l) * adjust.z) * adjust.w, 1.0);
 }";
 
 /// The engine's own shaders.
@@ -216,7 +219,7 @@ float4 draw(Vertex v) : SV_Target {
 pub enum Builtin {
     /// One triangle that covers the target.
     Fullscreen,
-    /// Draws a part of a texture with a colour matrix, see `Gpu::draw_picture`.
+    /// Draws a part of a texture with colour adjustments, see `Gpu::draw_picture`.
     Picture,
 }
 
@@ -231,6 +234,9 @@ pub fn builtin(which: Builtin) -> Result<Vec<u8>, String> {
 
 #[cfg(test)]
 mod tests {
+    use nouwall_core::shader_source::assemble;
+    use nouwall_core::ShaderLang;
+
     use super::*;
 
     mod examples {
@@ -251,14 +257,14 @@ mod tests {
         compiler.run(FULLSCREEN, "fullscreen", VERTEX).unwrap();
         compiler.run(PICTURE, "draw", PIXEL).unwrap();
         let own = [
-            (Language::Glsl, include_str!("../../assets/shaders/aurora.glsl")),
-            (Language::Glsl, include_str!("../../assets/shaders/glass-blobs.glsl")),
-            (Language::Wgsl, include_str!("../../assets/shaders/starfield.wgsl")),
+            (ShaderLang::Glsl, include_str!("../../assets/shaders/aurora.glsl")),
+            (ShaderLang::Glsl, include_str!("../../assets/shaders/glass-blobs.glsl")),
+            (ShaderLang::Wgsl, include_str!("../../assets/shaders/starfield.wgsl")),
         ];
-        let constructs = examples::CONSTRUCTS.iter().map(|(_, s)| (Language::Glsl, *s));
-        let textures = [examples::TEXTURES, examples::TEXTURE_IN_LOOP].map(|s| (Language::Glsl, s));
+        let constructs = examples::CONSTRUCTS.iter().map(|(_, s)| (ShaderLang::Glsl, *s));
+        let textures = [examples::TEXTURES, examples::TEXTURE_IN_LOOP].map(|s| (ShaderLang::Glsl, s));
         for (lang, source) in own.into_iter().chain(constructs).chain(textures) {
-            let program = translate(lang, source, &[]).unwrap();
+            let program = assemble(lang, source, &[]).compile().unwrap();
             let results = VARIANTS.map(|v| {
                 let h = program.hlsl(v).unwrap();
                 compiler.run(&h.code, &h.entry, PIXEL).map(|code| code.len())

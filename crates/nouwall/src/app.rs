@@ -9,12 +9,12 @@ use std::time::{Duration, Instant, SystemTime};
 
 use nouwall_core::hardware::unchanged_monitors;
 use nouwall_core::pause::{self, PauseInputs};
+use nouwall_core::shader_source::NO_ADJUST;
 use nouwall_core::tier::effective_shader_fps;
-use nouwall_core::shader::{Language, COLOR_IDENTITY};
 use nouwall_core::timing::{Debounce, DeviceLoss, Recovery};
 use nouwall_core::{
     Config, ConfigError, Display, Entry, GeneralSettings, HardwareInfo, Kind, Library, MonitorInfo, MonitorTarget, PauseReason,
-    PowerSource, Profiles, Severity, TierReport,
+    PowerSource, Profiles, Severity, ShaderLang, TierReport,
 };
 use nouwall_core::{i18n, tr};
 use serde::Deserialize;
@@ -451,7 +451,7 @@ impl App {
             volume: g.volume,
             monitor_x: m.x,
             monitor_y: m.y,
-            color: COLOR_IDENTITY,
+            adjust: NO_ADJUST,
         }
     }
 
@@ -470,7 +470,7 @@ impl App {
         let renderer: Box<dyn Renderer> = match entry.manifest.kind {
             Kind::Shader => {
                 let text = std::fs::read_to_string(&path).map_err(|e| LoadError::Wallpaper(format!("{}: {e}", path.display())))?;
-                let source = Source { lang: Language::from_path(&path), text, params: Vec::new() };
+                let source = Source { lang: ShaderLang::from_path(&path), text, params: Vec::new() };
                 let gpu = self.gpus.get(device).map_err(LoadError::Device)?;
                 Box::new(ShaderRenderer::new(&gpu, hwnd, size, source, opts).map_err(LoadError::Device)?)
             }

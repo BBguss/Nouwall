@@ -8,7 +8,6 @@ use std::cell::{Cell, OnceCell};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use nouwall_core::shader::ColorMatrix;
 use nouwall_core::tr;
 use windows::core::{Interface, Result, HRESULT};
 use windows::Win32::Foundation::{E_FAIL, E_INVALIDARG, HMODULE, HWND, S_FALSE};
@@ -47,18 +46,24 @@ pub struct Gpu {
     lost: Cell<bool>,
     fullscreen: OnceCell<ID3D11VertexShader>,
     picture: OnceCell<(ID3D11PixelShader, ID3D11Buffer)>,
-    samplers: [OnceCell<ID3D11SamplerState>; 3],
+    samplers: [OnceCell<ID3D11SamplerState>; 6],
 }
 
 /// How a texture is read between and beyond its pixels.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum Sampler {
+pub struct Sampler {
+    /// Single pixels instead of a smooth mix, for data such as a spectrum.
+    pub nearest: bool,
+    pub edge: Edge,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Edge {
+    /// The last pixel goes on.
     #[default]
-    Smooth,
-    /// Smooth, and repeated beyond the borders.
+    Clamp,
     Repeat,
-    /// Single pixels, for data such as a spectrum.
-    Nearest,
+    Mirror,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -97,7 +102,7 @@ impl Texture {
 /// One triangle over a whole target.
 pub struct Pass<'a> {
     pub shader: &'a ID3D11PixelShader,
-    pub constants: [Option<ID3D11Buffer>; 2],
+    pub constants: [Option<ID3D11Buffer>; 3],
     pub textures: [Option<ID3D11ShaderResourceView>; 4],
     pub samplers: [Option<ID3D11SamplerState>; 4],
 }
@@ -258,13 +263,17 @@ impl Gpu {
     }
 
     pub fn sampler(&self, kind: Sampler) -> Result<ID3D11SamplerState> {
-        let slot = &self.samplers[kind as usize];
+        let slot = &self.samplers[kind.edge as usize * 2 + usize::from(kind.nearest)];
         if let Some(s) = slot.get() {
             return Ok(s.clone());
         }
-        let edge = if kind == Sampler::Repeat { D3D11_TEXTURE_ADDRESS_WRAP } else { D3D11_TEXTURE_ADDRESS_CLAMP };
+        let edge = match kind.edge {
+            Edge::Clamp => D3D11_TEXTURE_ADDRESS_CLAMP,
+            Edge::Repeat => D3D11_TEXTURE_ADDRESS_WRAP,
+            Edge::Mirror => D3D11_TEXTURE_ADDRESS_MIRROR,
+        };
         let desc = D3D11_SAMPLER_DESC {
-            Filter: if kind == Sampler::Nearest { D3D11_FILTER_MIN_MAG_MIP_POINT } else { D3D11_FILTER_MIN_MAG_MIP_LINEAR },
+            Filter: if kind.nearest { D3D11_FILTER_MIN_MAG_MIP_POINT } else { D3D11_FILTER_MIN_MAG_MIP_LINEAR },
             AddressU: edge,
             AddressV: edge,
             AddressW: edge,
@@ -321,27 +330,27 @@ impl Gpu {
 
     /// Draw the part `source` of a texture into the part `area` of a surface. Both
     /// are x, y, width, height; `source` as fractions, `area` in surface pixels.
+    /// `adjust` is what `Adjust::uniform` returns.
     pub fn draw_picture(
         &self,
         surface: &Surface,
         area: [f32; 4],
         picture: &Texture,
         source: [f32; 4],
-        color: &ColorMatrix,
+        adjust: [f32; 4],
     ) -> std::result::Result<(), String> {
         if self.picture.get().is_none() {
             let shader = self.pixel_shader(&hlsl::builtin(Builtin::Picture)?)?;
-            let constants = self.constants(64).map_err(|e| e.to_string())?;
+            let constants = self.constants(32).map_err(|e| e.to_string())?;
             let _ = self.picture.set((shader, constants));
         }
         let Some((shader, constants)) = self.picture.get() else { return Err(failed().to_string()) };
-        let values = [source, color[0], color[1], color[2]];
-        self.write(constants, bytemuck::bytes_of(&values));
+        self.write(constants, bytemuck::cast_slice(&[source, adjust]));
         let pass = Pass {
             shader,
-            constants: [Some(constants.clone()), None],
+            constants: [Some(constants.clone()), None, None],
             textures: [Some(picture.view.clone()), None, None, None],
-            samplers: [Some(self.sampler(Sampler::Smooth).map_err(|e| e.to_string())?), None, None, None],
+            samplers: [Some(self.sampler(Sampler::default()).map_err(|e| e.to_string())?), None, None, None],
         };
         self.draw(surface.view().map_err(|e| e.to_string())?, area, &pass)
     }

@@ -8,9 +8,11 @@ use std::sync::mpsc::{Receiver, TryRecvError};
 use std::time::{Duration, Instant};
 
 use nouwall_core::governor::Change;
-use nouwall_core::shader::{ColorMatrix, Language, Param, Reads, Uniforms, CHANNELS};
+use nouwall_core::params::pack;
+use nouwall_core::shader::{Reads, CHANNELS};
+use nouwall_core::shader_source::{assemble, Extras, FrameUniforms};
 use nouwall_core::timing::shader_date;
-use nouwall_core::{tr, Display, Governor, Kind};
+use nouwall_core::{tr, Display, Governor, Kind, Param, ShaderLang, Values};
 use windows::Win32::Foundation::{HWND, POINT};
 use windows::Win32::Graphics::Direct3D11::{ID3D11Buffer, ID3D11PixelShader};
 use windows::Win32::System::SystemInformation::GetLocalTime;
@@ -32,7 +34,7 @@ const CURSOR_POLL: Duration = Duration::from_millis(100);
 /// Text of a shader wallpaper with the parameters it declares.
 #[derive(Clone)]
 pub struct Source {
-    pub lang: Language,
+    pub lang: ShaderLang,
     pub text: String,
     pub params: Vec<Param>,
 }
@@ -47,6 +49,7 @@ pub struct Channel {
 struct Ready {
     shader: ID3D11PixelShader,
     uniforms: ID3D11Buffer,
+    extras: ID3D11Buffer,
     reads: Reads,
 }
 
@@ -66,7 +69,8 @@ pub struct ShaderRenderer {
     recompiled: bool,
     params: Option<ID3D11Buffer>,
     channels: [Option<Channel>; CHANNELS],
-    color: ColorMatrix,
+    adjust: [f32; 4],
+    audio: [f32; 4],
     /// Window (monitor) size.
     size: (u32, u32),
     monitor_origin: (i32, i32),
@@ -90,7 +94,7 @@ fn compile(source: &Source) -> Stage {
     let (tx, rx) = std::sync::mpsc::channel();
     let source = source.clone();
     let started = spawn_worker("shader compiler", move || {
-        let _ = tx.send(hlsl::wallpaper(source.lang, &source.text, &source.params));
+        let _ = tx.send(hlsl::wallpaper(&assemble(source.lang, &source.text, &source.params)));
     });
     match started {
         Ok(()) => Stage::Compiling(rx),
@@ -105,6 +109,15 @@ impl ShaderRenderer {
         let size = (size.0.max(1), size.1.max(1));
         let governor = Governor::new(opts.fps, opts.render_scale);
         let now = Instant::now();
+        let params = match source.params.is_empty() {
+            true => None,
+            false => {
+                let defaults = pack(&source.params, &Values::default());
+                let buffer = gpu.constants(defaults.len())?;
+                gpu.write(&buffer, &defaults);
+                Some(buffer)
+            }
+        };
         Ok(Self {
             surface: Surface::new(gpu, hwnd, scaled(size, governor.quality().render_scale))?,
             timer: FrameTimer::new(gpu).inspect_err(|e| log::warn!("cannot measure GPU time: {e}")).ok(),
@@ -112,9 +125,10 @@ impl ShaderRenderer {
             stage: compile(&source),
             source,
             recompiled: false,
-            params: None,
+            params,
             channels: Default::default(),
-            color: opts.color,
+            adjust: opts.adjust,
+            audio: [0.0; 4],
             size,
             monitor_origin: (opts.monitor_x, opts.monitor_y),
             governor,
@@ -132,21 +146,21 @@ impl ShaderRenderer {
         })
     }
 
-    /// Set the values of all parameters, 16 bytes each, in the order of
-    /// `Source::params`. Call `frame` soon afterwards.
-    pub fn set_params(&mut self, slots: &[[u8; 16]]) -> windows::core::Result<()> {
-        if slots.is_empty() || slots.len() != self.source.params.len() {
-            return Ok(());
-        }
-        let bytes = slots.as_flattened();
-        if self.params.is_none() {
-            self.params = Some(self.gpu.constants(bytes.len())?);
-        }
+    /// Set the parameters of `Source::params`; the others get their default.
+    /// Call `frame` soon afterwards.
+    pub fn set_params(&mut self, values: &Values) {
         if let Some(b) = &self.params {
-            self.gpu.write(b, bytes);
+            self.gpu.write(b, &pack(&self.source.params, values));
+            self.dirty = true;
         }
-        self.dirty = true;
-        Ok(())
+    }
+
+    /// Bass, mid, treble and overall level. Shaders that do not read them are
+    /// not drawn again.
+    pub fn set_audio(&mut self, levels: [f32; 4]) {
+        let reads = matches!(&self.stage, Stage::Ready(r) if r.reads.audio);
+        self.dirty |= reads && self.audio != levels;
+        self.audio = levels;
     }
 
     /// Connect a texture. After changing its pixels, connect it again so that a
@@ -163,7 +177,7 @@ impl ShaderRenderer {
         self.dirty = true;
     }
 
-    fn uniforms(&self, now: Instant) -> Uniforms {
+    fn uniforms(&self, now: Instant) -> FrameUniforms {
         let (width, height) = self.surface.size();
         let time = (now - self.start).saturating_sub(self.paused_total).as_secs_f32();
         let scale = width as f32 / self.size.0 as f32;
@@ -172,7 +186,7 @@ impl ShaderRenderer {
         let t = unsafe { GetLocalTime() };
         let since_midnight = Duration::from_secs(u64::from(t.wHour) * 3600 + u64::from(t.wMinute) * 60 + u64::from(t.wSecond))
             + Duration::from_millis(u64::from(t.wMilliseconds));
-        Uniforms {
+        FrameUniforms {
             resolution: [width as f32, height as f32, 1.0],
             time,
             mouse: [mouse_x, mouse_y, 0.0, 0.0],
@@ -181,30 +195,35 @@ impl ShaderRenderer {
             frame_rate: self.governor.quality().fps as f32,
             pad: 0.0,
             date: shader_date(t.wYear, t.wMonth, t.wDay, since_midnight),
-            channel_time: [time; 4],
-            channel_resolution: std::array::from_fn(|i| {
-                self.channels[i].as_ref().map_or([0.0; 4], |c| {
-                    let (w, h) = c.texture.size();
-                    [w as f32, h as f32, 1.0, 0.0]
-                })
-            }),
-            color: self.color,
+        }
+    }
+
+    fn extras(&self) -> Extras {
+        let resolution = |c: &Channel| {
+            let (w, h) = c.texture.size();
+            [w as f32, h as f32, 1.0, 0.0]
+        };
+        Extras {
+            adjust: self.adjust,
+            audio: self.audio,
+            channel_resolution: std::array::from_fn(|i| self.channels[i].as_ref().map_or([0.0; 4], resolution)),
         }
     }
 
     fn render(&mut self, now: Instant) -> Result<(), String> {
         let u = self.uniforms(now);
         let Stage::Ready(r) = &self.stage else { return Ok(()) };
-        self.gpu.write(&r.uniforms, u.bytes());
+        self.gpu.write(&r.uniforms, u.as_bytes());
+        self.gpu.write(&r.extras, self.extras().as_bytes());
         let mut samplers = [None, None, None, None];
         for (slot, c) in samplers.iter_mut().zip(&self.channels) {
             // A shader may use a channel nothing is connected to: it reads black.
-            let kind = c.as_ref().map_or(Sampler::Smooth, |c| c.sampler);
+            let kind = c.as_ref().map_or(Sampler::default(), |c| c.sampler);
             *slot = Some(self.gpu.sampler(kind).map_err(|e| e.to_string())?);
         }
         let pass = Pass {
             shader: &r.shader,
-            constants: [Some(r.uniforms.clone()), self.params.clone()],
+            constants: [Some(r.uniforms.clone()), Some(r.extras.clone()), self.params.clone()],
             textures: std::array::from_fn(|i| self.channels[i].as_ref().map(|c| c.texture.view().clone())),
             samplers,
         };
@@ -230,8 +249,8 @@ impl ShaderRenderer {
 
     fn start(&mut self, c: Compiled) {
         let made = self.gpu.pixel_shader(&c.code).and_then(|shader| {
-            let uniforms = self.gpu.constants(std::mem::size_of::<Uniforms>()).map_err(|e| e.to_string())?;
-            Ok(Ready { shader, uniforms, reads: c.reads })
+            let buffer = |size| self.gpu.constants(size).map_err(|e| e.to_string());
+            Ok(Ready { shader, uniforms: buffer(std::mem::size_of::<FrameUniforms>())?, extras: buffer(Extras::SIZE)?, reads: c.reads })
         });
         self.stage = match made {
             Ok(r) => Stage::Ready(r),
@@ -359,8 +378,8 @@ impl Renderer for ShaderRenderer {
         }
         self.auto_downgrade = opts.auto_downgrade;
         self.monitor_origin = (opts.monitor_x, opts.monitor_y);
-        if self.color != opts.color {
-            self.color = opts.color;
+        if self.adjust != opts.adjust {
+            self.adjust = opts.adjust;
             self.dirty = true;
         }
         if changed {
