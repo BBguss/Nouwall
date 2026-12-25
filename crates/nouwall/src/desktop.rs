@@ -24,6 +24,7 @@ use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Shell::{SHQueryUserNotificationState, QUNS_PRESENTATION_MODE, QUNS_RUNNING_D3D_FULL_SCREEN};
 use windows::Win32::UI::WindowsAndMessaging::*;
 
+use crate::render::site;
 use crate::util::{from_wide, wide};
 
 pub const HOST_CLASS: PCWSTR = w!("nouwall-host");
@@ -46,6 +47,10 @@ unsafe extern "system" fn host_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) 
     match msg {
         WM_ERASEBKGND => LRESULT(1),
         WM_MOUSEACTIVATE => LRESULT(MA_NOACTIVATE as isize),
+        site::WM_FILES => {
+            site::answer();
+            LRESULT(0)
+        }
         _ => DefWindowProcW(hwnd, msg, w, l),
     }
 }

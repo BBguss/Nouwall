@@ -40,7 +40,7 @@ struct State {
     reading: Versions,
     /// nouwall ended while these started.
     held: Versions,
-    /// nouwall ended while these were read.
+    /// nouwall ended while these were read. They may still play.
     unreadable: Versions,
     /// Proved to work.
     works: Versions,
@@ -64,8 +64,8 @@ impl Trials {
         let mut state: State = toml::from_str(&text).unwrap_or_default();
         let (trying, reading) = (std::mem::take(&mut state.trying), std::mem::take(&mut state.reading));
         let unfinished = !(trying.is_empty() && reading.is_empty());
-        state.unreadable.extend(reading.clone());
-        state.held.extend(trying.into_iter().chain(reading));
+        state.unreadable.extend(reading);
+        state.held.extend(trying);
         let trials = Self { path, state: Mutex::new(state), warn };
         if unfinished {
             trials.save(&trials.lock());
@@ -102,7 +102,8 @@ impl Trials {
     }
 
     /// The same before its files are read for the library. Trying again does not
-    /// help here: it would only take nouwall down once more.
+    /// help here: it would only take nouwall down once more. The library goes
+    /// without what it would have learned.
     pub fn read(&self, id: &str, version: &str) -> bool {
         let mut s = self.lock();
         if s.closed || s.unreadable.get(id).is_some_and(|v| v == version) {
@@ -261,13 +262,16 @@ mod tests {
         let path = folder();
         assert!(open(&path).read("film", "1"));
         let next = open(&path);
-        assert!(next.is_held("film") && !next.read("film", "1") && !next.start("film", "1"));
         // It may play although it cannot be read.
-        assert!(next.try_again("film") && next.start("film", "1"));
+        assert!(!next.read("film", "1") && !next.is_held("film") && next.start("film", "1"));
         next.works("film");
         let next = open(&path);
         assert!(next.start("film", "1") && !next.read("film", "1"));
         assert!(next.read("film", "2"));
+        // Starting it at the same time is a trial of its own.
+        assert!(next.start("film", "2"));
+        let next = open(&path);
+        assert!(next.is_held("film") && !next.start("film", "2") && !next.read("film", "2"));
     }
 
     #[test]

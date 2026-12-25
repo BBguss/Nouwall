@@ -12,7 +12,7 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - A `wallpaper.toml` can only name files inside its own folder. Entries that point anywhere else are refused.
 - The settings window stays on its own page and accepts commands only from there.
-- A web wallpaper from the library has an address of its own instead of `file://` and can only read files in its folder. It cannot open other pages or windows, download files or ask for the camera, microphone or location; web addresses you add cannot open windows or download files either. What such a page had stored in the browser starts empty once.
+- A web wallpaper from the library has an address of its own instead of `file://` and can only read files in its folder. It cannot open other pages. No web wallpaper, also from a web address you add, can open windows, download files or use the camera, microphone, location or notifications. What such a page had stored in the browser starts empty once.
 - Shared `.zip` wallpapers are checked before anything reaches the library: file names, number and size of files, and no programs.
 - A shader is checked for its size and nesting first, and compiled in a process of its own with a limit on time and memory. A shader that the compiler cannot take is an error with a line number and no longer ends Nouwall.
 

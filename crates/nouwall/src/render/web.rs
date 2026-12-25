@@ -17,7 +17,9 @@ use windows::Win32::Foundation::{E_OUTOFMEMORY, HWND};
 use windows::Win32::System::Com::IStream;
 use windows::Win32::UI::Shell::SHCreateMemStream;
 use wry::dpi::{PhysicalPosition, PhysicalSize};
-use wry::{MemoryUsageLevel, PageLoadEvent, Rect, WebContext, WebView, WebViewBuilder, WebViewExtWindows};
+use wry::{
+    MemoryUsageLevel, PageLoadEvent, PermissionKind, PermissionResponse, Rect, WebContext, WebView, WebViewBuilder, WebViewExtWindows,
+};
 
 use super::still::Still;
 use super::{site, Health, RenderOptions, Renderer};
@@ -48,7 +50,9 @@ pub fn bounds(width: u32, height: u32) -> Rect {
 }
 
 pub struct WebRenderer {
+    // Closed first, so that nothing asks for files any more.
     webview: WebView,
+    _reading: Option<site::Reading>,
     host: HWND,
     page: Page,
     /// Set when the page finished loading.
@@ -81,12 +85,20 @@ impl WebRenderer {
         let done = loaded.clone();
         let mut ctx = ctx.borrow_mut();
         // New windows are refused when there is no handler for them.
-        let mut page = builder(&mut ctx).with_download_started_handler(|_, _| {
-            log::info!("web wallpaper: download refused");
-            false
-        });
+        let mut page = builder(&mut ctx)
+            .with_download_started_handler(|_, _| {
+                log::info!("web wallpaper: download refused");
+                false
+            })
+            // Nobody could answer a question that opens behind the desktop.
+            .with_permission_handler(|kind| match kind {
+                PermissionKind::Autoplay => PermissionResponse::Default,
+                _ => PermissionResponse::Deny,
+            });
+        let mut reading = None;
         if let Some(site) = site {
-            page = site::stay_on(site, page)?;
+            let (on_site, files) = site::stay_on(site, page, hwnd);
+            (page, reading) = (on_site, Some(files));
         }
         if opts.adjust != Adjust::default() {
             page = page.with_initialization_script(filter_script(opts.adjust));
@@ -104,6 +116,7 @@ impl WebRenderer {
             .map_err(|e| e.to_string())?;
         let r = Self {
             webview,
+            _reading: reading,
             host: hwnd.0,
             page: Page::new(Instant::now()),
             loaded,
@@ -316,6 +329,11 @@ impl Renderer for WebRenderer {
 
     fn ready(&self) -> bool {
         self.loaded.get()
+    }
+
+    /// Without a network a page may never load, which harms nobody.
+    fn started(&self, now: Instant) -> bool {
+        self.ready() || self.page.is_overdue(now)
     }
 
     fn status(&self) -> String {

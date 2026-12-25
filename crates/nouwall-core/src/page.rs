@@ -80,6 +80,11 @@ impl Page {
         self.loaded.is_some()
     }
 
+    /// It had enough time to load, but did not.
+    pub fn is_overdue(&self, now: Instant) -> bool {
+        !self.is_loaded() && now >= self.created + LOAD_LIMIT
+    }
+
     pub fn is_asleep(&self) -> bool {
         matches!(self.stage, Stage::Asleep { .. })
     }
@@ -170,6 +175,16 @@ mod tests {
         let mut never = Page::new(t);
         never.set_paused(true);
         assert_eq!(never.step(t + LOAD_LIMIT, Capture::Running), Step::Capture);
+    }
+
+    #[test]
+    fn a_page_without_a_network_is_not_waited_for_forever() {
+        let t = Instant::now();
+        let mut p = Page::new(t);
+        assert!(!p.is_overdue(t) && !p.is_overdue(t + LOAD_LIMIT - MS));
+        assert!(p.is_overdue(t + LOAD_LIMIT));
+        p.loaded(t + LOAD_LIMIT + MS);
+        assert!(!p.is_overdue(t + 2 * LOAD_LIMIT));
     }
 
     #[test]
