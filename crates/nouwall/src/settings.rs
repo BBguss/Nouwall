@@ -30,8 +30,6 @@ use crate::util::{rect_size, Hwnd, Window};
 const CLASS: PCWSTR = w!("nouwall-settings");
 /// Files were read for the page.
 const WM_FILES: u32 = WM_APP + 1;
-/// Runs in the frames of the page, before the web wallpaper in the preview.
-const FRAME: &str = include_str!("../assets/ui/frame.js");
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum WindowEvent {
@@ -258,8 +256,9 @@ impl SettingsWindow {
             let mut ctx = ctx.borrow_mut();
             web::builder(&mut ctx)
                 .with_asynchronous_custom_protocol(ui_server::SCHEME.into(), move |_id, req, responder| ui_server::handle(&reading, req, responder))
+                // For the preview of a web wallpaper, which is a frame inside the page.
+                .with_initialization_script_for_main_only(include_str!("../assets/ui/frames.js"), false)
                 .with_url(ui_server::ORIGIN)
-                .with_initialization_script_for_main_only(FRAME, false)
                 .with_bounds(web::bounds(cw, ch))
                 // The page can control the engine, so nothing else may take its place.
                 .with_navigation_handler(|url| url.starts_with(ui_server::ORIGIN))

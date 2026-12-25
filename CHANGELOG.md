@@ -67,7 +67,7 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Small text, focus marks and the keyboard order of the settings window are easier to follow, and messages are announced to screen readers.
 - Importing a folder uses its own `wallpaper.toml` when it has one. A folder with a single video or shader can be imported too.
 - A shader or picture that stays paused gives back its pictures and blur textures, and the colour step costs nothing while all colours are neutral.
-- The settings window costs less while it is open: the preview draws at most 30 frames a second, and rests while the window is behind others, minimised or not used for half a minute. The other screens are only drawn again when something on them changes.
+- The settings window costs less while it is open: the preview draws about 20 frames a second, also of web wallpapers, and rests while the window is behind others, minimised or not used for half a minute. The other screens are only drawn again when something on them changes.
 - A muted video leaves out its sound track instead of playing it silently.
 
 ### Fixed
@@ -79,6 +79,7 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - A change made by hand in `config.toml` is no longer lost when a setting is saved in the same moment; both changes stay.
 - Deleting a wallpaper that is on a monitor takes it off first, and then removes its folder as a whole or not at all.
 - A web wallpaper whose browser process ends starts again by itself.
+- Colours of a web wallpaper are no longer applied twice to frames inside the page.
 - A video that stops working after the start says why. When Windows has no decoder for a video, Nouwall says so before the wallpaper is applied.
 - A wallpaper that starts while another program covers the screen shows its first frame instead of staying black.
 - Wallpapers no longer restart when a setting or their display options change, the charger is plugged in or out, or Windows reports a display change that does not concern their monitor.

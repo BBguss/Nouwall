@@ -175,7 +175,7 @@ async function shaderView(canvas, e) {
       free() { p?.buf.destroy(); inputs?.free(); ctx.unconfigure(); },
     };
   }
-  const gl = canvas.getContext('webgl2', { antialias: false, powerPreference: 'low-power', preserveDrawingBuffer: true });
+  const gl = canvas.getContext('webgl2', { antialias: false, powerPreference: 'low-power' });
   if (!gl) throw new Error('WebGL2 is not available');
   let prog = null, channels = null, inputs = null;
   return {
@@ -186,7 +186,8 @@ async function shaderView(canvas, e) {
 }
 
 // ---------- stage ----------
-const FPS = 30;
+/** Frames a second of what moves. The ones of a web page are counted in frames.js. */
+const FPS = 20;
 /** What is on the stage; null while it is empty. */
 let live = null;
 let wanted = null;      // { e, draft, monitor } as last asked for
@@ -271,7 +272,7 @@ function start(e) {
   } else {
     update();
     const f = l.el = document.createElement('iframe'), size = pageSize();
-    // Tells frame.js how many pixels there are for one of the page.
+    // Tells frames.js how many pixels there are for one of the page.
     f.name = `nouwall-preview ${(size.scale * devicePixelRatio).toFixed(3)}`;
     // Opaque origin: a wallpaper page must not reach window.ipc of the settings UI.
     f.setAttribute('sandbox', 'allow-scripts');

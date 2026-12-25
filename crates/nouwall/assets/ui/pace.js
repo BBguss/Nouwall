@@ -3,8 +3,8 @@
 
 /** A window that is not the one in use keeps moving for this long. */
 const REST_MS = 30000;
-/** The timer may be this much late and the frame is still in time. */
-const SLACK_MS = 4;
+/** The timer may be this much late and the frame is still in time: the browser rounds up to the next one of the screen. */
+const SLACK_MS = 8;
 
 /** What the app says about the window: is it the one in use, is it behind others? */
 let view = { front: true, covered: false };

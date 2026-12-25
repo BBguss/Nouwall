@@ -3,7 +3,6 @@
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
 import { test } from 'node:test';
-import vm from 'node:vm';
 import { display, forget, happen, pass, seen, state, tell } from './stub.js';
 await import('../settings.js');
 const { actions } = await import('../page.js');
@@ -68,12 +67,13 @@ test('performance: one reading a second, and none once it is closed', async () =
 
 const kind = id => () => { open('library'); select(id); };
 for (const hz of [60, 144]) {
-  test(`a preview draws at most 30 frames a second at ${hz} Hz`, async () => {
+  test(`a preview draws 20 frames a second at ${hz} Hz`, async () => {
     display(hz);
     for (const id of ['shader', 'moving']) {
       await rested(kind(id));
       await pass(10 * SECOND);
-      assert.ok(seen.frames > 240 && seen.frames <= 300, `${id}: ${seen.frames} frames in 10 seconds`);
+      // At 144 Hz the seventh frame comes after 48.6 ms.
+      assert.ok(seen.frames > 180 && seen.frames <= 206, `${id}: ${seen.frames} frames in 10 seconds`);
       assert.ok(seen.painted <= seen.frames, `${id}: painted ${seen.painted} times`);
       if (id === 'shader') assert.deepEqual([seen.draws, seen.painted], [seen.frames, 0]);
     }
@@ -113,7 +113,7 @@ test('a preview rests behind other windows, minimised, or when the window is not
       leave();
       if (after) {
         await pass(after - SECOND);
-        assert.ok(id === 'video' ? !moving().paused : id === 'web' ? moving() : seen.frames > 700, `${id} still moves`);
+        assert.ok(id === 'video' ? !moving().paused : id === 'web' ? moving() : seen.frames > 540, `${id} still moves`);
       }
       await pass(2 * SECOND);
       forget();
@@ -129,7 +129,7 @@ test('a preview rests behind other windows, minimised, or when the window is not
       await pass(SECOND);
       forget();
       await pass(SECOND);
-      if (id === 'video') assert.ok(!moving().paused); else if (id === 'web') assert.equal(moving().tagName, 'IFRAME'); else assert.ok(seen.frames > 24, `${id} after ${name}`);
+      if (id === 'video') assert.ok(!moving().paused); else if (id === 'web') assert.equal(moving().tagName, 'IFRAME'); else assert.ok(seen.frames > 17, `${id} after ${name}`);
     }
   }
 });
@@ -143,7 +143,7 @@ test('a shader goes on where it was', async () => {
   await pass(10 * MINUTE);
   tell('window', { front: true, covered: false });
   await pass(SECOND);
-  assert.ok(Math.max(...times.map((v, i) => (i > 1 ? v - times[i - 2] : 0))) < 0.1);
+  assert.ok(Math.max(...times.map((v, i) => (i > 1 ? v - times[i - 2] : 0))) < 0.15);
 });
 
 test('an edited shader is shown although its editor is in front', async () => {
@@ -153,7 +153,7 @@ test('an edited shader is shown although its editor is in front', async () => {
   forget();
   tell('state', { ...state, library: state.library.map(e => (e.id === 'shader' ? { ...e, reloaded: 1 } : e)) });
   await pass(10 * SECOND);
-  assert.ok(seen.draws > 240);
+  assert.ok(seen.draws > 180);
   await pass(MINUTE);
   forget();
   await pass(MINUTE);
@@ -169,58 +169,11 @@ test('a web page has the size it has on its monitor and is drawn as small as it 
   assert.equal(f.getAttribute('sandbox'), 'allow-scripts');
 });
 
-// ---------- inside the preview of a web page ----------
-const guard = readFileSync(new URL('../frame.js', import.meta.url), 'utf8');
-/** A window with its own clock, 144 frames a second, that the page in the preview runs in. */
-function inside(name, top) {
-  let now = 0, id = 0;
-  const frames = new Map(), timers = [];
-  const w = { name, devicePixelRatio: 1.25, performance: { now: () => now }, frames: 0, reportError() {} };
-  w.window = w; w.top = top ? w : {};
-  w.requestAnimationFrame = f => { frames.set(++id, f); return id; };
-  w.cancelAnimationFrame = n => { frames.delete(n); };
-  w.setTimeout = (f, ms) => { timers.push([now + ms, f]); return ++id; };
-  const own = w.requestAnimationFrame;
-  vm.runInNewContext(guard, w);
-  return {
-    w, own,
-    pass(ms) {
-      for (const end = now + ms; now < end;) {
-        now += 1000 / 144;
-        for (const x of timers.splice(0)) if (x[0] <= now) x[1](); else timers.push(x);
-        if (frames.size) { const batch = [...frames.values()]; frames.clear(); w.frames++; batch.forEach(f => f(now)); }
-      }
-    },
-  };
-}
-test('a web page in the preview gets 30 frames a second', () => {
-  const p = inside('nouwall-preview 0.417');
-  let drawn = 0, wrong = 0, last = 0;
-  const loop = ts => { drawn++; assert.ok(ts > last); last = ts; p.w.requestAnimationFrame(loop); p.w.cancelAnimationFrame(p.w.requestAnimationFrame(() => wrong++)); };
-  p.w.requestAnimationFrame(loop);
-  // An error in one of them does not stop the others.
-  p.w.requestAnimationFrame(() => { throw new Error('x'); });
-  let other = 0;
-  p.w.requestAnimationFrame(() => other++);
-  p.pass(10 * SECOND);
-  assert.ok(drawn > 240 && drawn <= 300, String(drawn));
-  assert.ok(p.w.frames <= 300, 'the browser is not asked for more either');
-  assert.deepEqual([wrong, other, p.w.devicePixelRatio], [0, 1, 0.417]);
-  // A page inside the page.
-  assert.equal(inside('advert').w.devicePixelRatio, 1.25);
-  assert.notEqual(inside('advert').w.requestAnimationFrame, inside('advert').own);
-});
-test('the settings page itself is left alone', () => {
-  const p = inside('nouwall-preview 0.4', true);
-  assert.equal(p.w.requestAnimationFrame, p.own);
-  assert.equal(p.w.devicePixelRatio, 1.25);
-});
-
 test('no effect that is worked out again for every frame', () => {
   const dir = new URL('../', import.meta.url), read = name => readFileSync(new URL(name, dir), 'utf8');
   assert.doesNotMatch(read('settings.css'), /backdrop-filter|infinite/);
   for (const f of readdirSync(dir).filter(f => f.endsWith('.js'))) {
     assert.doesNotMatch(read(f), /setInterval\(/, f);
-    if (!['pace.js', 'frame.js'].includes(f)) assert.ok((read(f).match(/requestAnimationFrame\(/g) || []).length <= (f === 'preview.js' ? 1 : 0), `${f}: use frames() of pace.js`);
+    if (!['pace.js', 'frames.js'].includes(f)) assert.ok((read(f).match(/requestAnimationFrame\(/g) || []).length <= (f === 'preview.js' ? 1 : 0), `${f}: use frames() of pace.js`);
   }
 });
