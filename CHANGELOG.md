@@ -14,6 +14,10 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - When quality was lowered because frames ran late, Nouwall now raises it again after a quiet period instead of staying low until a restart.
 
+### Fixed
+
+- A repeated error no longer fills the log file: the same message is written at most once a minute, and the log is rotated while Nouwall runs.
+
 ## [0.1.0] - 2026-10-18
 
 First public release.

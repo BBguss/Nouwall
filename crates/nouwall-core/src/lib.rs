@@ -13,6 +13,7 @@ pub mod pause;
 pub mod policy;
 pub mod safe_path;
 pub mod tier;
+pub mod timing;
 
 pub use display::{Display, Fit, NormRect, Placement};
 pub use config::{Assignment, Config, GeneralSettings, MonitorTarget};
