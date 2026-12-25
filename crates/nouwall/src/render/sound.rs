@@ -123,7 +123,8 @@ impl Listener {
     /// Hear what was played since the last call, once per `frame`. Returns the
     /// result when it changed.
     pub fn poll(&mut self, now: Instant, frame: Duration) -> Option<&Sound> {
-        if now < self.next {
+        // Together with the frame that is due now, not in a wake-up of its own.
+        if now + frame / 2 < self.next {
             return None;
         }
         if now >= self.check {
