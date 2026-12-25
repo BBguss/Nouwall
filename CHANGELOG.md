@@ -41,6 +41,7 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Hotkeys can be recorded in Settings. They stay off until you switch them on.
 - A light look for the settings window, or the same as Windows (Settings > General). Dark stays the default.
 - A Performance tab under Hardware: frame rate, frame time and late frames for every monitor, the load of Nouwall itself, and why a wallpaper is paused or slow.
+- Shaders can react to the sound the computer plays: `iAudio` has levels for bass, mid, treble and everything, and a channel with `source = "audio"` has the spectrum and waveform. It is off by default, listens only while such a shader is visible, and stores nothing.
 
 ### Changed
 

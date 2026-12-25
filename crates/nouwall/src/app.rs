@@ -12,6 +12,7 @@ use nouwall_core::fade::{duration as fade_time, SECONDS as FADE_SECONDS};
 use nouwall_core::hardware::unchanged_monitors;
 use nouwall_core::memory::MemoryGuard;
 use nouwall_core::pause::{self, PauseInputs};
+use nouwall_core::sound::Sound;
 use nouwall_core::span;
 use nouwall_core::stats::{CpuLoad, Rate, Stats};
 use nouwall_core::tier::effective_shader_fps;
@@ -43,6 +44,7 @@ use crate::render::gpu::GpuPool;
 use crate::render::image::{self, ImageRenderer};
 use crate::render::shader::{ShaderRenderer, Source};
 use crate::render::solid::Solid;
+use crate::render::sound::Listener;
 use crate::render::video::{VideoPool, VideoRenderer};
 use crate::render::web::WebRenderer;
 use crate::render::{Health, RenderOptions, Renderer};
@@ -241,6 +243,14 @@ impl Host {
     fn size(&self) -> (u32, u32) {
         (self.monitor.width, self.monitor.height)
     }
+
+    fn hear(&mut self, sound: &Sound, now: Instant) {
+        if let Some(r) = &mut self.renderer {
+            r.set_sound(sound);
+            // The renderer keeps to its frame rate by itself.
+            self.next = Some(now);
+        }
+    }
 }
 
 impl Drop for Host {
@@ -303,6 +313,8 @@ pub struct App {
     videos: VideoPool,
     memory: MemoryGuard,
     low_memory: LowMemory,
+    /// Listens while a visible shader reacts to sound.
+    listener: Option<Listener>,
     /// What `low_memory` said at the last check.
     memory_low: bool,
     next_memory_check: Instant,
@@ -422,6 +434,7 @@ impl App {
             videos: VideoPool::default(),
             memory: MemoryGuard::default(),
             low_memory: LowMemory::new(),
+            listener: None,
             memory_low: false,
             next_memory_check: Instant::now(),
             device_loss: DeviceLoss::default(),
@@ -908,8 +921,8 @@ impl App {
         if mtime(&paths::config_file()) != self.config_mtime {
             self.reload_config();
         }
-        self.features_tick();
         self.check_memory();
+        self.features_tick();
         self.update_pause();
         self.check_for_update();
     }
@@ -1436,11 +1449,34 @@ impl App {
         }
     }
 
+    /// Hand the sound the computer plays to the shaders that react to it.
+    fn listen(&mut self, now: Instant) {
+        let on = self.config.general.sound_reaction;
+        let mut shaders: Vec<&mut Host> =
+            self.hosts.iter_mut().filter(|h| on && h.renderer.as_ref().is_some_and(|r| r.wants_sound())).collect();
+        if shaders.is_empty() {
+            if self.listener.take().is_some() {
+                log::info!("no longer listening");
+                // What was heard last does not stay on the screen.
+                for h in self.hosts.iter_mut() {
+                    h.hear(&Sound::default(), now);
+                }
+            }
+            return;
+        }
+        let g = &self.config.general;
+        let fps = effective_shader_fps(&self.report, g.fps_cap, self.power, g.battery_saver).max(1);
+        if let Some(sound) = self.listener.get_or_insert_with(|| Listener::new(now)).poll(now, Duration::from_secs(1) / fps) {
+            shaders.iter_mut().for_each(|h| h.hear(sound, now));
+        }
+    }
+
     fn render_due(&mut self, now: Instant) {
         if self.retry_at.is_some_and(|t| t <= now) {
             self.retry_at = None;
             self.load_wallpapers(false);
         }
+        self.listen(now);
         let mut trouble = false;
         for host in self.hosts.iter_mut() {
             if let (Some(next), Some(r)) = (host.next, host.renderer.as_mut()) {
@@ -1458,6 +1494,7 @@ impl App {
 
     fn next_deadline(&self) -> Instant {
         let others = self.retry_at.into_iter().chain(self.display_changed.due());
+        let others = others.chain(self.listener.as_ref().map(Listener::next));
         let leaving = self.hosts.iter().filter_map(|h| h.leaving.as_ref()).map(Leaving::deadline);
         self.hosts.iter().filter_map(|h| h.next).chain(leaving).chain(others).fold(self.next_tick, Instant::min)
     }

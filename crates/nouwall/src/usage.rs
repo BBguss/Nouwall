@@ -22,13 +22,7 @@ pub fn measure(stats: &mut Stats) {
         if GetProcessMemoryInfo(me, (&raw mut memory).cast(), size).is_ok() {
             stats.private_bytes = memory.PrivateUsage as u64;
         }
-        let mut times = [FILETIME::default(); 4];
-        let [created, ended, kernel, user] = &mut times;
-        if GetProcessTimes(me, created, ended, kernel, user).is_ok() {
-            let ticks = |t: &FILETIME| u64::from(t.dwHighDateTime) << 32 | u64::from(t.dwLowDateTime);
-            // In units of 100 ns.
-            stats.cpu_ms = (ticks(kernel) + ticks(user)) / 10_000;
-        }
+        stats.cpu_ms = processor_time().as_millis() as u64;
         let _ = GetProcessHandleCount(me, &mut stats.handles);
         stats.gdi_objects = GetGuiResources(me, GR_GDIOBJECTS);
         stats.user_objects = GetGuiResources(me, GR_USEROBJECTS);

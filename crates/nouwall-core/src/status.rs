@@ -117,8 +117,8 @@ impl std::fmt::Display for Status {
             }
             writeln!(f)?;
             // Without motion there is no time between two frames.
-            if let Some(s) = self.stats.frames.iter().find(|s| s.monitor == m.index && s.average_ms > 0.0 && m.paused.is_none()) {
-                let (fps, every, p95, work) = (1000.0 / s.average_ms, s.average_ms, s.p95_ms, s.work_ms);
+            if let Some(s) = self.stats.frames.iter().find(|s| s.monitor == m.index && s.fps > 0.0 && m.paused.is_none()) {
+                let (fps, every, p95, work) = (s.fps, s.average_ms, s.p95_ms, s.work_ms);
                 writeln!(
                     f,
                     "  {}",
@@ -214,7 +214,7 @@ mod tests {
                 private_bytes: 80 << 20,
                 video_memory: 40 << 20,
                 wakeups_per_second: 30.0,
-                frames: [0, 1].map(|monitor| FrameStats { monitor, frames: 900, late: 2, average_ms: 33.3, p95_ms: 34.0, work_ms: 1.5, ..Default::default() }).into(),
+                frames: [0, 1].map(|monitor| FrameStats { monitor, fps: 30.0, frames: 900, late: 2, average_ms: 33.3, p95_ms: 34.0, work_ms: 1.5, ..Default::default() }).into(),
                 ..Default::default()
             },
         }
