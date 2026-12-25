@@ -43,7 +43,7 @@ impl App {
     }
 
     /// Open the settings window, on a screen when one is named: `library aurora`.
-    pub(in crate::app) fn open_place(&mut self, place: &str) {
+    pub(crate) fn open_place(&mut self, place: &str) {
         let place = Place::parse(place).unwrap_or_else(|e| {
             log::warn!("{e}");
             None

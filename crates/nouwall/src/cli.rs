@@ -170,7 +170,7 @@ pub fn main(frontend: Frontend) -> i32 {
 
     let cmd = args.first().map(String::as_str).unwrap_or(if frontend == Frontend::Gui { "run" } else { "help" });
     match cmd {
-        "run" => run_engine(&out, "settings"),
+        "run" => run_engine(&out, None),
         "help" | "--help" | "-h" => {
             out.line(help());
             0
@@ -266,7 +266,7 @@ fn settings_cmd(out: &Out, place: &str) -> i32 {
         out.line(e.to_string());
         return 1;
     }
-    run_engine(out, format!("settings {place}").trim_end())
+    run_engine(out, Some(place))
 }
 
 /// The right to be the engine. One that runs gets `command` instead; one that is
@@ -291,15 +291,21 @@ fn engine_lock(out: &Out, command: &str) -> Result<InstanceLock, i32> {
     }
 }
 
-fn run_engine(out: &Out, command: &str) -> i32 {
-    let _lock = match engine_lock(out, command) {
+/// `place` is where the settings window opens. Without one it only opens when the
+/// engine runs already, or by itself when no wallpaper is chosen yet.
+fn run_engine(out: &Out, place: Option<&str>) -> i32 {
+    let command = format!("settings {}", place.unwrap_or_default());
+    let _lock = match engine_lock(out, command.trim_end()) {
         Ok(lock) => lock,
         Err(code) => return code,
     };
     init_com();
     log::info!("nouwall {} starting", env!("CARGO_PKG_VERSION"));
     match app::App::new() {
-        Ok(a) => {
+        Ok(mut a) => {
+            if let Some(place) = place {
+                a.open_place(place);
+            }
             let mut steps = a.run();
             steps.done("everything else released");
             quit::end(0)
