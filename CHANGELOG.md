@@ -26,10 +26,10 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Tags, favourites, search and sorting for the library in `nouwallctl list`, also by last use.
 - The current frame can be kept as the normal Windows wallpaper, by hand (`nouwallctl still save`) or each time Nouwall is closed. The earlier wallpaper is remembered and can be put back. The menu of a wallpaper does it for that one only.
 - `nouwallctl status [--json]`: what every monitor shows, where that comes from and why it is paused, with frame rate and frame times, what decodes a video, and the processor time and memory of the engine.
-- Six new built-in wallpapers: Silk, Dunes, Contours, Bokeh, Day Sky and Strings. All are light enough for low-tier devices and have parameters.
+- Six new built-in wallpapers: Silk, Dunes, Contours, Bokeh, Day Sky and Strings. All are light enough for low-tier devices and have parameters. A wallpaper of yours with the same name keeps its folder; the new one is left out then.
 - An optional check for new versions (Settings > General, off by default). It asks GitHub once a day and shows a link; nothing is downloaded or installed.
 - Picture wallpapers (PNG, JPEG, WebP) with the same fit options as videos and an optional slow pan or zoom. A picture is decoded only as large as the monitor needs, and one that does not move costs nothing once it is drawn.
-- Slideshows from a folder of pictures, in order or shuffled, with a fade between pictures. `nouwallctl next` and `previous` step through them when no playlist runs.
+- Slideshows from a folder of pictures, in order or shuffled, with a fade between pictures. `nouwallctl next` and `previous` step through them when no playlist runs. Of more than 5,000 pictures it uses a selection from the whole folder. When the folder is on a drive that is away, the last picture stays and the slideshow goes on when the drive is back.
 - Brightness, contrast, saturation and dimming per wallpaper, changed while it runs, and blur for everything but videos. A video with changed colours takes one more pass on the graphics card per frame; others do not pay for it.
 - Pictures for shaders: files named `iChannel0` to `iChannel3` in the wallpaper folder, or any file named in `wallpaper.toml`, with a choice of filter and wrap mode. The preview shows them too.
 - Speed (0.25x to 4x) and start and end of a video, changed while it plays. The cut part loops.

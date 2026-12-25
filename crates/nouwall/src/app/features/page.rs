@@ -135,8 +135,8 @@ impl App {
         let subfolders = arg::<Option<bool>>(args, "subfolders")?.unwrap_or(show.subfolders);
         self.in_background("pictures", move || {
             let root = show.root(&entry.dir, chosen.as_deref());
-            let found = root.map(|r| (list_images(&r, subfolders), r));
-            let answer = found.map(|(files, r)| json!({ "files": files, "folder": r, "url": ui_server::share(&r) }));
+            let found = root.and_then(|r| Some((list_images(&r, subfolders, 0).ok()?, r)));
+            let answer = found.map(|(l, r)| json!({ "files": l.files, "total": l.total, "folder": r, "url": ui_server::share(&r) }));
             let answer = answer.ok_or_else(|| tr!("The folder with the pictures is not there", "Folder gambarnya tidak ada"));
             Done::then(move |app: &mut App, a| app.reply(id, a), answer)
         })

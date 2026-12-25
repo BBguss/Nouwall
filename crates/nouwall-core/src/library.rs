@@ -45,6 +45,8 @@ pub enum LibraryError {
     NotFound(String),
     #[error("invalid id \"{0}\"")]
     InvalidId(String),
+    #[error("there is already something named \"{0}\" in the library")]
+    Exists(String),
     #[error("wallpaper \"{0}\": the entry must be a file inside the wallpaper folder")]
     EntryOutside(String),
     #[error("the folder contains the library itself")]
@@ -122,7 +124,7 @@ pub fn inspect_folder(dir: &Path) -> Result<FolderContent, FolderError> {
             found.push(path);
         }
     }
-    let images = list_images(dir, false);
+    let images = list_images(dir, false, 0)?.files;
     match found.len() {
         0 => match images.as_slice() {
             [] => Err(FolderError::Nothing),
@@ -201,16 +203,21 @@ impl Library {
     }
 
     /// Create a wallpaper folder, write the manifest and return the entry.
-    /// `files` are `(name inside folder, bytes)`.
+    /// `files` are `(name inside folder, bytes)`. Never writes into something that
+    /// is already there: that is an [`LibraryError::Exists`].
     pub fn create(&self, id: &str, manifest: &Manifest, files: &[(&str, &[u8])]) -> Result<Entry, LibraryError> {
         validate_id(id)?;
-        let dir = self.root.join(id);
-        fs::create_dir_all(&dir)?;
-        for (name, bytes) in files {
-            fs::write(dir.join(name), bytes)?;
+        let target = self.root.join(id);
+        if is_taken(&target) {
+            return Err(LibraryError::Exists(id.into()));
         }
-        file_util::write_atomic(&dir.join(MANIFEST_FILE), manifest.to_toml().as_bytes())?;
-        self.get(id)
+        self.in_staging(|dir| {
+            for (name, bytes) in files {
+                fs::write(dir.join(name), bytes)?;
+            }
+            fs::write(dir.join(MANIFEST_FILE), manifest.to_toml())?;
+            if claim(dir, &target)? { self.get(id) } else { Err(LibraryError::Exists(id.into())) }
+        })
     }
 
     /// Add a wallpaper under a free id derived from the title (`-2`, `-3`, ...
@@ -226,11 +233,18 @@ impl Library {
     /// Like `install`, for a wallpaper whose manifest is known only when its
     /// files are there. `fill` must check the entry.
     pub(crate) fn stage<E: From<LibraryError>>(&self, fill: impl FnOnce(&Path) -> Result<Manifest, E>) -> Result<Entry, E> {
+        self.in_staging(|dir| {
+            let m = fill(dir)?;
+            fs::write(dir.join(MANIFEST_FILE), m.to_toml()).map_err(LibraryError::Io)?;
+            Ok(self.adopt(dir, &m.title)?)
+        })
+    }
+
+    /// `work` puts a folder together and moves it into the library. The folder is
+    /// removed when that fails.
+    fn in_staging<E: From<LibraryError>>(&self, work: impl FnOnce(&Path) -> Result<Entry, E>) -> Result<Entry, E> {
         let staging = self.staging_dir().map_err(LibraryError::Io)?;
-        let result = fill(&staging).and_then(|m| {
-            fs::write(staging.join(MANIFEST_FILE), m.to_toml()).map_err(LibraryError::Io)?;
-            Ok(self.adopt(&staging, &m.title)?)
-        });
+        let result = work(&staging);
         if result.is_err() {
             let _ = fs::remove_dir_all(&staging);
         }
@@ -252,29 +266,16 @@ impl Library {
     }
 
     /// Take a finished folder (with its manifest) from inside the library folder
-    /// into the library, under a free id derived from the title. The rename itself
-    /// claims the id, so two imports at once cannot end up in one folder.
+    /// into the library, under a free id derived from the title.
     pub fn adopt(&self, folder: &Path, title: &str) -> Result<Entry, LibraryError> {
         let base = slugify(title);
         let mut n = 1;
-        let mut retries = 0;
         loop {
             let id = if n == 1 { base.to_string() } else { format!("{base}-{n}") };
-            let target = self.root.join(&id);
-            if target.exists() {
-                n += 1;
-                continue;
+            if claim(folder, &self.root.join(&id))? {
+                return self.get(&id);
             }
-            match fs::rename(folder, &target) {
-                Ok(()) => return self.get(&id),
-                Err(_) if target.exists() => {}
-                // Virus scanners keep new files open for a moment.
-                Err(e) if e.kind() == io::ErrorKind::PermissionDenied && retries < 20 => {
-                    retries += 1;
-                    std::thread::sleep(Duration::from_millis(100));
-                }
-                Err(e) => return Err(e.into()),
-            }
+            n += 1;
         }
     }
 
@@ -326,6 +327,32 @@ impl Library {
         validate_id(id)?;
         file_util::write_atomic(&self.root.join(id).join(MANIFEST_FILE), manifest.to_toml().as_bytes())?;
         Ok(())
+    }
+}
+
+/// Also for a file or a link that leads nowhere.
+fn is_taken(path: &Path) -> bool {
+    path.symlink_metadata().is_ok()
+}
+
+/// Move a finished folder to its place. False when the place is taken. The rename
+/// itself decides, so two at once cannot end up in one folder.
+fn claim(folder: &Path, target: &Path) -> io::Result<bool> {
+    let mut retries = 0;
+    loop {
+        if is_taken(target) {
+            return Ok(false);
+        }
+        match fs::rename(folder, target) {
+            Ok(()) => return Ok(true),
+            Err(_) if is_taken(target) => {}
+            // Virus scanners keep new files open for a moment.
+            Err(e) if e.kind() == io::ErrorKind::PermissionDenied && retries < 20 => {
+                retries += 1;
+                std::thread::sleep(Duration::from_millis(100));
+            }
+            Err(e) => return Err(e),
+        }
     }
 }
 
@@ -399,6 +426,23 @@ mod tests {
         assert_eq!(errors.len(), 1);
         lib.remove("b-waves").unwrap();
         assert!(matches!(lib.get("b-waves"), Err(LibraryError::NotFound(_))));
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn create_never_writes_into_an_existing_folder() {
+        let root = tmp("taken");
+        let lib = Library::new(&root);
+        lib.create("waves", &shader("Mine"), &[("main.glsl", b"mine")]).unwrap();
+        fs::create_dir(root.join("empty")).unwrap();
+        for id in ["waves", "empty"] {
+            let again = lib.create(id, &shader("Theirs"), &[("main.glsl", b"theirs"), ("more.png", b"")]);
+            assert!(matches!(again, Err(LibraryError::Exists(_))), "{id}");
+        }
+        assert_eq!(names(&root.join("waves")), ["main.glsl", MANIFEST_FILE]);
+        assert_eq!(fs::read(root.join("waves/main.glsl")).unwrap(), b"mine");
+        assert_eq!(lib.get("waves").unwrap().manifest.title, "Mine");
+        assert_eq!(names(&root), ["empty", "waves"]);
         fs::remove_dir_all(root).unwrap();
     }
 

@@ -199,6 +199,8 @@ struct Host {
     paused: Option<Pause>,
     next: Option<Instant>,
     failure: Option<Failure>,
+    /// What the renderer misses while it goes on.
+    trouble: Option<String>,
     /// The wallpaper before this one, while it still shows.
     leaving: Option<Leaving>,
     /// Start the wallpaper again, although it is the same.
@@ -239,6 +241,7 @@ impl Host {
                 paused: None,
                 next: None,
                 failure: None,
+                trouble: None,
                 leaving: None,
                 restart: false,
             }),
@@ -686,7 +689,7 @@ impl App {
                 let source = match entry.manifest.slideshow.clone() {
                     Some(show) => {
                         let chosen = self.config.slideshow_folders.get(id).map(PathBuf::from);
-                        image::Source::Folder { show, dir: entry.dir.clone(), chosen }
+                        image::Source::Folder(image::Folder { show, dir: entry.dir.clone(), chosen, seed: commands::unix_now() })
                     }
                     None => image::Source::File(path),
                 };
@@ -731,6 +734,10 @@ impl App {
         let mut stopped = Vec::new();
         let (mut failed, mut crash) = (false, false);
         for i in 0..self.hosts.len() {
+            let host = &mut self.hosts[i];
+            let trouble = host.renderer.as_ref().and_then(|r| r.problem());
+            failed |= host.trouble != trouble;
+            host.trouble = trouble;
             match self.hosts[i].renderer.as_ref().map_or(Health::Ok, |r| r.health()) {
                 Health::Ok => {}
                 h @ (Health::DeviceLost | Health::Crashed) => {
@@ -1171,10 +1178,10 @@ impl App {
     /// What the user should know about; the settings window shows each once.
     fn problems(&self) -> Vec<String> {
         let failures = self.hosts.iter().filter_map(|h| {
-            let f = h.failure.as_ref()?;
+            let text = h.failure.as_ref().map(|f| &f.text).or(h.trouble.as_ref())?;
             let id = h.wallpaper.as_deref().unwrap_or_default();
             let title = self.entries.iter().find(|e| e.id == id).map_or(id, |e| e.manifest.title.as_str());
-            Some(format!("{title}: {}", f.text))
+            Some(format!("{title}: {text}"))
         });
         self.config_error.iter().cloned().chain(failures).chain(self.feature_problems()).collect()
     }

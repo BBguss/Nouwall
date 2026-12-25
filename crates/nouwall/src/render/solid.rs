@@ -9,6 +9,9 @@ use windows::Win32::UI::WindowsAndMessaging::GetClientRect;
 
 use super::Renderer;
 
+/// Shown in place of a wallpaper, as red, green and blue.
+pub const COLOR: [u8; 3] = [0x14, 0x1a, 0x24];
+
 pub struct Solid {
     hwnd: HWND,
     color: COLORREF,
@@ -17,7 +20,8 @@ pub struct Solid {
 
 impl Solid {
     pub fn new(hwnd: HWND, reason: impl Into<String>) -> Self {
-        let s = Self { hwnd, color: COLORREF(0x0024_1a14), reason: reason.into() };
+        let [r, g, b] = COLOR;
+        let s = Self { hwnd, color: COLORREF(u32::from_le_bytes([r, g, b, 0])), reason: reason.into() };
         s.paint();
         s
     }

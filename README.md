@@ -271,6 +271,8 @@ order = "shuffle"        # sequence | shuffle
 subfolders = false
 ```
 
+A slideshow uses up to 5,000 pictures. When its folder has more, it takes some from all over the folder, and others the next time it starts.
+
 To share a wallpaper, use `nouwallctl export <id>`. The `.zip` holds the folder with your settings for it.
 
 **GLSL** works like Shadertoy. Write `void mainImage(out vec4 fragColor, in vec2 fragCoord)` and use

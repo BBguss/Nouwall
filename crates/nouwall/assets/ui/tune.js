@@ -254,6 +254,7 @@ $('#controls').addEventListener('pointerdown', ev => {
 
 // ---------- slideshow pictures ----------
 const MANY = 12;
+const count = n => n.toLocaleString(ui.lang);
 async function drawSlides(e) {
   const box = $('#slideBox'), { subfolders } = draft.slideshow;
   const old = () => !box.isConnected || draft?.slideshow?.subfolders !== subfolders;
@@ -261,9 +262,9 @@ async function drawSlides(e) {
   try { p = await pictures(e, subfolders); } catch (err) { if (!old()) box.innerHTML = warnLine('warn', t('slides.missing'), err.message); return; }
   if (old()) return;
   const shown = p.files.slice(0, MANY);
-  box.innerHTML = `<div class="src-file">${icon('folder')}<div class="t"><b>${tx('slides.count', { n: p.files.length })}</b><span class="mono" title="${esc(p.folder)}">${esc(p.folder)}</span></div></div>
+  box.innerHTML = `<div class="src-file">${icon('folder')}<div class="t"><b>${tx('slides.count', { n: count(p.total) })}</b><span class="mono" title="${esc(p.folder)}">${esc(p.folder)}</span></div></div>
     <div class="slides">${shown.map((f, n) => `<div class="slide"><button type="button" class="pic" data-a="picture" data-v="${n}" aria-pressed="${n === shownPicture()}" title="${esc(f)}"><div class="thumb image">${icon('image')}</div>${esc(f.split('/').pop())}</button></div>`).join('')}</div>
-    ${p.files.length > MANY ? `<div class="hint">${tx('slides.more', { n: p.files.length - MANY })}</div>` : ''}<div class="hint">${tx('slides.hint')}</div>`;
+    ${p.files.length > MANY ? `<div class="hint">${tx('slides.more', { n: count(p.total - MANY) })}</div>` : ''}${p.total > p.files.length ? `<div class="hint">${tx('slides.part', { n: count(p.files.length) })}</div>` : ''}<div class="hint">${tx('slides.hint')}</div>`;
   const boxes = $$('.slide .thumb', box);
   // One after the other: photos are large.
   for (let n = 0; n < shown.length && !old(); n++) {

@@ -34,6 +34,7 @@ pub mod playlist;
 pub mod policy;
 pub mod recent;
 pub mod safe_path;
+pub mod samples;
 pub mod schedule;
 pub mod search;
 pub mod session;
