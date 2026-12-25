@@ -6,7 +6,7 @@ await import('../settings.js');
 const { actions, entry, primary } = await import('../page.js');
 const { draftOf } = await import('../logic.js');
 const { select } = await import('../library.js');
-const { showPreview } = await import('../preview.js');
+const { showPreview, smallPicture } = await import('../preview.js');
 
 const SECOND = 1000, MINUTE = 60 * SECOND;
 const stage = () => document.querySelector('#viewport');
@@ -114,4 +114,17 @@ test('leaving the shader is not a reset', async () => {
   await pass(3 * SECOND);
   assert.equal(canvas(), now);
   assert.equal(now.tagName, 'IMG');
+});
+
+test('the small pictures of one slideshow are kept, not of all', async () => {
+  let read = 0;
+  const normal = globalThis.Image;
+  globalThis.Image = class extends normal { constructor() { super(); read++; } };
+  const [one, two] = ['one', 'two'].map(id => ({ url: `http://${id}/`, files: ['a.jpg', 'b.jpg'], total: 2 }));
+  for (const f of [...one.files, ...one.files]) await smallPicture(one, f);
+  assert.equal(read, 2);
+  await smallPicture(two, 'a.jpg');
+  await smallPicture(one, 'a.jpg');
+  assert.equal(read, 4);
+  globalThis.Image = normal;
 });

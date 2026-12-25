@@ -424,7 +424,7 @@ export function pictures(e, subfolders) {
   folders.set(e.id, { subfolders, list });
   return list;
 }
-export const pictureUrl = (p, file) => p.url + file.split('/').map(encodeURIComponent).join('/');
+const pictureUrl = (p, file) => p.url + file.split('/').map(encodeURIComponent).join('/');
 export const shownPicture = () => live?.picture || 0;
 export function showPicture(n) {
   if (!live?.pictures) return;
@@ -489,11 +489,13 @@ async function imageThumb(url) {
   await i.decode();
   return smallCopy(i, i.naturalWidth, i.naturalHeight);
 }
-const small = new Map();
-/** Small copy of one picture of a slideshow; null when it cannot be read. */
-export async function smallPicture(url) {
-  if (!small.has(url)) small.set(url, await imageThumb(url).catch(() => null));
-  return small.get(url);
+let small = { of: null, made: new Map() };
+/** Small copy of one picture of a slideshow, null when it cannot be read. Only the ones of the last slideshow are kept. */
+export async function smallPicture(p, file) {
+  if (small.of !== p) small = { of: p, made: new Map() };
+  const { made } = small;
+  if (!made.has(file)) made.set(file, await imageThumb(pictureUrl(p, file)).catch(() => null));
+  return made.get(file);
 }
 function videoThumb(e) {
   return new Promise((res, rej) => {
