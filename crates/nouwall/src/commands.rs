@@ -5,7 +5,8 @@ use std::path::Path;
 
 use nouwall_core::policy::{self, Warning};
 use nouwall_core::tier::{classify, TierReport};
-use nouwall_core::{Config, ConfigFile, Entry, HardwareInfo, Kind, Library, Manifest, MonitorInfo, MonitorTarget, Profiles};
+use nouwall_core::library::{inspect_folder, FolderContent, FolderError, LibraryError};
+use nouwall_core::{Config, ConfigFile, Entry, HardwareInfo, Kind, Library, Manifest, MonitorInfo, MonitorTarget, Profiles, VideoMeta};
 
 use nouwall_core::{i18n, tr, Lang};
 
@@ -97,6 +98,48 @@ pub fn warnings(entry: &Entry, hw: &HardwareInfo, report: &TierReport, target: &
     policy::evaluate(&entry.manifest, hw, report, &monitor)
 }
 
+fn local_manifest(title: String, kind: Kind, entry: String) -> Manifest {
+    Manifest {
+        title,
+        kind,
+        entry,
+        author: String::new(),
+        description: String::new(),
+        video: None,
+        shader_cost: (kind == Kind::Shader).then_some(2),
+        display: Default::default(),
+    }
+}
+
+/// Resolution, frame rate and codec; without them the wallpaper still works.
+fn video_info(path: &Path) -> Option<VideoMeta> {
+    media_info::read(path).map_err(|e| log::warn!("cannot read video info for {}: {e}", path.display())).ok()
+}
+
+fn folder_error(e: FolderError) -> String {
+    match e {
+        FolderError::Nothing => tr!(
+            "The folder has no index.html, wallpaper.toml, video or shader",
+            "Folder tidak berisi index.html, wallpaper.toml, video, atau shader"
+        ),
+        FolderError::Several(names) => {
+            let names = names.join(", ");
+            tr!("The folder has several videos or shaders ({names}). Import the one you want as a file.", "Folder berisi beberapa video atau shader ({names}). Impor salah satunya sebagai file.")
+        }
+        FolderError::EntryMissing(entry) => tr!("The file \"{entry}\" named in wallpaper.toml is not in the folder", "File \"{entry}\" yang disebut di wallpaper.toml tidak ada di folder"),
+        FolderError::Manifest(e) => tr!("The wallpaper.toml in the folder has an error: {e}", "wallpaper.toml di folder itu bermasalah: {e}"),
+        FolderError::Io(e) => tr!("The folder cannot be read: {e}", "Folder tidak bisa dibaca: {e}"),
+    }
+}
+
+fn import_error(e: LibraryError) -> String {
+    match e {
+        LibraryError::ContainsLibrary => tr!("This folder contains the nouwall library itself. Choose a smaller folder.", "Folder ini memuat library nouwall sendiri. Pilih folder yang lebih kecil."),
+        LibraryError::Io(e) => tr!("The files could not be copied: {e}", "File gagal disalin: {e}"),
+        e => e.to_string(),
+    }
+}
+
 fn title_from(path: &Path) -> String {
     path.file_stem()
         .map(|s| s.to_string_lossy().replace(['_', '-'], " "))
@@ -104,65 +147,42 @@ fn title_from(path: &Path) -> String {
         .unwrap_or_else(|| "Wallpaper".into())
 }
 
-/// Import a file (shader / video / html) or a folder containing `index.html`.
+/// Import a file (shader / video / html) or a folder: one with a `wallpaper.toml`,
+/// an `index.html`, or a single video or shader. May copy a lot; the engine calls
+/// it on a worker thread.
 pub fn import_path(lib: &Library, path: &Path) -> Result<Entry, String> {
     if path.is_dir() {
-        let index = ["index.html", "index.htm"].iter().find(|n| path.join(n).exists()).ok_or_else(|| tr!("the folder has no index.html", "folder tidak berisi index.html"))?;
-        let manifest = Manifest {
-            title: title_from(path),
-            kind: Kind::Web,
-            entry: (*index).into(),
-            author: String::new(),
-            description: String::new(),
-            video: None,
-            shader_cost: None,
-            display: Default::default(),
+        let manifest = match inspect_folder(path).map_err(folder_error)? {
+            FolderContent::SingleFile(file) => return import_path(lib, &file),
+            FolderContent::WebPage(index) => local_manifest(title_from(path), Kind::Web, index),
+            FolderContent::Wallpaper(mut m) => {
+                if m.title.trim().is_empty() {
+                    m.title = title_from(path);
+                }
+                m.display = m.display.sanitized();
+                if m.kind == Kind::Video && m.video.is_none() {
+                    m.video = video_info(&path.join(&m.entry));
+                }
+                m
+            }
         };
-        return lib.import_dir(path, manifest).map_err(|e| e.to_string());
+        return lib.import_dir(path, manifest).map_err(import_error);
     }
     let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("");
     let kind = Kind::from_extension(ext).ok_or_else(|| tr!(".{ext} files are not supported", "format .{ext} tidak didukung"))?;
-    let video = if kind == Kind::Video {
-        match media_info::read(path) {
-            Ok(v) => Some(v),
-            Err(e) => {
-                log::warn!("cannot read video info for {}: {e}", path.display());
-                None
-            }
-        }
-    } else {
-        None
-    };
-    let manifest = Manifest {
-        title: title_from(path),
-        kind,
-        entry: String::new(),
-        author: String::new(),
-        description: String::new(),
-        video,
-        shader_cost: (kind == Kind::Shader).then_some(2),
-        display: Default::default(),
-    };
-    lib.import_file(path, manifest).map_err(|e| e.to_string())
+    let mut manifest = local_manifest(title_from(path), kind, String::new());
+    if kind == Kind::Video {
+        manifest.video = video_info(path);
+    }
+    lib.import_file(path, manifest).map_err(import_error)
 }
 
 pub fn import_url(lib: &Library, url: &str, title: &str) -> Result<Entry, String> {
     if !(url.starts_with("https://") || url.starts_with("http://")) {
         return Err(tr!("The URL must start with http:// or https://", "URL harus diawali http:// atau https://"));
     }
-    let title = if title.trim().is_empty() { url.to_string() } else { title.trim().to_string() };
-    let manifest = Manifest {
-        title: title.clone(),
-        kind: Kind::Web,
-        entry: url.into(),
-        author: String::new(),
-        description: String::new(),
-        video: None,
-        shader_cost: None,
-        display: Default::default(),
-    };
-    let id = lib.free_id(&title);
-    lib.create(&id, &manifest, &[]).map_err(|e| e.to_string())
+    let title = if title.trim().is_empty() { url } else { title.trim() };
+    lib.install(&local_manifest(title.into(), Kind::Web, url.into()), |_| Ok(())).map_err(import_error)
 }
 
 /// Re-read video metadata for entries imported before the info was available.

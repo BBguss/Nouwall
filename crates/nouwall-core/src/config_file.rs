@@ -5,12 +5,13 @@
 //! defaults, and saving first keeps a copy of a file it could not understand.
 
 use std::fs;
-use std::io::{self, Write};
+use std::io;
 use std::path::{Path, PathBuf};
 
 use thiserror::Error;
 
 use crate::config::Config;
+use crate::file_util::{with_suffix, write_atomic};
 
 #[derive(Debug, Error)]
 pub enum ConfigError {
@@ -62,16 +63,7 @@ impl ConfigFile {
             Err(e) if e.kind() == io::ErrorKind::NotFound => None,
             Err(e) => return Err(e),
         };
-        // The process id keeps the engine and nouwallctl out of each other's way.
-        let tmp = self.sibling(&format!(".{}.tmp", std::process::id()));
-        let written = fs::File::create(&tmp).and_then(|mut f| {
-            f.write_all(config.to_toml().as_bytes())?;
-            f.sync_all()
-        });
-        if let Err(e) = written.and_then(|()| fs::rename(&tmp, &self.path)) {
-            let _ = fs::remove_file(&tmp);
-            return Err(e);
-        }
+        write_atomic(&self.path, config.to_toml().as_bytes())?;
         Ok(kept)
     }
 
@@ -79,7 +71,7 @@ impl ConfigFile {
     /// an earlier copy that has different content.
     fn keep_copy(&self, content: &[u8]) -> io::Result<PathBuf> {
         for n in 1..1000 {
-            let path = self.sibling(&if n == 1 { ".bak".to_string() } else { format!(".bak{n}") });
+            let path = with_suffix(&self.path, &if n == 1 { ".bak".to_string() } else { format!(".bak{n}") });
             match fs::read(&path) {
                 Ok(old) if old == content => return Ok(path),
                 Ok(_) => {}
@@ -91,12 +83,6 @@ impl ConfigFile {
             }
         }
         Err(io::Error::other("too many copies of config.toml"))
-    }
-
-    fn sibling(&self, suffix: &str) -> PathBuf {
-        let mut name = self.path.as_os_str().to_os_string();
-        name.push(suffix);
-        PathBuf::from(name)
     }
 }
 

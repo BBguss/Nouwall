@@ -6,6 +6,7 @@ pub mod cache;
 pub mod config;
 pub mod config_file;
 pub mod display;
+mod file_util;
 pub mod governor;
 pub mod hardware;
 pub mod i18n;
@@ -17,6 +18,7 @@ pub mod safe_path;
 pub mod shader;
 pub mod tier;
 pub mod timing;
+pub mod window;
 
 pub use display::{Display, Fit, NormRect, Placement};
 pub use config_file::{ConfigError, ConfigFile};

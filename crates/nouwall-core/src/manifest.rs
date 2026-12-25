@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::display::Display;
 use crate::hardware::Codec;
+use crate::safe_path::is_plain_name;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -78,11 +79,16 @@ impl Manifest {
     }
 }
 
-/// Turn a title or file name into a folder-safe id: lowercase ascii, digits and dashes.
+/// Turn a title or file name into a folder-safe id: lowercase ascii, digits and
+/// dashes, short enough for a suffix, and not a name Windows reserves.
 pub fn slugify(name: &str) -> String {
-    let mut out = String::with_capacity(name.len());
+    const MAX: usize = 64;
+    let mut out = String::with_capacity(name.len().min(MAX));
     let mut dash = false;
     for ch in name.chars() {
+        if out.len() >= MAX {
+            break;
+        }
         if ch.is_ascii_alphanumeric() {
             out.push(ch.to_ascii_lowercase());
             dash = false;
@@ -96,6 +102,8 @@ pub fn slugify(name: &str) -> String {
     }
     if out.is_empty() {
         "wallpaper".into()
+    } else if !is_plain_name(&out) {
+        format!("wallpaper-{out}")
     } else {
         out
     }
@@ -144,6 +152,8 @@ mod tests {
     fn slugs() {
         assert_eq!(slugify("My Ocean (4K).mp4"), "my-ocean-4k-mp4");
         assert_eq!(slugify("***"), "wallpaper");
+        assert_eq!(slugify("Nul"), "wallpaper-nul");
+        assert_eq!(slugify(&"long title ".repeat(30)).len(), 64);
         assert_eq!(Kind::from_extension("MP4"), Some(Kind::Video));
         assert_eq!(Kind::from_extension("frag"), Some(Kind::Shader));
     }

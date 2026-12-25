@@ -4,6 +4,7 @@
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::sync::mpsc;
 use std::time::{Duration, Instant, SystemTime};
 
 use nouwall_core::hardware::unchanged_monitors;
@@ -20,6 +21,7 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use windows::core::w;
 use windows::Win32::Foundation::{HANDLE, HINSTANCE, HWND, LPARAM, LRESULT, WPARAM};
+use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED};
 use windows::Win32::System::DataExchange::COPYDATASTRUCT;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Power::{RegisterPowerSettingNotification, POWERBROADCAST_SETTING};
@@ -44,6 +46,8 @@ use crate::util::{hstring, Hwnd};
 use crate::{autostart, builtin, commands, desktop, instance, paths, probe};
 
 const TICK: Duration = Duration::from_millis(500);
+/// Unfinished imports older than this are not running any more.
+const LEFTOVER_AGE: Duration = Duration::from_secs(3600);
 const WTS_SESSION_LOCK: usize = 0x7;
 const WTS_SESSION_UNLOCK: usize = 0x8;
 
@@ -203,6 +207,12 @@ struct IpcRequest {
     args: Value,
 }
 
+/// Work that ran on another thread, handed back to the engine loop.
+enum Done {
+    /// The answer to IPC request `id`; `None` when the dialog was cancelled.
+    Import { id: u64, result: Result<Option<Entry>, String> },
+}
+
 pub struct App {
     controller: HWND,
     timer: HANDLE,
@@ -224,6 +234,8 @@ pub struct App {
     web_ctx: Rc<RefCell<WebContext>>,
     settings: Option<SettingsWindow>,
     ipc: Rc<RefCell<Vec<String>>>,
+    done: (mpsc::Sender<Done>, mpsc::Receiver<Done>),
+    importing: bool,
     tray: Option<Tray>,
     user_paused: bool,
     locked: bool,
@@ -281,6 +293,7 @@ impl App {
             }
         };
         let library = commands::library();
+        library.clean_up(LEFTOVER_AGE);
         let changed = builtin::install(&library, &mut config) | config.bind_monitors(&hw.monitors);
         // Never write over a file that could not be read.
         if changed && config_error.is_none() {
@@ -318,6 +331,8 @@ impl App {
             web_ctx,
             settings: None,
             ipc: Rc::new(RefCell::new(Vec::new())),
+            done: mpsc::channel(),
+            importing: false,
             tray: None,
             user_paused: false,
             locked: false,
@@ -587,9 +602,10 @@ impl App {
 
     fn update_pause(&mut self) {
         let g = self.config.general.clone();
+        let windows = if g.pause_on_fullscreen || g.pause_on_maximized { desktop::app_windows() } else { Vec::new() };
         for host in self.hosts.iter_mut() {
             let inputs = PauseInputs {
-                coverage: desktop::coverage(&host.monitor),
+                coverage: pause::coverage(&host.monitor, &windows),
                 power: Some(self.power),
                 session_locked: self.locked,
                 display_off: self.display_off,
@@ -813,17 +829,87 @@ impl App {
                 return;
             }
         };
+        // These answer when the files are in the library, see `finish`.
+        if req.cmd == "import" || req.cmd == "import_folder" {
+            if let Err(e) = self.start_import(req.id, req.cmd == "import_folder") {
+                self.reply(req.id, Err(e));
+            }
+            return;
+        }
         let result = self.ipc_command(&req.cmd, &req.args);
+        self.reply(req.id, result);
+        if req.cmd != "state" {
+            self.push_state();
+        }
+    }
+
+    fn reply(&self, id: u64, result: Result<Value, String>) {
         let (ok, payload) = match result {
             Ok(v) => (true, v),
             Err(e) => (false, json!(e)),
         };
         if let Some(s) = &self.settings {
-            s.send(&format!("window.__nouwall && window.__nouwall.resolve({}, {}, {})", req.id, ok, payload));
+            s.send(&format!("window.__nouwall && window.__nouwall.resolve({id}, {ok}, {payload})"));
         }
-        if req.cmd != "state" {
-            self.push_state();
+    }
+
+    /// Run something slow away from the engine loop, so wallpapers keep moving.
+    /// `finish` gets the result.
+    fn in_background(&self, name: &str, work: impl FnOnce() -> Done + Send + 'static) -> Result<(), String> {
+        let done = self.done.0.clone();
+        let controller = Hwnd(self.controller);
+        let run = move || {
+            unsafe {
+                let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+            }
+            let _ = done.send(work());
+            let controller = controller;
+            unsafe {
+                CoUninitialize();
+                // Any message wakes the loop.
+                let _ = PostMessageW(Some(controller.0), WM_NULL, WPARAM(0), LPARAM(0));
+            }
+        };
+        std::thread::Builder::new().name(name.into()).spawn(run).map(|_| ()).map_err(|e| e.to_string())
+    }
+
+    fn finish(&mut self, done: Done) {
+        match done {
+            Done::Import { id, result } => {
+                self.importing = false;
+                let answer = result.and_then(|entry| entry.map_or(Ok(Value::Null), |e| self.after_import(e)));
+                self.reply(id, answer);
+                self.push_state();
+            }
         }
+    }
+
+    /// Ask for a file or folder and copy it into the library.
+    fn start_import(&mut self, id: u64, folder: bool) -> Result<(), String> {
+        if self.importing {
+            return Err(tr!("Another import is still running", "Impor lain masih berjalan"));
+        }
+        let mut dialog = rfd::FileDialog::new();
+        if folder {
+            dialog = dialog.set_title(tr!("Choose a wallpaper folder", "Pilih folder wallpaper"));
+        } else {
+            dialog = dialog
+                .set_title(tr!("Import wallpaper", "Impor wallpaper"))
+                .add_filter("Wallpaper", &["mp4", "m4v", "mov", "webm", "mkv", "wmv", "glsl", "frag", "wgsl", "html", "htm"])
+                .add_filter("Video", &["mp4", "m4v", "mov", "webm", "mkv", "wmv"])
+                .add_filter("Shader", &["glsl", "frag", "wgsl"])
+                .add_filter(tr!("Web page", "Halaman web"), &["html", "htm"]);
+        }
+        if let Some(p) = self.parent_hwnd() {
+            dialog = dialog.set_parent(&p);
+        }
+        let library = self.library.clone();
+        self.in_background("import", move || {
+            let path = if folder { dialog.pick_folder() } else { dialog.pick_file() };
+            Done::Import { id, result: path.map(|p| commands::import_path(&library, &p)).transpose() }
+        })?;
+        self.importing = true;
+        Ok(())
     }
 
     fn parse_target(args: &Value) -> MonitorTarget {
@@ -844,27 +930,6 @@ impl App {
             "apply" => {
                 let force = args.get("force").and_then(Value::as_bool).unwrap_or(false);
                 self.apply(&str_arg("id"), Self::parse_target(args), force)
-            }
-            "import" => {
-                let mut dialog = rfd::FileDialog::new()
-                    .set_title(tr!("Import wallpaper", "Impor wallpaper"))
-                    .add_filter("Wallpaper", &["mp4", "m4v", "mov", "webm", "mkv", "wmv", "glsl", "frag", "wgsl", "html", "htm"])
-                    .add_filter("Video", &["mp4", "m4v", "mov", "webm", "mkv", "wmv"])
-                    .add_filter("Shader", &["glsl", "frag", "wgsl"])
-                    .add_filter(tr!("Web page", "Halaman web"), &["html", "htm"]);
-                if let Some(p) = self.parent_hwnd() {
-                    dialog = dialog.set_parent(&p);
-                }
-                let Some(path) = dialog.pick_file() else { return Ok(Value::Null) };
-                self.import(&path)
-            }
-            "import_folder" => {
-                let mut dialog = rfd::FileDialog::new().set_title(tr!("Choose a folder with index.html", "Pilih folder berisi index.html"));
-                if let Some(p) = self.parent_hwnd() {
-                    dialog = dialog.set_parent(&p);
-                }
-                let Some(path) = dialog.pick_folder() else { return Ok(Value::Null) };
-                self.import(&path)
             }
             "import_url" => {
                 let entry = commands::import_url(&self.library, &str_arg("url"), &str_arg("title"))?;
@@ -953,11 +1018,6 @@ impl App {
             }
             other => Err(tr!("unknown command: {other}", "perintah tidak dikenal: {other}")),
         }
-    }
-
-    fn import(&mut self, path: &Path) -> Result<Value, String> {
-        let entry = commands::import_path(&self.library, path)?;
-        self.after_import(entry)
     }
 
     fn after_import(&mut self, entry: Entry) -> Result<Value, String> {
@@ -1050,6 +1110,9 @@ impl App {
         let pending: Vec<String> = std::mem::take(&mut *self.ipc.borrow_mut());
         for raw in pending {
             self.handle_ipc(&raw);
+        }
+        while let Ok(done) = self.done.1.try_recv() {
+            self.finish(done);
         }
         let actions = self.tray.as_ref().map(|t| t.poll()).unwrap_or_default();
         for a in actions {

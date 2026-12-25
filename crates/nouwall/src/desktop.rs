@@ -8,11 +8,12 @@
 
 use std::sync::OnceLock;
 
-use nouwall_core::pause::Coverage;
+use nouwall_core::pause::AppWindow;
 use nouwall_core::MonitorInfo;
 use windows::core::{w, PCWSTR};
 use windows::core::BOOL;
 use windows::Win32::Foundation::{COLORREF, HINSTANCE, HWND, LPARAM, LRESULT, POINT, RECT, TRUE, WPARAM};
+use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED};
 use windows::Win32::Graphics::Gdi::{
     GetMonitorInfoW, MapWindowPoints, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONULL,
 };
@@ -180,59 +181,83 @@ fn class_name(hwnd: HWND) -> String {
     String::from_utf16_lossy(&buf[..n])
 }
 
-/// How the foreground window covers `monitor`.
-pub fn coverage(monitor: &MonitorInfo) -> Coverage {
+fn is_shell_or_own(hwnd: HWND) -> bool {
+    let class = class_name(hwnd);
+    matches!(class.as_str(), "Progman" | "WorkerW" | "Shell_TrayWnd" | "Shell_SecondaryTrayWnd") || class.starts_with("nouwall")
+}
+
+fn is_cloaked(hwnd: HWND) -> bool {
+    let mut cloaked = 0u32;
+    let size = std::mem::size_of::<u32>() as u32;
+    let ok = unsafe { DwmGetWindowAttribute(hwnd, DWMWA_CLOAKED, &mut cloaked as *mut _ as *mut _, size) }.is_ok();
+    ok && cloaked != 0
+}
+
+/// Overlays (recorders, chat, screen tools) often span a whole monitor while
+/// being invisible; none of them hides the wallpaper.
+fn is_see_through(hwnd: HWND) -> bool {
     unsafe {
-        if let Ok(state) = SHQueryUserNotificationState() {
-            if state == QUNS_RUNNING_D3D_FULL_SCREEN || state == QUNS_PRESENTATION_MODE {
-                // Exclusive fullscreen: only the monitor holding the foreground window.
-                let fg = GetForegroundWindow();
-                if on_monitor(fg, monitor) {
-                    return Coverage::Fullscreen;
-                }
-            }
+        let ex = WINDOW_EX_STYLE(GetWindowLongPtrW(hwnd, GWL_EXSTYLE) as u32);
+        let skip = WS_EX_TRANSPARENT | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_NOREDIRECTIONBITMAP;
+        if ex & skip != WINDOW_EX_STYLE(0) {
+            return true;
         }
-        let fg = GetForegroundWindow();
-        if fg.is_invalid() || !IsWindowVisible(fg).as_bool() {
-            return Coverage::None;
+        if !ex.contains(WS_EX_LAYERED) {
+            return false;
         }
-        let class = class_name(fg);
-        if matches!(class.as_str(), "Progman" | "WorkerW" | "Shell_TrayWnd" | "Shell_SecondaryTrayWnd")
-            || class.starts_with("nouwall")
-        {
-            return Coverage::None;
-        }
-        if !on_monitor(fg, monitor) {
-            return Coverage::None;
-        }
-        let mut r = RECT::default();
-        if GetWindowRect(fg, &mut r).is_err() {
-            return Coverage::None;
-        }
-        let covers = r.left <= monitor.x
-            && r.top <= monitor.y
-            && r.right >= monitor.x + monitor.width as i32
-            && r.bottom >= monitor.y + monitor.height as i32;
-        if covers {
-            Coverage::Fullscreen
-        } else if IsZoomed(fg).as_bool() {
-            Coverage::Maximized
-        } else {
-            Coverage::None
-        }
+        // Fails for windows with per-pixel transparency.
+        let (mut alpha, mut flags) = (255u8, LAYERED_WINDOW_ATTRIBUTES_FLAGS(0));
+        GetLayeredWindowAttributes(hwnd, None, Some(&mut alpha), Some(&mut flags)).is_err()
+            || flags.contains(LWA_COLORKEY)
+            || (flags.contains(LWA_ALPHA) && alpha < 255)
     }
 }
 
-fn on_monitor(hwnd: HWND, monitor: &MonitorInfo) -> bool {
+fn app_window(hwnd: HWND) -> Option<AppWindow> {
+    let mut r = RECT::default();
+    unsafe { GetWindowRect(hwnd, &mut r) }.ok()?;
+    let maximized = unsafe { IsZoomed(hwnd) }.as_bool();
+    Some(AppWindow { left: r.left, top: r.top, right: r.right, bottom: r.bottom, maximized })
+}
+
+/// The monitor a window is on, as a window that fills it.
+fn whole_monitor(hwnd: HWND) -> Option<AppWindow> {
+    let mut info = MONITORINFO { cbSize: std::mem::size_of::<MONITORINFO>() as u32, ..Default::default() };
     unsafe {
         let hm = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONULL);
-        if hm.is_invalid() {
-            return false;
+        if hm.is_invalid() || !GetMonitorInfoW(hm, &mut info).as_bool() {
+            return None;
         }
-        let mut info = MONITORINFO { cbSize: std::mem::size_of::<MONITORINFO>() as u32, ..Default::default() };
-        if !GetMonitorInfoW(hm, &mut info).as_bool() {
-            return false;
-        }
-        info.rcMonitor.left == monitor.x && info.rcMonitor.top == monitor.y
     }
+    let r = info.rcMonitor;
+    Some(AppWindow { left: r.left, top: r.top, right: r.right, bottom: r.bottom, maximized: false })
+}
+
+/// Windows that may hide a wallpaper on any monitor (see `pause::coverage`).
+/// The foreground window always counts; others only when they are opaque.
+pub fn app_windows() -> Vec<AppWindow> {
+    unsafe extern "system" fn collect(hwnd: HWND, out: LPARAM) -> BOOL {
+        let out = &mut *(out.0 as *mut Vec<AppWindow>);
+        if IsWindowVisible(hwnd).as_bool() && !IsIconic(hwnd).as_bool() {
+            // Cheap checks first: small windows never matter.
+            let big = app_window(hwnd).filter(|w| w.maximized || (w.right - w.left >= 640 && w.bottom - w.top >= 480));
+            if let Some(w) = big.filter(|_| !is_see_through(hwnd) && !is_cloaked(hwnd) && !is_shell_or_own(hwnd)) {
+                out.push(w);
+            }
+        }
+        TRUE
+    }
+    let mut out = Vec::new();
+    unsafe {
+        let _ = EnumWindows(Some(collect), LPARAM(&mut out as *mut _ as isize));
+        let fg = GetForegroundWindow();
+        if !fg.is_invalid() && IsWindowVisible(fg).as_bool() && !is_shell_or_own(fg) {
+            out.extend(app_window(fg));
+        }
+        // Exclusive fullscreen: only the monitor holding the foreground window.
+        if let Ok(QUNS_RUNNING_D3D_FULL_SCREEN | QUNS_PRESENTATION_MODE) = SHQueryUserNotificationState() {
+            out.extend(whole_monitor(fg));
+        }
+    }
+    out
 }

@@ -9,6 +9,7 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Security
 
 - A `wallpaper.toml` can only name files inside its own folder. Entries that point anywhere else are refused.
+- The settings window stays on its own page and accepts commands only from there.
 
 ### Changed
 
@@ -17,15 +18,21 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Shaders are compiled in the background and the result is kept, so the next start does not compile them again.
 - Shaders that do not move by themselves are drawn once instead of all the time.
 - Errors in a shader point to the line in your own file.
+- Importing a folder uses its own `wallpaper.toml` when it has one. A folder with a single video or shader can be imported too.
 
 ### Fixed
 
+- A fullscreen or maximized window pauses the wallpaper on its own monitor even while you work on another one.
+- 120 and 144 fps for shaders now have an effect on high-tier devices. Rates above the limit of the device tier can no longer be chosen.
 - When the graphics driver restarts or is updated, wallpapers come back by themselves.
 - A wallpaper that starts while another program covers the screen shows its first frame instead of staying black.
 - Wallpapers no longer restart when a setting or their display options change, the charger is plugged in or out, or Windows reports a display change that does not concern their monitor.
 - Each wallpaper stays with its monitor when the primary monitor changes, a monitor is unplugged or the order changes. Existing settings are taken over.
 - A typo in `config.toml` no longer resets all settings: the last working settings stay active, the settings window says which line is wrong, and a broken file is always kept as `config.toml.bak` before it is replaced.
 - Shaders that use `iDate` get the real local date and time.
+- Wallpapers keep moving while the import dialog is open and while files are copied. A failed import leaves nothing behind in the library.
+- The settings window fits small and scaled screens, and keeps its size when it moves to a monitor with another scale.
+- Dialogs in the settings window work with the keyboard: focus stays inside and starts on the safe choice, Escape cancels, Enter adds a web page.
 - A repeated error no longer fills the log file: the same message is written at most once a minute, and the log is rotated while Nouwall runs.
 
 ## [0.1.0] - 2026-10-18
