@@ -205,6 +205,11 @@ impl Director {
         }
     }
 
+    /// The schedule of monitor `m` was changed by hand: it counts from now on.
+    pub fn release(&mut self, m: &MonitorInfo) {
+        self.held.remove(&name(m));
+    }
+
     /// Drop saved positions of playlists that no longer exist.
     pub fn prune(&mut self, cfg: &Config) {
         self.rotations.retain(|k, _| k.split_once('@').is_some_and(|(id, _)| cfg.playlist(id).is_some()));

@@ -24,7 +24,7 @@ fn local_time() -> LocalTime {
 }
 
 /// "Choose your mode" for apps in the Windows settings.
-fn theme() -> Option<Theme> {
+pub fn theme() -> Option<Theme> {
     let (mut light, mut size) = (0u32, 4u32);
     let found = unsafe {
         RegGetValueW(

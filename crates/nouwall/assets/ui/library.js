@@ -2,6 +2,7 @@
 import { KINDS, cleanTag, find, kindOf, resLabel, tagCounts } from './logic.js';
 import { $, $$, KIND_ICON, SEV_ICON, actions, activeOn, call, chip, descOf, dialog, emptyHtml, entry, esc, icon, kindName, monitorName, on, openMenu, redraw, run, store, t, titleOf, toast, tx, ui, warnLine } from './page.js';
 import { forgetThumb, thumbHtml } from './preview.js';
+import { addToPlaylist } from './playlists.js';
 import { hasEdits, openTab, renderStage, saveDraft } from './tune.js';
 
 const view = { text: '', kind: 'all', tags: [], favourites: false, sort: ['added', 'title', 'kind'].includes(store.get('nouwall.sort')) ? store.get('nouwall.sort') : 'added' };
@@ -97,6 +98,7 @@ function wallpaperMenu(at, id) {
   openMenu(at, [
     ['check', t('lib.apply'), () => apply(id, 'all'), ms.length > 1 ? { small: t('menu.onAll') } : {}],
     ...(ms.length > 1 ? [['monitor', t('menu.onOne'), () => openMenu(at, ms.map(m => ['monitor', monitorName(m), () => apply(id, m.index), { end: `${m.width}×${m.height}` }]), t('menu.which'))]] : []),
+    ['playlist', t('menu.playlist'), () => addToPlaylist(e)],
     null,
     ['star', t(e.favourite ? 'menu.unfav' : 'menu.fav'), () => favourite(e)],
     ['tag', t('menu.tags'), () => editTags(e)],

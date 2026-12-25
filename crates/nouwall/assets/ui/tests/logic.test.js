@@ -95,3 +95,41 @@ test('pictures are placed like on the desktop', () => {
   assert.equal(Math.round(contain.w), 1080);
   assert.deepEqual(L.renderSize({ ...d, resolution: 540 }, 1920, 1080), [960, 540]);
 });
+
+const plan = { mode: 'off', items: ['a', 'b', 'c'], order: 'sequence', interval_minutes: 30, slots: [], light: null, dark: null };
+
+test('a plan that is off remembers how it changes', () => {
+  assert.equal(L.editable(plan).kind, 'interval');
+  assert.equal(L.editable({ ...plan, items: [], slots: [{ from: '08:00', wallpaper: 'a' }] }).kind, 'time');
+  assert.deepEqual(L.planOf(L.editable(plan)), plan);
+  assert.equal(L.planOf({ ...L.editable(plan), on: true, kind: 'theme' }).mode, 'theme');
+});
+
+test('another way to change starts with the wallpapers at hand', () => {
+  const p = L.editable(plan), time = L.withKind(p, 'time');
+  assert.deepEqual(time.slots.map(s => s.from), ['00:00', '08:00', '16:00']);
+  assert.deepEqual([L.withKind(p, 'theme').light, L.withKind(p, 'theme').dark], ['a', 'b']);
+  assert.deepEqual(L.withKind({ ...time, items: [] }, 'interval').items, ['a', 'b', 'c']);
+  assert.equal(new Set(L.withKind({ ...p, items: Array.from({ length: 40 }, (_, i) => 'w' + i) }, 'time').slots.map(s => s.from)).size, 24);
+});
+
+test('the day from midnight to midnight', () => {
+  const slots = [{ from: '20:00', wallpaper: 'night' }, { from: '06:30', wallpaper: 'day' }];
+  assert.deepEqual(L.dayParts(slots), [[0, 390, 'night'], [390, 1200, 'day'], [1200, 1440, 'night']]);
+  assert.deepEqual(L.dayParts([{ from: '00:00', wallpaper: 'x' }]), [[0, 1440, 'x']]);
+  assert.deepEqual(L.dayParts([]), []);
+});
+
+test('a new slot gets a time of its own', () => {
+  const slots = [];
+  for (let i = 0; i < 60; i++) slots.push({ from: L.freeTime(slots), wallpaper: 'x' });
+  assert.equal(new Set(slots.map(s => s.from)).size, 60);
+  assert.equal(L.freeTime([]), '08:00');
+  assert.equal(L.freeTime([{ from: '08:00' }]), '20:00');
+  assert.equal(L.freeTime([{ from: '08:00' }, { from: '21:15' }]), '14:30');
+});
+
+test('moving an item', () => {
+  assert.deepEqual(L.moveItem(['a', 'b', 'c'], 0, 2), ['b', 'c', 'a']);
+  assert.deepEqual(L.moveItem(['a', 'b', 'c'], 2, 0), ['c', 'a', 'b']);
+});

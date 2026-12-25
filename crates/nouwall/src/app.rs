@@ -923,6 +923,7 @@ impl App {
             "attached": self.desktop.is_some(),
             "problems": self.problems(),
             "still": stills::can_restore(),
+            "page": self.page_state(),
             "paths": { "library": paths::library_dir(), "log": paths::log_file(), "config": paths::config_file() },
         })
     }

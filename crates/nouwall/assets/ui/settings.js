@@ -3,8 +3,9 @@ import { resLabel } from './logic.js';
 import { $, $$, actions, applyStrings, call, entry, esc, icon, on, run, setRangeFill, store, t, titleOf, toast, ui, wallpaperOptions } from './page.js';
 import { backAttr, refreshPreview, thumbHtml } from './preview.js';
 import { apply, renderLibrary } from './library.js';
+import { renderPlaylists } from './playlists.js';
 
-const TABS = ['library', 'monitors', 'hardware', 'settings', 'about'];
+const TABS = ['library', 'playlists', 'monitors', 'hardware', 'settings', 'about'];
 let selMonitor = null;
 
 // ---------- monitors ----------
@@ -156,7 +157,7 @@ function setHeader() {
   $('#title').textContent = t('tab.' + ui.tab);
   $('#subtitle').textContent = t('sub.' + ui.tab);
 }
-const SCREENS = { library: renderLibrary, monitors: renderMonitors, hardware: renderHardware, settings: renderSettings, about: renderAbout };
+const SCREENS = { library: renderLibrary, playlists: renderPlaylists, monitors: renderMonitors, hardware: renderHardware, settings: renderSettings, about: renderAbout };
 function render() {
   if (!ui.state) return;
   if (ui.state.lang && ui.state.lang !== ui.lang) { ui.lang = ui.state.lang; applyStrings(); }

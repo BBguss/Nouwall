@@ -47,6 +47,13 @@
   <symbol id="i-export" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M17 8l-5-5-5 5M12 3v12"/></symbol>
   <symbol id="i-import" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3"/></symbol>
   <symbol id="i-external" viewBox="0 0 24 24"><path d="M15 3h6v6M10 14 21 3M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/></symbol>
+  <symbol id="i-playlist" viewBox="0 0 24 24"><path d="M3 6h12M3 12h9M3 18h7M15 13v7l6-3.5-6-3.5Z"/></symbol>
+  <symbol id="i-grip" viewBox="0 0 24 24"><path d="M9 5h.01M9 12h.01M9 19h.01M15 5h.01M15 12h.01M15 19h.01"/></symbol>
+  <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/></symbol>
+  <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M6.3 17.7l-1.4 1.4M19.1 4.9l-1.4 1.4"/></symbol>
+  <symbol id="i-moon" viewBox="0 0 24 24"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></symbol>
+  <symbol id="i-next" viewBox="0 0 24 24"><path d="m5 4 10 8-10 8V4ZM19 5v14"/></symbol>
+  <symbol id="i-prev" viewBox="0 0 24 24"><path d="M19 20 9 12l10-8v16ZM5 19V5"/></symbol>
 </svg>
 
 <div class="app">
@@ -54,6 +61,7 @@
     <div class="brand"><div class="logo img"><img src="/logo.png" alt=""></div><div><b>nouwall</b><small data-i18n="brand.sub"></small></div></div>
     <div class="nav-label" data-i18n="nav.menu"></div>
     <button class="nav-btn" data-a="tab" data-tab="library" aria-current="true"><svg class="i"><use href="#i-layers"/></svg><span data-i18n="tab.library"></span></button>
+    <button class="nav-btn" data-a="tab" data-tab="playlists"><svg class="i"><use href="#i-playlist"/></svg><span data-i18n="tab.playlists"></span></button>
     <button class="nav-btn" data-a="tab" data-tab="monitors"><svg class="i"><use href="#i-monitor"/></svg><span data-i18n="tab.monitors"></span></button>
     <button class="nav-btn" data-a="tab" data-tab="hardware"><svg class="i"><use href="#i-cpu"/></svg><span data-i18n="tab.hardware"></span></button>
     <button class="nav-btn" data-a="tab" data-tab="settings"><svg class="i"><use href="#i-sliders"/></svg><span data-i18n="tab.settings"></span></button>
@@ -116,6 +124,9 @@
           </div>
         </div>
       </section>
+
+      <!-- Playlists: drawn by playlists.js -->
+      <section id="tab-playlists" hidden></section>
 
       <!-- Monitors -->
       <section id="tab-monitors" hidden>

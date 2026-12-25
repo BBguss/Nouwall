@@ -449,7 +449,12 @@ pre.code.src span.ln.note { color: var(--crit); }
 .grip { width: 26px; height: 34px; display: grid; place-items: center; padding: 0; border: 0; border-radius: 7px; background: transparent; color: var(--text-3); cursor: grab; touch-action: none; }
 .grip:hover { color: var(--text); background: hsl(var(--tint) / .06); } .grip:active { cursor: grabbing; }
 .grip svg.i { stroke-width: 2.8; }
-.off-list { opacity: .45; pointer-events: none; }
+.off-list { opacity: .7; }
+.grow { flex: 1; }
+.panel-h > .t { flex: 1; min-width: 0; }
+.viewport.still { background: #000 center / cover no-repeat; }
+.pick-list small svg.i { width: 13px; height: 13px; margin-right: 5px; vertical-align: -2px; }
+.pl-row input[type="time"] { margin-left: 8px; }
 .day { margin: 0 0 14px; }
 .day-track { position: relative; height: 40px; border-radius: var(--r-sm); overflow: hidden; background: var(--bg-raised); border: 1px solid var(--line); }
 .day-track div { position: absolute; top: 0; bottom: 0; background: var(--surface-2) center / cover no-repeat; border-right: 2px solid var(--surface); }

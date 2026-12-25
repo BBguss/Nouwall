@@ -154,3 +154,46 @@ export function excerpt(source, line, around = 3) {
   const from = Math.max(1, line - around), to = Math.min(all.length, line + around);
   return all.slice(from - 1, to).map((text, i) => [from + i, text.slice(0, 400)]);
 }
+
+// ---------- playlists ----------
+export const EVERY = [5, 15, 30, 60, 180, 1440, 0];
+/** A plan as the Playlists screen edits it: `kind` stays also while it is off. */
+export function editable(plan) {
+  const kind = plan.mode !== 'off' ? plan.mode : plan.items.length ? 'interval' : plan.slots.length ? 'time' : plan.light || plan.dark ? 'theme' : 'interval';
+  return { ...plan, on: plan.mode !== 'off', kind, items: [...plan.items], slots: plan.slots.map(s => ({ ...s })) };
+}
+export function planOf({ on, kind, ...p }) { return { ...p, mode: on ? kind : 'off' }; }
+/** Another way to change; lists that are still empty start with what is there. */
+export function withKind(p, kind) {
+  const next = { ...p, kind };
+  if (kind === 'time' && !p.slots.length) next.slots = p.items.slice(0, 24).map((wallpaper, i, all) => ({ from: hhmm(Math.floor(1440 / all.length * i / 30) * 30), wallpaper }));
+  if (kind === 'interval' && !p.items.length) next.items = [...new Set(p.slots.map(s => s.wallpaper))];
+  if (kind === 'theme' && !p.light && !p.dark) [next.light, next.dark] = [p.items[0] || null, p.items[1] || p.items[0] || null];
+  return next;
+}
+export const minutes = time => { const m = /^(\d{1,2}):(\d{2})/.exec(time || ''); return m ? m[1] * 60 + +m[2] : 0; };
+export const hhmm = m => `${String(Math.floor(m / 60) % 24).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
+export const bySlot = slots => [...slots].sort((a, b) => minutes(a.from) - minutes(b.from));
+/** The day from midnight to midnight: [from, to, wallpaper], minutes. */
+export function dayParts(slots) {
+  const s = bySlot(slots);
+  if (!s.length) return [];
+  const parts = s.map((x, i) => [minutes(x.from), i + 1 < s.length ? minutes(s[i + 1].from) : 1440, x.wallpaper]);
+  // Until the first slot the last one of the day before still shows.
+  if (parts[0][0] > 0) parts.unshift([0, parts[0][0], s[s.length - 1].wallpaper]);
+  return parts.filter(([a, b]) => b > a);
+}
+/** A start time for one more slot: the middle of the longest stretch, on the half hour. */
+export function freeTime(slots) {
+  const starts = bySlot(slots).map(s => minutes(s.from));
+  if (!starts.length) return '08:00';
+  let best = [0, starts[0]];
+  starts.forEach((a, i) => { const length = ((starts[(i + 1) % starts.length] - a + 1440) % 1440) || 1440; if (length > best[0]) best = [length, a]; });
+  const [length, from] = best, middle = from + length / 2, half = Math.round(middle / 30) * 30;
+  return hhmm((half > from && half < from + length ? half : Math.floor(middle)) % 1440);
+}
+export function moveItem(list, from, to) {
+  const out = [...list];
+  out.splice(clamp(to, 0, list.length - 1), 0, out.splice(from, 1)[0]);
+  return out;
+}

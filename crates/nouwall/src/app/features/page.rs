@@ -1,7 +1,8 @@
 //! Commands that only the screens of the settings page need.
 
 use nouwall_core::slideshow::list_images;
-use nouwall_core::Tune;
+use nouwall_core::plan::PlanMode;
+use nouwall_core::{Plan, Source, Tune};
 
 use super::*;
 use crate::ui_server;
@@ -11,6 +12,16 @@ use crate::ui_server;
 const EDITABLE: [&str; 5] = ["glsl", "frag", "fs", "wgsl", "txt"];
 
 impl App {
+    /// What the screens show on top of the state of the engine.
+    pub(in crate::app) fn page_state(&self) -> Value {
+        let all = &self.hw.monitors;
+        let plan = |m| json!({ "plan": self.config.plan(m, all), "other_rules": self.config.rules_beside_plan(m, all) });
+        json!({
+            "monitors": all.iter().map(plan).collect::<Vec<_>>(),
+            "windows_theme": environment::theme(),
+        })
+    }
+
     /// Commands that answer when their work is done. `None` for all others.
     pub(super) fn start_page_work(&mut self, id: u64, cmd: &str, args: &Value) -> Option<Result<(), String>> {
         Some(match cmd {
@@ -24,6 +35,7 @@ impl App {
         Some(match cmd {
             "tune" => self.tune(args),
             "edit_shader" => self.edit_shader(args),
+            "plan" => self.set_plan(args),
             _ => return None,
         })
     }
@@ -53,6 +65,25 @@ impl App {
             let answer = answer.ok_or_else(|| tr!("The folder with the pictures is not there", "Folder gambarnya tidak ada"));
             Done::then(move |app: &mut App, a| app.reply(id, a), answer)
         })
+    }
+
+    /// Change what one monitor shows over time.
+    fn set_plan(&mut self, args: &Value) -> Result<Value, String> {
+        let (plan, target): (Plan, _) = (arg(args, "plan")?, Self::parse_target(args));
+        let monitors = self.hw.monitors.clone();
+        let one = monitors.iter().find(|m| target == MonitorTarget::Index(m.index));
+        let m = one.ok_or_else(|| tr!("This monitor is not connected", "Monitor ini tidak terhubung"))?;
+        // Without a playlist the monitor stays with what it shows now.
+        let now = self.features.showing(m.index).filter(|s| matches!(s.source, Source::Playlist { .. })).and_then(|s| s.wallpaper.clone());
+        self.change_config(|c| c.set_plan(m, &monitors, &plan, now.as_deref()).map(|()| Value::Null))?;
+        // A wallpaper picked by hand before does not hold the new plan back.
+        if plan.mode == PlanMode::Interval {
+            self.picked(&target);
+        } else {
+            self.features.director.release(m);
+        }
+        self.load_wallpapers(false);
+        Ok(Value::Null)
     }
 
     /// Open the shader file in the program the user edits such files with.

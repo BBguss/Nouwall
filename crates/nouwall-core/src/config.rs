@@ -279,6 +279,18 @@ impl Config {
         self.assignments.push(Assignment { monitor, device: None, wallpaper: wallpaper.into(), playlist: None });
     }
 
+    /// The time slot before a removed one lasts until the next one starts.
+    fn close_gaps(&mut self, wallpaper: &str) {
+        let slot = |r: &ScheduleRule| r.days.is_empty() && r.theme.is_none() && r.playlist.is_none() && r.from.is_some() && r.to.is_some();
+        while let Some(i) = self.schedule.iter().position(|r| slot(r) && r.wallpaper.as_deref() == Some(wallpaper)) {
+            let gone = self.schedule.remove(i);
+            let before = |r: &&mut ScheduleRule| slot(r) && r.to == gone.from && (&r.monitor, &r.device, r.enabled) == (&gone.monitor, &gone.device, gone.enabled);
+            if let Some(r) = self.schedule.iter_mut().find(before) {
+                r.to = gone.to;
+            }
+        }
+    }
+
     /// Drop every assignment that points at `wallpaper` (used when it is deleted).
     pub fn unassign_wallpaper(&mut self, wallpaper: &str) {
         self.slideshow_folders.remove(wallpaper);
@@ -295,6 +307,7 @@ impl Config {
             }
         }
         self.assignments.retain(|a| a.wallpaper != wallpaper);
+        self.close_gaps(wallpaper);
         // Rules that could only show this wallpaper have nothing left to do.
         self.schedule.retain(|r| r.playlist.is_some() || r.wallpaper.as_deref() != Some(wallpaper));
         self.app_rules.retain(|r| r.action != AppAction::Switch || r.wallpaper.as_deref() != Some(wallpaper));
