@@ -64,13 +64,13 @@ impl App {
             return Err(tr!("This file cannot be opened from here", "Berkas ini tidak bisa dibuka dari sini"));
         }
         let file = path.to_string_lossy();
-        let open = |program: &str, args: Option<&str>| unsafe {
-            let args = args.map(hstring);
-            // More than 32 means that it worked.
-            ShellExecuteW(None, w!("open"), &hstring(program), args.as_ref(), None, SW_SHOWNORMAL).0 as isize > 32
+        // More than 32 means that it worked.
+        let open = |program: &str, args: &str| unsafe {
+            ShellExecuteW(None, w!("open"), &hstring(program), &hstring(args), None, SW_SHOWNORMAL).0 as isize > 32
         };
         // Many computers have no program for shader files.
-        if open(&file, None) || open("notepad.exe", Some(&format!("\"{file}\""))) {
+        let windows = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into());
+        if open(&file, "") || open(&format!(r"{windows}\System32\notepad.exe"), &format!("\"{file}\"")) {
             Ok(Value::Null)
         } else {
             Err(tr!("No program opened {file}", "Tidak ada program yang membuka {file}"))
