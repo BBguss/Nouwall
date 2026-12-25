@@ -25,6 +25,7 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - A typo in `config.toml` no longer resets all settings: the last working settings stay active, the settings window says which line is wrong, and a broken file is always kept as `config.toml.bak` before it is replaced.
 - Shaders that use `iDate` get the real local date and time.
 - Wallpapers keep moving while the import dialog is open and while files are copied. A failed import leaves nothing behind in the library.
+- The settings window fits small and scaled screens, and keeps its size when it moves to a monitor with another scale.
 - A repeated error no longer fills the log file: the same message is written at most once a minute, and the log is rotated while Nouwall runs.
 
 ## [0.1.0] - 2026-10-18

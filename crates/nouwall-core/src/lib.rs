@@ -16,6 +16,7 @@ pub mod policy;
 pub mod safe_path;
 pub mod tier;
 pub mod timing;
+pub mod window;
 
 pub use display::{Display, Fit, NormRect, Placement};
 pub use config_file::{ConfigError, ConfigFile};

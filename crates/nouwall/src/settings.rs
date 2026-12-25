@@ -5,12 +5,16 @@ use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::OnceLock;
 
+use nouwall_core::window::{self, Area};
 use windows::core::{w, PCWSTR};
-use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, RECT, WPARAM};
+use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_USE_IMMERSIVE_DARK_MODE};
-use windows::Win32::Graphics::Gdi::{CreateSolidBrush, HBRUSH};
+use windows::Win32::Graphics::Gdi::{
+    CreateSolidBrush, GetMonitorInfoW, MonitorFromPoint, MonitorFromWindow, HBRUSH, HMONITOR, MONITORINFO, MONITOR_DEFAULTTONEAREST,
+    MONITOR_DEFAULTTOPRIMARY,
+};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
-use windows::Win32::UI::HiDpi::GetDpiForWindow;
+use windows::Win32::UI::HiDpi::{GetDpiForMonitor, GetDpiForWindow, MDT_EFFECTIVE_DPI};
 use windows::Win32::UI::WindowsAndMessaging::*;
 use wry::{NewWindowResponse, WebContext, WebView};
 
@@ -38,8 +42,15 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
         }
         WM_GETMINMAXINFO => {
             let info = &mut *(l.0 as *mut MINMAXINFO);
-            info.ptMinTrackSize.x = 760;
-            info.ptMinTrackSize.y = 520;
+            let free = work_area(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST));
+            (info.ptMinTrackSize.x, info.ptMinTrackSize.y) = window::minimum(GetDpiForWindow(hwnd), free);
+            LRESULT(0)
+        }
+        // Moved to a monitor with another scale, or the scale was changed: Windows
+        // suggests a rectangle that looks the same size.
+        WM_DPICHANGED => {
+            let r = &*(l.0 as *const RECT);
+            let _ = SetWindowPos(hwnd, None, r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_NOZORDER | SWP_NOACTIVATE);
             LRESULT(0)
         }
         WM_CLOSE => {
@@ -51,6 +62,29 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
             LRESULT(0)
         }
         _ => DefWindowProcW(hwnd, msg, w, l),
+    }
+}
+
+/// The monitor without the taskbar.
+fn work_area(monitor: HMONITOR) -> Area {
+    let mut info = MONITORINFO { cbSize: std::mem::size_of::<MONITORINFO>() as u32, ..Default::default() };
+    let r = unsafe {
+        if GetMonitorInfoW(monitor, &mut info).as_bool() {
+            info.rcWork
+        } else {
+            RECT { left: 0, top: 0, right: GetSystemMetrics(SM_CXSCREEN), bottom: GetSystemMetrics(SM_CYSCREEN) }
+        }
+    };
+    Area { x: r.left, y: r.top, width: r.right - r.left, height: r.bottom - r.top }
+}
+
+/// Where to open: on the primary monitor, at its scale.
+fn initial_area() -> Area {
+    unsafe {
+        let monitor = MonitorFromPoint(POINT::default(), MONITOR_DEFAULTTOPRIMARY);
+        let (mut dpi, mut dpi_y) = (96, 96);
+        let _ = GetDpiForMonitor(monitor, MDT_EFFECTIVE_DPI, &mut dpi, &mut dpi_y);
+        window::initial(dpi, work_area(monitor))
     }
 }
 
@@ -93,16 +127,17 @@ pub struct SettingsWindow {
 impl SettingsWindow {
     pub fn open(ctx: &Rc<RefCell<WebContext>>, queue: Rc<RefCell<Vec<String>>>) -> Result<Self, String> {
         let hinstance = register_class();
+        let area = initial_area();
         let hwnd = unsafe {
             CreateWindowExW(
                 WINDOW_EX_STYLE::default(),
                 CLASS,
                 w!("nouwall"),
                 WS_OVERLAPPEDWINDOW,
-                CW_USEDEFAULT,
-                CW_USEDEFAULT,
-                1240,
-                800,
+                area.x,
+                area.y,
+                area.width,
+                area.height,
                 None,
                 None,
                 Some(hinstance),
@@ -117,20 +152,6 @@ impl SettingsWindow {
                 DWMWA_USE_IMMERSIVE_DARK_MODE,
                 &dark as *const _ as *const _,
                 std::mem::size_of::<i32>() as u32,
-            );
-            // Scale the default size to the monitor DPI, then centre on screen.
-            let dpi = GetDpiForWindow(hwnd).max(96);
-            let (w, h) = (1240 * dpi / 96, 800 * dpi / 96);
-            let sw = GetSystemMetrics(SM_CXSCREEN) as u32;
-            let sh = GetSystemMetrics(SM_CYSCREEN) as u32;
-            let _ = SetWindowPos(
-                hwnd,
-                None,
-                (sw.saturating_sub(w) / 2) as i32,
-                (sh.saturating_sub(h) / 2) as i32,
-                w as i32,
-                h as i32,
-                SWP_NOZORDER,
             );
         }
         let (cw, ch) = client_size(hwnd);
