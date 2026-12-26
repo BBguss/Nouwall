@@ -31,7 +31,7 @@ wry = "0.57"
 # The WebView2 calls wry has no method for (mute, suspend, picture of the page).
 webview2-com = "0.39"
 tray-icon = "0.26"
-rfd = "0.17"
+rfd = "0.18"
 raw-window-handle = "0.6"
 windows-core = "0.62"
 
